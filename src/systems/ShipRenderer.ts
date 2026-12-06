@@ -390,9 +390,21 @@ export class ShipRenderer {
           vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
         }
       }
-    } else {
+    } else if (downCutaways.size === 0) {
       for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
       for (let y = 0; y <= height; y++) vertices.push(-0.5, 0.008, y - 0.5, width - 0.5, 0.008, y - 0.5);
+    } else {
+      // Keep seams off stair shafts so lines do not float across open cutaways.
+      for (const { x, y } of cells) {
+        vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
+          x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
+        if (!deck.isBuildableCell(x + 1, y, z) || downCutaways.has(`${x + 1},${y}`)) {
+          vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
+        }
+        if (!deck.isBuildableCell(x, y + 1, z) || downCutaways.has(`${x},${y + 1}`)) {
+          vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+        }
+      }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
@@ -435,48 +447,140 @@ export class ShipRenderer {
     return z < deckCount - 1;
   }
 
-  /** Floor opening + rim so down-access cells read as a shaft, not a solid deck plate. */
+  /**
+   * Mark a down-stair shaft: floor tile already omitted. Rim + short rails only —
+   * never a solid black fill (that read as a void sticker on the deck).
+   */
   private drawStairCutaway(parent: THREE.Group, x: number, y: number): void {
-    const well = this.assets.box(parent, x, -0.045, y, 0.78, 0.09, 0.78, 0x1a2228, 0.35);
-    well.receiveShadow = true;
-    // Landing lip seats the opening in the surrounding teak.
-    this.assets.box(parent, x, 0.012, y - 0.38, 0.82, 0.03, 0.08, 0xb89a6a, 0.15);
-    this.assets.box(parent, x, 0.012, y + 0.38, 0.82, 0.03, 0.08, 0xb89a6a, 0.15);
-    this.assets.box(parent, x - 0.38, 0.012, y, 0.08, 0.03, 0.68, 0xb89a6a, 0.15);
-    this.assets.box(parent, x + 0.38, 0.012, y, 0.08, 0.03, 0.68, 0xb89a6a, 0.15);
-    // Short rail stubs on the long sides so the hole reads as intentional.
-    for (const dx of [-0.34, 0.34]) {
-      this.assets.box(parent, x + dx, 0.18, y - 0.22, 0.04, 0.32, 0.04, 0xcfc8b4, 0.25);
-      this.assets.box(parent, x + dx, 0.18, y + 0.22, 0.04, 0.32, 0.04, 0xcfc8b4, 0.25);
-      this.assets.box(parent, x + dx, 0.34, y, 0.035, 0.04, 0.52, 0xd8d2c0, 0.2);
+    // Thin landing lip around the open cell so the hole seats in surrounding teak.
+    this.assets.box(parent, x, 0.012, y - 0.46, 0.92, 0.025, 0.06, 0xb89a6a, 0.15);
+    this.assets.box(parent, x, 0.012, y + 0.46, 0.92, 0.025, 0.06, 0xb89a6a, 0.15);
+    this.assets.box(parent, x - 0.46, 0.012, y, 0.06, 0.025, 0.86, 0xb89a6a, 0.15);
+    this.assets.box(parent, x + 0.46, 0.012, y, 0.06, 0.025, 0.86, 0xb89a6a, 0.15);
+    // Short rail stubs on the long sides so the opening reads as intentional.
+    for (const dx of [-0.4, 0.4]) {
+      this.assets.box(parent, x + dx, 0.18, y - 0.28, 0.035, 0.32, 0.035, 0xcfc8b4, 0.25);
+      this.assets.box(parent, x + dx, 0.18, y + 0.28, 0.035, 0.32, 0.035, 0xcfc8b4, 0.25);
+      this.assets.box(parent, x + dx, 0.34, y, 0.03, 0.035, 0.62, 0xd8d2c0, 0.2);
     }
   }
 
-  /** Ascending stair flight seated on the cell floor (not floating white logs). */
-  private drawStairMesh(parent: THREE.Group, x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
-    const steps = graphic === 'up_down' || graphic === 'column' ? 6 : 7;
-    const treadW = 0.72;
-    const treadD = 0.11;
-    const rise = 0.07;
-    const run = 0.095;
-    const baseZ = y - 0.36;
-    // Stringers / carriage under the flight so treads read as one solid stair unit.
-    this.assets.box(parent, x - 0.3, rise * (steps - 1) * 0.5 + 0.02, y - 0.02, 0.06, rise * (steps - 1) + 0.04, 0.72, 0x8a7a5c, 0.2);
-    this.assets.box(parent, x + 0.3, rise * (steps - 1) * 0.5 + 0.02, y - 0.02, 0.06, rise * (steps - 1) + 0.04, 0.72, 0x8a7a5c, 0.2);
-    for (let i = 0; i < steps; i++) {
-      const stepY = i * rise + 0.035;
-      const stepZ = baseZ + i * run;
-      this.assets.box(parent, x, stepY, stepZ, treadW, 0.045, treadD, 0xd4cbb3, 0.12);
-      // Thin nosing strip for depth.
-      this.assets.box(parent, x, stepY + 0.02, stepZ + treadD * 0.35, treadW * 0.92, 0.012, 0.03, 0xb7aa8e, 0.18);
+  /**
+   * Ascending flight with landings. A straight run that keeps entry/exit landings
+   * inside one cell is steeper than DECK_CLEAR_HEIGHT allows, so we shape a 180°
+   * switchback (mid landing between decks) instead of filling the whole tile.
+   */
+  private drawStairMesh(parent: THREE.Group, x: number, y: number, _graphic: 'column' | 'up_down' | 'up' | 'down'): void {
+    void _graphic;
+    const landingDepth = 0.2;
+    const usableRun = 1 - 2 * landingDepth;
+    // Climb toward the next deck plate; leave a hair under the soffit.
+    const climb = DECK_CLEAR_HEIGHT - 0.06;
+    const maxStraightSlope = 0.78;
+    if (climb / usableRun > maxStraightSlope) {
+      this.drawSwitchbackStairs(parent, x, y, climb);
+      return;
     }
-    // Top landing plate flush with the next riser height.
-    const topY = (steps - 1) * rise + 0.055;
-    this.assets.box(parent, x, topY, y + 0.28, 0.7, 0.04, 0.22, 0xcfc6ae, 0.15);
+    this.drawStraightStairs(parent, x, y, climb, usableRun, landingDepth);
+  }
+
+  /** Straight flight with bottom (viewed deck) and top (deck-above) landings. */
+  private drawStraightStairs(
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    climb: number,
+    usableRun: number,
+    landingDepth: number
+  ): void {
+    const steps = 7;
+    const treadW = 0.58;
+    const rise = climb / steps;
+    const run = usableRun / steps;
+    const baseZ = y - 0.5 + landingDepth;
+    this.assets.box(parent, x, 0.02, y - 0.5 + landingDepth * 0.5, 0.84, 0.04, landingDepth - 0.02, 0xcfc6ae, 0.15);
+    this.assets.box(parent, x - 0.26, climb * 0.5, y, 0.05, climb + 0.04, usableRun + 0.06, 0x8a7a5c, 0.2);
+    this.assets.box(parent, x + 0.26, climb * 0.5, y, 0.05, climb + 0.04, usableRun + 0.06, 0x8a7a5c, 0.2);
+    for (let i = 0; i < steps; i++) {
+      const stepY = i * rise + rise * 0.45;
+      const stepZ = baseZ + i * run + run * 0.45;
+      this.assets.box(parent, x, stepY, stepZ, treadW, 0.04, run * 0.8, 0xd4cbb3, 0.12);
+      this.assets.box(parent, x, stepY + 0.018, stepZ + run * 0.25, treadW * 0.9, 0.012, 0.025, 0xb7aa8e, 0.18);
+    }
+    this.assets.box(parent, x, climb + 0.02, y + 0.5 - landingDepth * 0.5, 0.7, 0.04, landingDepth - 0.02, 0xcfc6ae, 0.15);
+  }
+
+  /**
+   * 180° switchback: bottom landing on this deck, mid landing between decks,
+   * top landing for the deck above. Flights are half-cell wide so landings stay readable.
+   */
+  private drawSwitchbackStairs(parent: THREE.Group, x: number, y: number, climb: number): void {
+    const midH = climb * 0.5;
+    const steps = 5;
+    const treadW = 0.34;
+    const flightRun = 0.52;
+    // Bottom landing — walk-on space on the viewed deck.
+    this.assets.box(parent, x, 0.02, y - 0.38, 0.84, 0.04, 0.2, 0xcfc6ae, 0.15);
+    // Lower flight (port / −X), climbing toward +Z.
+    this.drawStairFlight(parent, x - 0.22, y - 0.28, flightRun, 0.04, midH, steps, 1, treadW);
+    // Mid landing — turnaround between decks.
+    this.assets.box(parent, x, midH + 0.02, y + 0.38, 0.84, 0.04, 0.2, 0xcfc6ae, 0.15);
+    // Upper flight (starboard / +X), climbing back toward −Z.
+    this.drawStairFlight(parent, x + 0.22, y + 0.28, flightRun, midH + 0.04, climb, steps, -1, treadW);
+    // Top landing — arrival space for the deck above.
+    this.assets.box(parent, x + 0.22, climb + 0.02, y - 0.34, treadW + 0.08, 0.04, 0.22, 0xcfc6ae, 0.15);
+  }
+
+  /** One run of seated treads + a stringer. `dir` is +1/−1 along world Z. */
+  private drawStairFlight(
+    parent: THREE.Group,
+    x: number,
+    zStart: number,
+    runLen: number,
+    y0: number,
+    y1: number,
+    steps: number,
+    dir: 1 | -1,
+    treadW: number
+  ): void {
+    const rise = (y1 - y0) / steps;
+    const run = runLen / steps;
+    const midY = (y0 + y1) * 0.5;
+    const midZ = zStart + dir * (runLen * 0.5);
+    this.assets.box(parent, x, midY, midZ, 0.05, Math.abs(y1 - y0) + 0.05, runLen + 0.05, 0x8a7a5c, 0.2);
+    for (let i = 0; i < steps; i++) {
+      const stepY = y0 + i * rise + rise * 0.45;
+      const stepZ = zStart + dir * (i * run + run * 0.45);
+      this.assets.box(parent, x, stepY, stepZ, treadW, 0.04, run * 0.78, 0xd4cbb3, 0.12);
+      this.assets.box(parent, x, stepY + 0.018, stepZ + dir * run * 0.22, treadW * 0.9, 0.012, 0.025, 0xb7aa8e, 0.18);
+    }
+  }
+
+  /** Punch rectangular holes in a deck-plate outline so stair shafts open through the structure. */
+  private punchStairCutawayHoles(shape: THREE.Shape, cells: { x: number; y: number }[]): void {
+    const half = 0.47;
+    for (const { x, y } of cells) {
+      const hole = new THREE.Path();
+      // Shape Y is −world Z (same convention as shipOutline / tiamatDeckOutline).
+      hole.moveTo(x - half, -(y - half));
+      hole.lineTo(x - half, -(y + half));
+      hole.lineTo(x + half, -(y + half));
+      hole.lineTo(x + half, -(y - half));
+      hole.closePath();
+      shape.holes.push(hole);
+    }
   }
 
   private shell(shape: THREE.Shape, base: number, height: number, color: number, bevel = true, offsetX = 0): void {
-    const geometry = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: bevel, bevelSegments: 2, steps: 1, bevelSize: 0.045, bevelThickness: 0.035, curveSegments: 12 });
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: height,
+      bevelEnabled: bevel && shape.holes.length === 0,
+      bevelSegments: 2,
+      steps: 1,
+      bevelSize: 0.045,
+      bevelThickness: 0.035,
+      curveSegments: 12,
+    });
     geometry.rotateX(-Math.PI / 2);
     geometry.translate(offsetX, base, 0);
     const mesh = new THREE.Mesh(geometry, this.assets.material(color, 0.08, 0.48));
@@ -506,13 +610,25 @@ export class ShipRenderer {
     this.shell(shape, 0.79, 0.06, this.tiamat ? 0xf0f4f5 : 0xc4ae87, true, baseOffset);
     // Identical scale on every level: lower each plate onto the existing wall height.
     for (let z = 1; z <= activeDeck; z++) {
+      const plate = outline(z);
+      const cutaways = deckManager.getStairsOnDeck(z)
+        .filter((s) => this.stairHasDownAccess(s.graphic, z))
+        .map((s) => ({ x: s.x, y: s.y }));
+      this.punchStairCutawayHoles(plate, cutaways);
       // Leave room for the teak finish, avoiding coplanar plate/floor flicker.
-      this.shell(outline(z), deckElevation(z) - DECK_PLATE_THICKNESS,
+      this.shell(plate, deckElevation(z) - DECK_PLATE_THICKNESS,
         DECK_PLATE_THICKNESS - 0.01, this.tiamat ? 0xf0f4f5 : 0xd6c39d, false, deckOffsetX(z, this.vesselClassId));
     }
     if (this.tiamat) {
       for (let z = 0; z <= activeDeck; z++) {
-        this.shell(outline(z), deckElevation(z) - 0.009, 0.005, 0xffffff, false, deckOffsetX(z, this.vesselClassId));
+        const plate = outline(z);
+        if (z > 0) {
+          const cutaways = deckManager.getStairsOnDeck(z)
+            .filter((s) => this.stairHasDownAccess(s.graphic, z))
+            .map((s) => ({ x: s.x, y: s.y }));
+          this.punchStairCutawayHoles(plate, cutaways);
+        }
+        this.shell(plate, deckElevation(z) - 0.009, 0.005, 0xffffff, false, deckOffsetX(z, this.vesselClassId));
       }
     }
     // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
