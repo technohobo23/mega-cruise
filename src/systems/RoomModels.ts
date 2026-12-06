@@ -159,12 +159,13 @@ export class RoomModels {
       box(0, 0.98, -0.24, 0.92, 0.045, 0.36, 0xf4e0b0);
     } else if (variant === 'slots' || (type === 'slots' && variant === 'default')) {
       // Cabinets + stools pulled further toward −Z so back-to-back banks nearly kiss.
+      // Keep cabinets short of the plaster ceiling plane (DECK_CLEAR_HEIGHT − 0.02).
       for (const px of [-0.22, 0.22]) {
-        box(px, 0.22, -0.36, 0.31, 0.44, 0.34, 0x34314e);
-        box(px, 0.62, -0.4, 0.31, 0.4, 0.24, 0x595076);
-        box(px, 0.63, -0.26, 0.24, 0.22, 0.02, 0x36b9b1);
-        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.63, -0.24, 0.05, 0.13, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
-        box(px, 0.85, -0.4, 0.29, 0.05, 0.22, 0xe9b65f, 0.4);
+        box(px, 0.20, -0.36, 0.31, 0.40, 0.34, 0x34314e);
+        box(px, 0.52, -0.4, 0.31, 0.28, 0.24, 0x595076);
+        box(px, 0.53, -0.26, 0.24, 0.16, 0.02, 0x36b9b1);
+        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.53, -0.24, 0.05, 0.10, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
+        box(px, 0.68, -0.4, 0.29, 0.04, 0.22, 0xe9b65f, 0.4);
         cylinder(px, 0.17, 0.12, 0.055, 0.34, 0xdeb565, 0.6);
         cylinder(px, 0.35, 0.12, 0.2, 0.055, 0x9b5478);
       }
@@ -294,7 +295,10 @@ export class RoomModels {
       const bounds = new THREE.Box3().setFromObject(g);
       const height = bounds.max.y - g.getWorldPosition(new THREE.Vector3()).y;
       // Keep the cell and placement origin intact; only the furniture shrinks.
-      scale = Math.min(0.85, (DECK_CLEAR_HEIGHT - 0.02) / Math.max(height, 0.01));
+      // Slots leave extra headroom so cabinet tops sit under the plaster ceiling.
+      const isSlots = variant === 'slots' || type === 'slots';
+      const headroom = isSlots ? 0.12 : 0.02;
+      scale = Math.min(0.85, (DECK_CLEAR_HEIGHT - headroom) / Math.max(height, 0.01));
       this.furnitureScales.set(scaleKey, scale);
     }
     g.scale.setScalar(scale);
