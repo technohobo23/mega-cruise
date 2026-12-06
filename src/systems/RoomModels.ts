@@ -92,22 +92,25 @@ export class RoomModels {
     } else if (variant === 'locker') {
       this.cabins.buildLocker(g);
     } else if (variant === 'toilet_stall' || (type === 'toilet' && variant === 'default')) {
-      // Public stall: toilet + side privacy barriers, back against −Z wall.
-      box(-0.42, 0.45, -0.05, 0.04, 0.85, 0.7, 0xd9d5c6);
-      box(0.42, 0.45, -0.05, 0.04, 0.85, 0.7, 0xd9d5c6);
-      box(0, 0.82, -0.38, 0.88, 0.08, 0.04, 0xc4c0b2);
-      box(0, 0.32, -0.28, 0.3, 0.64, 0.18, 0xf4f1de);
-      cylinder(0, 0.21, 0.02, 0.3, 0.32, 0xf8f6e9);
-      cylinder(0, 0.39, 0.02, 0.32, 0.04, 0xb9d1d4);
-      box(0.16, 0.48, -0.2, 0.04, 0.08, 0.04, 0xa7bab8, 0.6);
+      // Slightly downsized stall: toilet + side barriers + front door leaf, back on −Z.
+      box(-0.34, 0.38, -0.02, 0.035, 0.7, 0.55, 0xd9d5c6);
+      box(0.34, 0.38, -0.02, 0.035, 0.7, 0.55, 0xd9d5c6);
+      box(0, 0.7, -0.3, 0.72, 0.06, 0.035, 0xc4c0b2);
+      // Door hangs from +X stile, ajar toward +Z so the cell stays walkable.
+      box(0.18, 0.36, 0.26, 0.32, 0.66, 0.03, 0xcfcab8);
+      box(0.04, 0.36, 0.26, 0.02, 0.08, 0.035, 0xa7bab8, 0.5);
+      box(0, 0.28, -0.22, 0.24, 0.52, 0.15, 0xf4f1de);
+      cylinder(0, 0.18, 0.0, 0.24, 0.26, 0xf8f6e9);
+      cylinder(0, 0.33, 0.0, 0.26, 0.035, 0xb9d1d4);
+      box(0.12, 0.4, -0.16, 0.035, 0.06, 0.035, 0xa7bab8, 0.6);
     } else if (variant === 'sink') {
-      // Full-width countertop + wall mirror so spanning sinks read as one run.
-      box(0, 0.36, -0.22, 0.92, 0.14, 0.36, 0xe3e9dd);
-      box(0, 0.3, -0.22, 0.92, 0.08, 0.34, 0xc5d0c8);
+      // Full-width countertop + wall mirror; basins pulled back toward the mirror/faucet.
+      box(0, 0.36, -0.28, 0.92, 0.14, 0.3, 0xe3e9dd);
+      box(0, 0.3, -0.28, 0.92, 0.08, 0.28, 0xc5d0c8);
       box(0, 0.68, -0.42, 0.9, 0.38, 0.03, 0x8ab9bd, 0.65);
       for (const px of [-0.22, 0.22]) {
-        cylinder(px, 0.48, -0.12, 0.025, 0.14, 0xa7bab8, 0.8);
-        cylinder(px, 0.44, -0.05, 0.16, 0.03, 0xb9d1d4, 0.4);
+        cylinder(px, 0.48, -0.34, 0.025, 0.14, 0xa7bab8, 0.8);
+        cylinder(px, 0.44, -0.28, 0.14, 0.03, 0xb9d1d4, 0.4);
       }
     } else if (variant === 'show_stage') {
       // Wide stage filling the cell; backdrop/speakers pulled to the −Z border.
@@ -178,8 +181,9 @@ export class RoomModels {
         cylinder(0, 0.51, 0, 0.07, 0.1, 0xcba45f, 0.4);
         a.sphere(g, 0, 0.61, 0, 0.09, 0xeec483);
         for (const px of [-0.17, 0.17]) cylinder(px, 0.48, 0, 0.13, 0.015, 0xffffff);
-        chair(0, -0.37, 0x3f7974, Math.PI);
-        chair(0, 0.37, 0x3f7974);
+        // Chairs face the table (backrests outward).
+        chair(0, -0.37, 0x3f7974);
+        chair(0, 0.37, 0x3f7974, Math.PI);
         plant(-0.36, -0.32);
         break;
       case 'blackjack':

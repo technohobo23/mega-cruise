@@ -240,22 +240,39 @@ function isDoorClear(entry: IndexedCell, isSingle: boolean): boolean {
   return entry.doorEdges.length === 0 || isSingle;
 }
 
-function solidWallsFor(entry: IndexedCell, roomCells: readonly { x: number; y: number }[]): WallEdge[] {
+/**
+ * Optional built-bulkhead query. Ship decks are a blank slate — perimeter ≠ wall.
+ * When provided, wall-span prefers edges with a real wall and skips open openings.
+ */
+export type BuiltWallQuery = (cell: { x: number; y: number }, edge: WallEdge) => boolean;
+
+function solidWallsFor(
+  entry: IndexedCell,
+  roomCells: readonly { x: number; y: number }[],
+  hasBuiltWall?: BuiltWallQuery
+): WallEdge[] {
   const walls = perimeterEdges(entry.cell, roomCells);
   const doorSet = new Set(entry.doorEdges);
-  return walls.filter((edge) => !doorSet.has(edge));
+  return walls.filter((edge) => {
+    if (doorSet.has(edge)) return false;
+    // Prefer real bulkheads when the deck query is available; never treat a
+    // wall-less opening as a backable edge.
+    if (hasBuiltWall) return hasBuiltWall(entry.cell, edge);
+    return true;
+  });
 }
 
-/** Door-clear cells that expose a solid perimeter edge in `edge` direction. */
+/** Door-clear cells that expose a solid (preferably built) perimeter edge. */
 export function cellsOnWall(
   roomCells: readonly { x: number; y: number }[],
   edge: WallEdge,
-  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[]
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  hasBuiltWall?: BuiltWallQuery
 ): IndexedCell[] {
   const isSingle = roomCells.length === 1;
   return indexRoom(roomCells, doorEdgesFor).filter((entry) => {
     if (!isDoorClear(entry, isSingle)) return false;
-    return solidWallsFor(entry, roomCells).includes(edge);
+    return solidWallsFor(entry, roomCells, hasBuiltWall).includes(edge);
   });
 }
 
@@ -263,12 +280,13 @@ export function cellsOnWall(
 export function availableWalls(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  exclude: ReadonlySet<WallEdge> = new Set()
+  exclude: ReadonlySet<WallEdge> = new Set(),
+  hasBuiltWall?: BuiltWallQuery
 ): { edge: WallEdge; cells: IndexedCell[] }[] {
   const walls: { edge: WallEdge; cells: IndexedCell[] }[] = [];
   for (let edge = 0; edge < 4; edge++) {
     if (exclude.has(edge as WallEdge)) continue;
-    const cells = cellsOnWall(roomCells, edge as WallEdge, doorEdgesFor);
+    const cells = cellsOnWall(roomCells, edge as WallEdge, doorEdgesFor, hasBuiltWall);
     if (cells.length > 0) walls.push({ edge: edge as WallEdge, cells });
   }
   walls.sort((a, b) => b.cells.length - a.cells.length || a.edge - b.edge);
@@ -302,6 +320,7 @@ function takenKey(cell: { x: number; y: number }): string {
 
 /**
  * Span one decoration along every door-clear cell of a chosen perimeter wall.
+ * Prefers real built bulkheads — never backs against a wall-less opening when walls exist.
  */
 function planWallSpan(
   typeId: RoomTypeId,
@@ -310,9 +329,15 @@ function planWallSpan(
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
   seedKey: string,
   exclude: ReadonlySet<WallEdge> = new Set(),
-  taken: Set<string> = new Set()
+  taken: Set<string> = new Set(),
+  hasBuiltWall?: BuiltWallQuery
 ): { placements: PropPlacement[]; wall: WallEdge | null } {
-  const walls = availableWalls(roomCells, doorEdgesFor, exclude);
+  // First pass: only built walls. Fallback to perimeter-minus-door only when none exist
+  // (ghost preview / tests without a deck wall map).
+  let walls = availableWalls(roomCells, doorEdgesFor, exclude, hasBuiltWall);
+  if (walls.length === 0 && hasBuiltWall) {
+    walls = availableWalls(roomCells, doorEdgesFor, exclude, undefined);
+  }
   const picked = pickWallEdge(walls, seedKey);
   if (!picked) return { placements: [], wall: null };
   const placements: PropPlacement[] = [];
@@ -342,15 +367,21 @@ function planDualWallSpan(
   secondary: PropVariant,
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
   const taken = new Set<string>();
-  const first = planWallSpan(typeId, primary, roomCells, doorEdgesFor, `${seedKey}:${primary}`, new Set(), taken);
+  const first = planWallSpan(
+    typeId, primary, roomCells, doorEdgesFor, `${seedKey}:${primary}`, new Set(), taken, hasBuiltWall
+  );
   const exclude = new Set<WallEdge>();
   if (first.wall !== null) {
     exclude.add(first.wall);
     // Prefer the opposite wall when available so bunks and lockers face different sides.
-    const walls = availableWalls(roomCells, doorEdgesFor, exclude);
+    let walls = availableWalls(roomCells, doorEdgesFor, exclude, hasBuiltWall);
+    if (walls.length === 0 && hasBuiltWall) {
+      walls = availableWalls(roomCells, doorEdgesFor, exclude, undefined);
+    }
     const opposite = walls.find((w) => w.edge === oppositeEdge(first.wall!));
     // Prefer the opposite wall so bunks/lockers (or stalls/sinks) face different sides.
     if (opposite && opposite.cells.some((c) => !taken.has(takenKey(c.cell)))) {
@@ -372,35 +403,64 @@ function planDualWallSpan(
     }
   }
   const second = planWallSpan(
-    typeId, secondary, roomCells, doorEdgesFor, `${seedKey}:${secondary}`, exclude, taken
+    typeId, secondary, roomCells, doorEdgesFor, `${seedKey}:${secondary}`, exclude, taken, hasBuiltWall
   );
   return [...first.placements, ...second.placements];
 }
 
 /**
- * Show lounge: stage spans one wall; seats fill every other door-clear cell
- * facing toward the stage wall.
+ * Yaw so local −Z points from `from` toward `to` (cell space; y → world Z).
+ * Chair fronts and directed backs both use local −Z.
+ */
+export function rotationFacingToward(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  fallback: PlacementRotation = 0
+): PlacementRotation {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 0 && dy === 0) return fallback;
+  if (Math.abs(dy) >= Math.abs(dx)) return (dy > 0 ? 2 : 0);
+  return (dx > 0 ? 1 : 3);
+}
+
+/**
+ * Show lounge: stage spans a real wall; seats fill every other door-clear cell
+ * facing toward the stage (not the open side).
  */
 function planShowLounge(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
   const taken = new Set<string>();
-  const stage = planWallSpan('show_lounge', 'show_stage', roomCells, doorEdgesFor, `${seedKey}:stage`, new Set(), taken);
+  const stage = planWallSpan(
+    'show_lounge', 'show_stage', roomCells, doorEdgesFor, `${seedKey}:stage`, new Set(), taken, hasBuiltWall
+  );
   const stageWall = stage.wall ?? 0;
-  const seatRotation = stageWall as PlacementRotation; // chair front (−Z) toward stage wall
+  const stageTarget = stage.placements.length > 0
+    ? {
+        x: stage.placements.reduce((s, p) => s + p.cell.x, 0) / stage.placements.length,
+        y: stage.placements.reduce((s, p) => s + p.cell.y, 0) / stage.placements.length,
+      }
+    : null;
   const isSingle = roomCells.length === 1;
   const placements = [...stage.placements];
   for (const entry of indexRoom(roomCells, doorEdgesFor)) {
     if (!isDoorClear(entry, isSingle)) continue;
     if (taken.has(takenKey(entry.cell))) continue;
-    // Seats need no wall of their own — fill the house facing the stage.
+    // Point seat cells at the stage. Same yaw as the stage wall would aim the chair
+    // mesh's open side at the open room edge (playtest), so invert by a half-turn.
+    const toward = stageTarget
+      ? rotationFacingToward(entry.cell, stageTarget, stageWall)
+      : stageWall as PlacementRotation;
+    const rotation = ((toward + 2) % 4) as PlacementRotation;
     placements.push({
       cell: entry.cell,
       cellIndex: entry.cellIndex,
       variant: 'show_seats',
-      rotation: seatRotation,
+      rotation,
       doorEdges: entry.doorEdges,
     });
   }
@@ -436,10 +496,13 @@ function planIntermittentTables(
 function planSnack(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
   const taken = new Set<string>();
-  const counters = planWallSpan('snack', 'snack_counter', roomCells, doorEdgesFor, `${seedKey}:counter`, new Set(), taken);
+  const counters = planWallSpan(
+    'snack', 'snack_counter', roomCells, doorEdgesFor, `${seedKey}:counter`, new Set(), taken, hasBuiltWall
+  );
   const isSingle = roomCells.length === 1;
   const remaining = indexRoom(roomCells, doorEdgesFor).filter(
     (entry) => isDoorClear(entry, isSingle) && !taken.has(takenKey(entry.cell))
@@ -483,14 +546,17 @@ function longestSpanLines(
 function planBuffet(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
   const taken = new Set<string>();
   const isSingle = roomCells.length === 1;
   const placements: PropPlacement[] = [];
 
   // Prefer a true wall span when the room has perimeter cells.
-  const wallSpan = planWallSpan('buffet', 'buffet_counter', roomCells, doorEdgesFor, `${seedKey}:buffet-wall`, new Set(), taken);
+  const wallSpan = planWallSpan(
+    'buffet', 'buffet_counter', roomCells, doorEdgesFor, `${seedKey}:buffet-wall`, new Set(), taken, hasBuiltWall
+  );
   if (wallSpan.placements.length > 0) {
     placements.push(...wallSpan.placements);
   } else {
@@ -577,9 +643,12 @@ function planBuffet(
 function planSlots(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
-  return planWallSpan('slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots`).placements;
+  return planWallSpan(
+    'slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots`, new Set(), new Set(), hasBuiltWall
+  ).placements;
 }
 
 /**
@@ -590,7 +659,8 @@ export function planRoomProps(
   typeId: RoomTypeId,
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
   if (furnitureKind(typeId) === 'none') return [];
 
@@ -617,15 +687,15 @@ export function planRoomProps(
   }
 
   if (typeId === 'staff_cabin') {
-    return planDualWallSpan('staff_cabin', 'crew_bunk', 'locker', roomCells, doorEdgesFor, seedKey);
+    return planDualWallSpan('staff_cabin', 'crew_bunk', 'locker', roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
   if (typeId === 'toilet') {
-    return planDualWallSpan('toilet', 'toilet_stall', 'sink', roomCells, doorEdgesFor, seedKey);
+    return planDualWallSpan('toilet', 'toilet_stall', 'sink', roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
-  if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, seedKey);
-  if (typeId === 'snack') return planSnack(roomCells, doorEdgesFor, seedKey);
-  if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey);
-  if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey);
+  if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  if (typeId === 'snack') return planSnack(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
 
   // Legacy per-cell path for cocktail bar, theater, medbay, pool, etc.
   const placements: PropPlacement[] = [];

@@ -165,8 +165,32 @@ test('show lounge stages one wall and seats fill the rest facing the stage', () 
   const seats = plan.filter((p) => p.variant === 'show_seats');
   expect(stages.length).toBeGreaterThanOrEqual(2);
   expect(seats.length).toBe(roomCells.length - stages.length);
-  // Seats face the same wall the stage backs against.
-  expect(new Set(seats.map((p) => p.rotation))).toEqual(new Set(stages.map((p) => p.rotation)));
+  // Chair mesh faces local +Z, so seat yaw is opposite the stage's wall-back yaw.
+  expect(new Set(seats.map((p) => p.rotation))).toEqual(
+    new Set(stages.map((p) => ((p.rotation + 2) % 4)))
+  );
+});
+
+test('show lounge wall-span prefers built walls and never the open side', () => {
+  // 2×2 with bulkheads on edges 0,1,3 — edge 2 is the wall-less opening.
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 },
+  ];
+  const built = new Set(['0,0:0', '1,0:0', '0,0:3', '0,1:3', '1,0:1', '1,1:1']);
+  const hasBuiltWall = (cell: { x: number; y: number }, edge: WallEdge) =>
+    built.has(`${cell.x},${cell.y}:${edge}`);
+  const plan = planRoomProps('show_lounge', roomCells, () => [], 'cabaret-2x2', hasBuiltWall);
+  const stages = plan.filter((p) => p.variant === 'show_stage');
+  const seats = plan.filter((p) => p.variant === 'show_seats');
+  expect(stages.length).toBeGreaterThanOrEqual(1);
+  // Stage backs a real wall — never the open +Y edge (2).
+  expect(stages.every((p) => p.rotation !== 2)).toBe(true);
+  expect([0, 1, 3]).toContain(stages[0].rotation);
+  // Seats face the stage (chair +Z toward stage ⇒ yaw = stageWall + 2).
+  for (const seat of seats) {
+    expect(seat.rotation).toBe(((stages[0].rotation + 2) % 4));
+  }
 });
 
 test('snack counters wall-span; round tables intermittently fill leftover cells', () => {

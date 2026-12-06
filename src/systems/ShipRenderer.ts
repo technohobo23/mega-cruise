@@ -63,6 +63,7 @@ export class ShipRenderer {
   private activeDeck = 0;
   private vesselClassId: VesselClassId = 'coastal_bucket';
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
+  private hasWall: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.materials = new DeckMaterials(assets);
@@ -108,6 +109,7 @@ export class ShipRenderer {
 
   private bindDeckQueries(deck: DeckManager): void {
     this.hasDoor = (x, y, edge, z) => deck.hasDoor(x, y, edge, z);
+    this.hasWall = (x, y, edge, z) => deck.hasWall(x, y, edge, z);
   }
 
   redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
@@ -116,13 +118,18 @@ export class ShipRenderer {
     this.activeRooms = snap.rooms;
     this.activeDeck = deck.getActiveDeck();
     const rooms = snap.rooms.filter((room) => room.z <= deck.getActiveDeck());
-    // Doors affect prop placement/orientation — include them so door edits rebuild furniture.
+    // Doors and built walls affect prop placement/orientation — rebuild when either changes.
     const doorSig = deck.exportAllDoors()
       .filter((door) => door.z <= deck.getActiveDeck())
       .map((door) => `${door.z},${door.x},${door.y},${door.edge}`)
       .sort()
       .join(';');
-    const signature = `${this.elevation}|${doorSig}|` + rooms.map((r) =>
+    const wallSig = deck.exportAllWalls()
+      .filter((wall) => wall.z <= deck.getActiveDeck())
+      .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge}`)
+      .sort()
+      .join(';');
+    const signature = `${this.elevation}|${doorSig}|${wallSig}|` + rooms.map((r) =>
       `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`
     ).join(';');
     if (signature === this.roomSignature) return;
@@ -194,7 +201,8 @@ export class ShipRenderer {
       typeId,
       roomCells,
       (cell) => doorEdgesForCell(cell.x, cell.y, z, this.hasDoor),
-      seedKey
+      seedKey,
+      (cell, edge) => this.hasWall(cell.x, cell.y, edge, z)
     );
     for (const slot of plan) {
       if (onlyCells && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
