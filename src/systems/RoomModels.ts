@@ -149,14 +149,16 @@ export class RoomModels {
       for (const px of [-0.42, 0.42]) box(px, 0.77, -0.3, 0.025, 0.42, 0.025, 0xc0bc9a, 0.4);
       box(0, 0.98, -0.24, 0.92, 0.045, 0.36, 0xf4e0b0);
     } else if (variant === 'slots' || (type === 'slots' && variant === 'default')) {
+      // Cabinets wedged toward −Z so back-to-back banks nearly meet at the cell edge;
+      // stools stay on the +Z aisle side.
       for (const px of [-0.22, 0.22]) {
-        box(px, 0.22, -0.13, 0.31, 0.44, 0.36, 0x34314e);
-        box(px, 0.62, -0.2, 0.31, 0.4, 0.25, 0x595076);
-        box(px, 0.63, -0.058, 0.24, 0.22, 0.02, 0x36b9b1);
-        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.63, -0.04, 0.05, 0.13, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
-        box(px, 0.85, -0.2, 0.29, 0.05, 0.23, 0xe9b65f, 0.4);
-        cylinder(px, 0.17, 0.23, 0.055, 0.34, 0xdeb565, 0.6);
-        cylinder(px, 0.35, 0.23, 0.2, 0.055, 0x9b5478);
+        box(px, 0.22, -0.28, 0.31, 0.44, 0.36, 0x34314e);
+        box(px, 0.62, -0.34, 0.31, 0.4, 0.25, 0x595076);
+        box(px, 0.63, -0.2, 0.24, 0.22, 0.02, 0x36b9b1);
+        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.63, -0.18, 0.05, 0.13, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
+        box(px, 0.85, -0.34, 0.29, 0.05, 0.23, 0xe9b65f, 0.4);
+        cylinder(px, 0.17, 0.28, 0.055, 0.34, 0xdeb565, 0.6);
+        cylinder(px, 0.35, 0.28, 0.2, 0.055, 0x9b5478);
       }
     } else switch (type) {
       case 'bunk':
