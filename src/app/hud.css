@@ -128,6 +128,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .mm-svg { width: 100%; height: 100px; max-height: 100px; }
 .mm-deck-tab { height: 24px; padding: 1px 4px; font-size: 14px; border-radius: 10px; }
 .mm-deck-tab.active { background: linear-gradient(#03415a, #00101b 65%, #002c3e); border-color: #16cdff; box-shadow: inset 0 1px 3px #8bebff, 0 0 3px #0093b7; }
+.mm-decks-many .mm-deck-tab { font-size: 11px; padding-inline: 2px; }
 .mm-deck-tab span { opacity: 1; margin-left: 2px; font-weight: 700; }
 .mm-legend { font-size: 12px; line-height: 15px; text-align: center; color: #fff; white-space: nowrap; }
 .room-inspector { --inspector-top: calc(var(--hud-top) + 257px); top: var(--inspector-top); right: 5px; width: var(--map-width); max-height: calc(100vh - var(--inspector-top) - 78px); }

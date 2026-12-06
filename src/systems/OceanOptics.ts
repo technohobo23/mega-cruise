@@ -20,13 +20,15 @@ export class OceanOptics {
   private readonly skyScene = new THREE.Scene();
   private readonly skyDome = new Sky();
   private readonly cubeCamera = new THREE.CubeCamera(0.1,2000,this.sky);
-  private readonly reflectionPlane = new THREE.Plane(new THREE.Vector3(0,1,0), -HULL_WATERLINE_Y - 0.025);
-  private readonly refractionPlane = new THREE.Plane(new THREE.Vector3(0,-1,0), HULL_WATERLINE_Y + 0.025);
+  private readonly reflectionPlane: THREE.Plane;
+  private readonly refractionPlane: THREE.Plane;
   private readonly direction = new THREE.Vector3();
   private skySignature = '';
   private mirror: THREE.Camera | null = null;
 
-  constructor() {
+  constructor(private readonly waterline = HULL_WATERLINE_Y) {
+    this.reflectionPlane = new THREE.Plane(new THREE.Vector3(0,1,0), -waterline - 0.025);
+    this.refractionPlane = new THREE.Plane(new THREE.Vector3(0,-1,0), waterline + 0.025);
     // Match the HDR sky's radiance to the exposure used by the existing game scene.
     this.skyDome.material.fragmentShader = this.skyDome.material.fragmentShader.replace('vec4( texColor, 1.0 )','vec4( texColor * 0.12, 1.0 )');
     this.skyDome.scale.setScalar(1500);
@@ -65,7 +67,7 @@ export class OceanOptics {
     const mirror = this.mirror;
     mirror.copy(camera);
     camera.getWorldPosition(mirror.position);
-    mirror.position.y = 2*HULL_WATERLINE_Y - mirror.position.y;
+    mirror.position.y = 2*this.waterline - mirror.position.y;
     camera.getWorldDirection(this.direction);
     this.direction.y *= -1;
     mirror.up.copy(camera.up); mirror.up.y *= -1;

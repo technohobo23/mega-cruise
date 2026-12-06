@@ -20,6 +20,12 @@ import {
   planRoomProps,
   PropPlacement,
 } from '@/systems/FurnitureOrientation';
+import { tiamatDeckOutline } from '@/systems/TiamatStructure';
+import { buildTiamatStern } from '@/systems/TiamatStern';
+import { buildTiamatStacks } from '@/systems/TiamatStacks';
+import { buildTiamatBridge } from '@/systems/TiamatBridge';
+import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
@@ -61,6 +67,7 @@ export class ShipRenderer {
   private activeGlazing: EdgeCell[] = [];
   private activeRooms: RoomInstance[] = [];
   private activeDeck = 0;
+  private tiamat = false;
   private vesselClassId: VesselClassId = 'coastal_bucket';
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private hasWall: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
@@ -85,10 +92,11 @@ export class ShipRenderer {
   }
 
   redraw(deck: DeckManager, snap: SimSnapshot): void {
+    this.tiamat = snap.vesselClassId === 'tiamat';
     this.vesselClassId = snap.vesselClassId;
     this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
-    this.forwardOffset = deckOffsetX(deck.getActiveDeck());
+    this.forwardOffset = deckOffsetX(deck.getActiveDeck(), this.vesselClassId);
     const stairsSig = deck
       .getStairsOnDeck(deck.getActiveDeck())
       .map((s) => `${s.x},${s.y},${s.graphic}`)
@@ -143,7 +151,7 @@ export class ShipRenderer {
       if (!parent) {
         parent = new THREE.Group();
         parent.name = `deck-rooms-${room.z}`;
-        parent.position.set(deckOffsetX(room.z), deckElevation(room.z), 0);
+        parent.position.set(deckOffsetX(room.z, this.vesselClassId), deckElevation(room.z), 0);
         this.rooms.add(parent);
         deckGroups.set(room.z, parent);
       }
@@ -230,6 +238,7 @@ export class ShipRenderer {
     this.assets.clear(this.floors);
     this.assets.clear(this.gangway);
     this.floors.position.y = 0;
+    this.gangway.position.x = this.forwardOffset;
     this.gangway.position.y = this.elevation;
     for (let z = 0; z <= deck.getActiveDeck(); z++) this.buildDeckFloor(deck, z);
   }
@@ -237,22 +246,33 @@ export class ShipRenderer {
   private buildDeckFloor(deck: DeckManager, z: number): void {
     const floor = new THREE.Group();
     floor.name = `deck-floor-${z}`;
-    floor.position.set(deckOffsetX(z), deckElevation(z), 0);
+    floor.position.set(deckOffsetX(z, this.vesselClassId), deckElevation(z), 0);
     this.floors.add(floor);
     const width = deck.getWidth(z), height = deck.getHeight();
     const cells: { x: number; y: number }[] = [];
-    for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) cells.push({ x, y });
+    for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) {
+      if (deck.isBuildableCell(x, y, z)) cells.push({ x, y });
+    }
     this.addTiles(floor, cells, this.materials.teak, 0);
     // Thin grid seams keep construction readable without dominating the deck artwork.
     const vertices: number[] = [];
-    for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
-    for (let y = 0; y <= height; y++) vertices.push(-0.5, 0.008, y - 0.5, width - 0.5, 0.008, y - 0.5);
+    if (this.tiamat) {
+      for (const { x, y } of cells) {
+        vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
+          x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
+        if (!deck.isBuildableCell(x + 1, y, z)) vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
+        if (!deck.isBuildableCell(x, y + 1, z)) vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+      }
+    } else {
+      for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
+      for (let y = 0; y <= height; y++) vertices.push(-0.5, 0.008, y - 0.5, width - 0.5, 0.008, y - 0.5);
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
     const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: 0x8e7658, transparent: true, opacity: 0.27 }));
     lines.userData.ownedGeometry = lines.userData.ownedMaterial = true;
     floor.add(lines);
-    const gangway = deck.getGangwayCell();
+    const gangway = deck.getGangwayCell(z);
     // #24: orange drydock-only gangway marker on D0 (separate group, toggled by phase).
     if (z === 0 && deck.getActiveDeck() === 0) {
       this.cell(this.gangway, gangway.x, gangway.y, 0xff8c24, 0.65, 0.08).renderOrder = 6;
@@ -294,36 +314,45 @@ export class ShipRenderer {
   }
 
   private buildHull(deckManager: DeckManager): void {
-    const width = deckManager.getWidth(0), height = deckManager.getHeight();
+    const width = this.tiamat ? deckManager.getCoreWidth() : deckManager.getWidth(0), height = deckManager.getHeight();
+    const baseOffset = deckOffsetX(0, this.vesselClassId);
     const activeDeck = deckManager.getActiveDeck();
     const a = this.assets;
     a.clear(this.hull);
-    const shape = shipOutline(width, height);
-    const underwater = new THREE.Mesh(underwaterHullGeometry(width, height), a.material(0xa54332, 0.08, 0.65));
+    const outline = (z: number) => this.tiamat ? tiamatDeckOutline(width, height, z) : shipOutline(deckManager.getWidth(z), height, z);
+    const shape = outline(0);
+    const underwater = new THREE.Mesh(underwaterHullGeometry(width, height, shape, baseOffset), a.material(0xa54332, 0.08, 0.65));
     underwater.name = 'red-underwater-hull';
     underwater.castShadow = underwater.receiveShadow = true;
     underwater.userData.ownedGeometry = true;
     this.hull.add(underwater);
     // The navy boot top meets the red antifouling paint at the actual water surface.
-    this.shell(shape, HULL_WATERLINE_Y + 0.035, 0.2 - (HULL_WATERLINE_Y + 0.035), 0x193b50);
-    this.shell(shape, 0.19, 0.055, 0xc5a264);
-    this.shell(shape, 0.26, 0.55, 0xe4e4d5);
-    this.shell(shape, 0.79, 0.06, 0xc4ae87);
+    this.shell(shape, HULL_WATERLINE_Y + 0.035, 0.2 - (HULL_WATERLINE_Y + 0.035), 0x193b50, true, baseOffset);
+    this.shell(shape, 0.19, 0.055, this.tiamat ? 0xf0f4f5 : 0xc5a264, true, baseOffset);
+    this.shell(shape, 0.26, 0.55, this.tiamat ? 0x3588bc : 0xe4e4d5, true, baseOffset);
+    this.shell(shape, 0.79, 0.06, this.tiamat ? 0xf0f4f5 : 0xc4ae87, true, baseOffset);
     // Identical scale on every level: lower each plate onto the existing wall height.
     for (let z = 1; z <= activeDeck; z++) {
       // Leave room for the teak finish, avoiding coplanar plate/floor flicker.
-      this.shell(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z) - DECK_PLATE_THICKNESS,
-        DECK_PLATE_THICKNESS - 0.01, 0xd6c39d, false, deckOffsetX(z));
+      this.shell(outline(z), deckElevation(z) - DECK_PLATE_THICKNESS,
+        DECK_PLATE_THICKNESS - 0.01, this.tiamat ? 0xf0f4f5 : 0xd6c39d, false, deckOffsetX(z, this.vesselClassId));
+    }
+    if (this.tiamat) {
+      for (let z = 0; z <= activeDeck; z++) {
+        this.shell(outline(z), deckElevation(z) - 0.009, 0.005, 0xffffff, false, deckOffsetX(z, this.vesselClassId));
+      }
     }
     // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
-    this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x, deckManager.getWallSegments(0));
+    this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x, deckManager.getWallSegments(0), baseOffset);
     for (let z = 1; z <= activeDeck; z++) {
-      this.outlineRails(shipOutline(deckManager.getWidth(z), height, false), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z));
+      this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z, this.vesselClassId), height);
     }
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
     const center = (height - 1) / 2;
     if (activeDeck === deckManager.getDeckCount() - 1) {
-      if (hasForwardBridge(this.vesselClassId)) {
+      if (this.tiamat) {
+        buildTiamatBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
+      } else if (hasForwardBridge(this.vesselClassId)) {
         buildForwardBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
       } else {
         buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
@@ -343,8 +372,12 @@ export class ShipRenderer {
       const glass = a.cylinder(this.hull, x, 0.53, z + (z < 0 ? -0.035 : 0.035), 0.16, 0.02, 0x2b5c70, 0.3);
       glass.rotation.x = Math.PI / 2;
     }
+    if (this.tiamat) buildTiamatStern(this.hull, a, height, activeDeck, width, this.materials.teak);
+    if (this.tiamat && activeDeck === deckManager.getDeckCount() - 1) {
+      buildTiamatStacks(this.hull, a, height, deckManager.getDeckCount());
+    }
     a.batch(this.hull);
-    const name = a.label('MEGA CRUISE', '#fff3ce', 2.1, true);
+    const name = a.label(this.tiamat ? 'TIAMAT' : 'MEGA CRUISE', '#fff3ce', this.tiamat ? 3.2 : 2.1, true);
     name.position.set(width * 0.44, 0.34, height - 0.05);
     this.hull.add(name);
     this.railSignature = this.glazingSignature(deckManager);
@@ -355,11 +388,18 @@ export class ShipRenderer {
       .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge},${wall.style}`).sort().join(';');
   }
 
-  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0): void {
+  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0, height = 0): void {
     const posts = new Set<string>();
     const runs: THREE.CurvePath<THREE.Vector2>[] = [];
     let previousEnd: THREE.Vector2 | undefined;
     const gaps = glazingRailGaps(walls);
+    if (this.tiamat && Math.abs(elevation - deckElevation(TIAMAT_CROSSWAY.deck)) < 0.001) {
+      // Both landings meet the existing wing floors without railings across their entrances.
+      for (const z of [TIAMAT_STERN.wingWidth - 0.5, height - TIAMAT_STERN.wingWidth - 0.5]) {
+        gaps.push({ minX: TIAMAT_CROSSWAY.minX - offsetX, maxX: TIAMAT_CROSSWAY.maxX - offsetX,
+          minZ: z - 0.015, maxZ: z + 0.015 });
+      }
+    }
     if (gateX !== null) gaps.push({ minX: gateX - BOARDING_WIDTH / 2, maxX: gateX + BOARDING_WIDTH / 2,
       minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
     const path = shape.getPoints(32);
@@ -402,7 +442,7 @@ export class ShipRenderer {
     for (let z = 0; z <= deck.getActiveDeck(); z++) {
       const level = new THREE.Group();
       level.name = `deck-walls-${z}`;
-      level.position.set(deckOffsetX(z), deckElevation(z), 0);
+      level.position.set(deckOffsetX(z, this.vesselClassId), deckElevation(z), 0);
       this.walls.add(level);
       const segments = deck.getWallSegments(z);
       this.wallRun(level, segments);
@@ -438,7 +478,7 @@ export class ShipRenderer {
 
   updateLabels(deck: DeckManager, snap: SimSnapshot, focusIds: Set<string>): void {
     const z = deck.getActiveDeck();
-    this.labels.position.x = deckOffsetX(z);
+    this.labels.position.x = deckOffsetX(z, this.vesselClassId);
     this.gangway.visible = z === 0 && snap.phase === 'drydock';
     const rooms = snap.rooms.filter((room) => room.z === z);
     const disconnected = new Set(snap.hallwayReport.disconnectedRoomIds);
@@ -476,7 +516,7 @@ export class ShipRenderer {
       }
     }
     // D0 boarding label lives on the #24 gangway marker group (drydock-only).
-    const gangway = deck.getGangwayCell();
+    const gangway = deck.getGangwayCell(z);
     if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
       const label = this.assets.label('STAIRS', '#ffe3a0', 0.95);
       label.position.set(gangway.x, this.elevation + 0.4, gangway.y);
@@ -504,6 +544,7 @@ export class ShipRenderer {
     const roomAt = new Map<string, RoomInstance>();
     rooms.forEach((r) => r.cells.forEach((c) => roomAt.set(`${c.x},${c.y}`, r)));
     for (let y = 0; y < data.height; y++) for (let x = 0; x < data.width; x++) {
+      if (this.tiamat && !isVesselDeckCell('tiamat', data.width, data.height, this.activeDeck + 1, x, y, this.activeDeck)) continue;
       let color: number;
       let alpha: number;
       if (mode === 'flow') {

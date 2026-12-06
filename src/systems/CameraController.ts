@@ -62,15 +62,16 @@ export class CameraController {
     }, { ...options, passive: false });
   }
 
-  frame(width: number, height: number, elevation: number, reset = false): void {
+  frame(width: number, height: number, elevation: number, reset = false, bounds?: { minX: number; maxX: number }): void {
     // Frame the complete vessel, including its extended prow and rounded stern.
-    const bowTip = width + bowLength(height);
-    this.span = Math.max(22, bowTip + 1.85 + height);
+    const bowTip = bounds?.maxX ?? width + bowLength(height);
+    const stern = bounds?.minX ?? -1.85;
+    this.span = Math.max(22, bowTip - stern + height);
     this.deckY = elevation;
     // Aim below the deck to include its hull supports and the repair floor.
     // Follow upper decks at the same rate as the existing deck transitions.
     this.targetY = (elevation - 0.9) * 0.75;
-    this.target.set((bowTip - 1.85) / 2 + this.worldOffsetX, this.targetY, (height - 1) / 2 + this.worldOffsetZ);
+    this.target.set((bowTip + stern) / 2 + this.worldOffsetX, this.targetY, (height - 1) / 2 + this.worldOffsetZ);
     if (reset) {
       this.azimuth = HOME_AZIMUTH;
       this.polar = HOME_POLAR;

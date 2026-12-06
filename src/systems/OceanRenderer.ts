@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SimSnapshot } from '@/sim/types';
+import { boardingWorldX } from '@/sim/DeckLayout';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { DrydockRenderer } from '@/systems/DrydockRenderer';
 import { bowLength, HULL_WATERLINE_Y } from '@/systems/ShipHull';
@@ -10,6 +11,7 @@ import { OceanWake } from '@/systems/OceanWake';
 import { OceanOptics } from '@/systems/OceanOptics';
 import { OceanSpray } from '@/systems/OceanSpray';
 import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
+import { beachWaterMaterial, TIAMAT_POOL_WATER_Y } from '@/systems/TiamatBeachMaterials';
 
 export class OceanRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -17,6 +19,8 @@ export class OceanRenderer {
   private simulation: OceanSimulation | null = null;
   private readonly wake = new OceanWake();
   private readonly optics = new OceanOptics();
+  private poolOptics: OceanOptics | null = null;
+  private readonly poolMaterial: THREE.ShaderMaterial;
   private readonly spray = new OceanSpray();
   private timer: OceanGpuTimer | null = null;
   private pendingDt = 0;
@@ -31,6 +35,7 @@ export class OceanRenderer {
   private signature = '';
 
   constructor(private readonly scene: THREE.Scene, private readonly assets: ThreeAssets) {
+    this.poolMaterial = beachWaterMaterial(assets);
     this.drydock = new DrydockRenderer(scene, assets);
     this.foamDetail.wrapS = this.foamDetail.wrapT = THREE.RepeatWrapping;
     this.foamDetail.anisotropy = 4;
@@ -63,6 +68,7 @@ export class OceanRenderer {
   }
 
   update(dt: number, snap: SimSnapshot, width: number, height: number): void {
+    if (snap.vesselClassId === 'tiamat') width = snap.hullWidth;
     this.time += dt;
     this.pendingDt += dt;
     const sailing = snap.phase === 'sailing';
@@ -82,11 +88,12 @@ export class OceanRenderer {
     uniforms.uBowLength.value = bowLength(height);
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
-    this.drydock.update(snap.phase === 'drydock', width, height, Math.floor(snap.hullWidth / 2), snap.fleet);
-    const signature = `${width},${height}`;
+    const entryX = boardingWorldX(snap.hullWidth, snap.deckCount, snap.vesselClassId);
+    this.drydock.update(snap.phase === 'drydock', width, height, entryX, snap.fleet);
+    const signature = `${width},${height},${entryX}`;
     if (signature !== this.signature) {
       this.signature = signature;
-      this.buildPier(snap.hullWidth);
+      this.buildPier(entryX);
     }
   }
 
@@ -118,6 +125,7 @@ export class OceanRenderer {
       this.optics.updateSky(renderer,this.scene,uniforms.uDrydock.value>0.5);
       this.timer.begin('captures');
       this.optics.capture(renderer,this.scene,camera,this.water,this.spray.root);
+      this.capturePools(renderer, camera);
       this.timer.end();
       this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y);
       this.water.userData.ocean = {
@@ -134,14 +142,40 @@ export class OceanRenderer {
 
   reset(): void {
     this.simulation?.reset(); this.wake.reset(); this.optics.reset();
+    this.poolOptics?.reset();
     // Timer queries belonged to the lost context and cannot be reused.
     this.timer = null;
   }
 
-  private buildPier(width: number): void {
+  /** Pools share the ocean's GPU spectrum and optics, with a mirror at their own elevation. */
+  private capturePools(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    let visible = false;
+    this.scene.traverseVisible(object => {
+      if (object instanceof THREE.Mesh && object.material === this.poolMaterial) visible = true;
+    });
+    if (!visible) return;
+    this.poolOptics ??= new OceanOptics(TIAMAT_POOL_WATER_Y);
+    const optics = this.poolOptics;
+    optics.reflection.texture.name = 'pool-planar-reflection';
+    optics.refraction.texture.name = 'pool-scene-color';
+    const pool = this.poolMaterial.uniforms;
+    for (let band = 0; band < 3; band++) {
+      pool[`uDisplacement${band}`].value = this.simulation!.displacement[band];
+      pool[`uSlope${band}`].value = this.simulation!.slope[band];
+    }
+    pool.uSky.value = this.optics.sky.texture;
+    pool.uReflection.value = optics.reflection.texture;
+    pool.uReflectionMatrix.value = optics.reflectionMatrix;
+    pool.uSceneColor.value = optics.refraction.texture;
+    pool.uSceneDepth.value = optics.refraction.depthTexture;
+    pool.uInverseProjection.value = optics.inverseProjection;
+    pool.uResolution.value = optics.resolution;
+    optics.capture(renderer, this.scene, camera, this.water, this.spray.root);
+  }
+
+  private buildPier(x: number): void {
     const a = this.assets;
     a.clear(this.pier);
-    const x = Math.floor(width / 2);
     a.box(this.pier, x, 0.47, -4.0, 9, 0.35, 2.7, 0xa48c6b);
     for (let i = 0; i < 42; i++) a.box(this.pier, x - 4.38 + i * 0.214, 0.663, -4.0, 0.2, 0.04, 2.65, i % 3 ? 0xb6a17e : 0xa79471);
     for (const px of [x - 4, x - 2, x, x + 2, x + 4]) {
@@ -170,6 +204,7 @@ export class OceanRenderer {
     this.water.geometry.dispose();
     this.water.material.dispose();
     this.foamDetail.dispose();
+    this.poolOptics?.dispose();
     this.simulation?.dispose(); this.wake.dispose(); this.optics.dispose(); this.spray.dispose(); this.timer?.dispose();
   }
 }

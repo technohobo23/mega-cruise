@@ -1,5 +1,6 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
+import { STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -17,8 +18,9 @@ import {
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
+import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -239,6 +241,9 @@ export class GameSim {
   exportSaveData(): Record<string, unknown> {
     return {
       v: 1,
+      sternBalconyVersion: STERN_BALCONY_VERSION,
+      sternBalconyRows: STERN_BALCONY_ROWS,
+      tiamatSternVersion: TIAMAT_STERN_VERSION,
       activeShipId: this.activeShipId,
       activeBerth: this.activeBerth,
       nextShipSeq: this.nextShipSeq,
@@ -349,8 +354,8 @@ export class GameSim {
     this.voyageHistory = Array.isArray(raw.voyageHistory) ? (raw.voyageHistory as VoyageSummary[]) : [];
     this.passengers = 0;
     this.stats = { happiness: 78, hunger: 82, boredom: 76, health: 88, ...(raw.stats as PassengerStats | undefined) };
-    this.rooms = this.normalizeFixedAttractions(this.rooms, this.hullWidth, this.hullHeight, this.deckCount, true, this.staff);
-    for (const ship of this.inactiveShips.values()) ship.rooms = this.normalizeFixedAttractions(ship.rooms, ship.hullWidth, ship.hullHeight, ship.deckCount, false, ship.staff);
+    this.rooms = this.normalizeFixedAttractions(this.rooms, this.hullWidth, this.hullHeight, this.deckCount, true, this.staff, this.vesselClassId);
+    for (const ship of this.inactiveShips.values()) ship.rooms = this.normalizeFixedAttractions(ship.rooms, ship.hullWidth, ship.hullHeight, ship.deckCount, false, ship.staff, ship.vesselClassId);
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
@@ -442,6 +447,11 @@ export class GameSim {
 
   purchaseVessel(targetId: VesselClassId): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Purchase ships in Drydock.' };
+    const occupied = new Set(this.getOwnedShips().map((ship) => ship.berth));
+    const berth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => !occupied.has(i));
+    if (occupied.size >= MAX_BERTHS || berth === undefined) {
+      return { ok: false, message: `All ${MAX_BERTHS} berths are occupied. Trade in an existing ship to commission another class.` };
+    }
     const target = VESSEL_CLASSES[targetId];
     if (!target) return { ok: false, message: 'This ship is not for sale.' };
     if (this.getStars() < target.minStars || this.voyageNumber < target.minVoyages) {
@@ -449,7 +459,6 @@ export class GameSim {
     }
     const cost = this.getDrydockCost(target.purchaseCost);
     if (this.funds < cost) return { ok: false, message: `Need $${cost.toLocaleString()} to buy this ship.` };
-    const berth = Math.max(...this.getOwnedShips().map((ship) => ship.berth)) + 1;
     this.deckCallbacks.onShipChanging?.(this.activeShipId);
     this.inactiveShips.set(this.activeShipId, this.captureActiveShip());
     this.funds -= cost;
@@ -461,7 +470,8 @@ export class GameSim {
       selectedRoute: ['bait_bay'], selectedCruiseLength: 'day_trip', activeFlag: 'domestic',
       maritimeHeat: 0, nextRoomSeq: 1, nextStaffSeq: 1,
     });
-    this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}; Berth ${berth + 2} is empty and ready for another ship.`, 'good');
+    const nextBerth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => i !== berth && !occupied.has(i));
+    this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}. ${nextBerth === undefined ? 'All five berths are occupied.' : `Berth ${nextBerth + 1} is empty and ready for another ship.`}`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };
@@ -667,13 +677,12 @@ export class GameSim {
   }
 
   /**
-   * Unified SimTower Progression Tier (1..4):
+   * Unified SimTower Progression Tier (1..5):
    * Reaching either the Star Rating OR buying the Vessel Class unlocks that entire Tier automatically!
    */
   getProgressionTier(): ProgressionTier {
     const vesselTier = Math.max(...this.getOwnedShips().map((ship) => VESSEL_CLASSES[ship.vesselClassId].tier));
-    const starTier = Math.min(4, this.getStars());
-    return Math.max(1, Math.min(4, Math.max(vesselTier, starTier))) as ProgressionTier;
+    return Math.max(1, Math.min(5, Math.max(vesselTier, this.getStars()))) as ProgressionTier;
   }
 
   /**
@@ -688,6 +697,7 @@ export class GameSim {
       2: ['weekend'],
       3: ['week_liner'],
       4: ['perpetual'],
+      5: [],
     };
 
     // Stars/tier unlock cruise lengths. Tech cards stay real cash purchases:
@@ -709,7 +719,8 @@ export class GameSim {
     return newlyUnlocked;
   }
 
-  getGangwayCell(): { x: number; y: number } {
+  getGangwayCell(_z = 0): { x: number; y: number } {
+    void _z;
     return { x: Math.floor(this.hullWidth / 2), y: 0 };
   }
 
@@ -1190,6 +1201,15 @@ export class GameSim {
 
   /** Shared by construction, blueprint preflight and placement previews. */
   getRoomPlacementError(typeId: RoomTypeId, cells: readonly { x: number; y: number }[], z: number, rotation: PlacementRotation = 0): string | null {
+    if (cells.some(c => isVesselStructureCell(this.vesselClassId, this.deckCount, c.x, c.y, z, this.getDeckWidth(z)))) {
+      if (cells.some(c => c.x >= this.getDeckWidth(z) - TIAMAT_BRIDGE.aftColumns)) {
+        return 'The forward bridge is fixed ship structure. Build behind it or on a lower deck.';
+      }
+      return 'The twin funnel platform is fixed ship structure. Build around it or on a lower deck.';
+    }
+    if (cells.some(c => !isVesselDeckCell(this.vesselClassId, this.getDeckWidth(z), this.hullHeight, this.deckCount, c.x, c.y, z))) {
+      return this.vesselClassId === 'tiamat' ? 'Keep the stern canyon open. Build on the deck wings or the lower aft promenade.' : 'The room must fit entirely on the deck.';
+    }
     const def = ROOM_CATALOG[typeId];
     if (def.topDeckOnly && z !== this.deckCount - 1) {
       return `${def.name} can only be built on the top deck (Deck ${this.deckCount}).`;
@@ -1220,7 +1240,8 @@ export class GameSim {
     return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; its launch tower needs open sky.` : null;
   }
 
-  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[]): RoomInstance[] {
+  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], _vessel: VesselClassId): RoomInstance[] {
+    void _vessel;
     let result = [...rooms];
     for (const room of rooms) {
       const def = ROOM_CATALOG[room.typeId], fixed = def.fixedFootprint;
@@ -2077,6 +2098,7 @@ export class GameSim {
   widenVesselHull(): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to modify hull.' };
     const v = VESSEL_CLASSES[this.vesselClassId];
+    if (v.fixedStructure) return { ok: false, message: `${v.name} has no structural upgrades.` };
     if (this.hullWidth >= v.maxWidth && this.hullHeight >= v.maxHeight) {
       return {
         ok: false,
@@ -2100,6 +2122,7 @@ export class GameSim {
 
   stampVesselDeck(): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to stamp decks.' };
+    if (VESSEL_CLASSES[this.vesselClassId].fixedStructure) return { ok: false, message: 'Tiamat Class has no structural upgrades.' };
     const error = this.getDeckAdditionError();
     if (error) return { ok: false, message: error };
     const v = VESSEL_CLASSES[this.vesselClassId];

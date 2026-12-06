@@ -48,7 +48,7 @@ export type StaffRole =
 /** Legacy save-game role ids still accepted by `normalizeStaffMember`. */
 export type LegacyStaffRole = StaffRole | 'busboy';
 
-export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan';
+export type VesselClassId = 'coastal_bucket' | 'party_ferry' | 'resort_liner' | 'mega_leviathan' | 'tiamat';
 
 /** Ship-local state. Money, debt, achievements and progression belong to the company. */
 export interface OwnedShip {
@@ -73,7 +73,7 @@ export interface OwnedShip {
 
 export type FleetShip = Pick<OwnedShip, 'id' | 'berth' | 'vesselClassId' | 'hullWidth' | 'hullHeight' | 'deckCount'>;
 
-export type ProgressionTier = 1 | 2 | 3 | 4;
+export type ProgressionTier = 1 | 2 | 3 | 4 | 5;
 
 export interface TierUnlockDef {
   tier: ProgressionTier;
@@ -157,6 +157,8 @@ export interface VesselClassDef {
   tradeInValue: number;
   widenHullCost: number;
   stampDeckCost: number;
+  /** Delivered at its final dimensions; structural upgrades and refits are unavailable. */
+  fixedStructure?: boolean;
   minStars: number;
   minVoyages: number;
 }
@@ -285,7 +287,7 @@ export interface RoomDef {
   spendPerGuest: number;
   /** How quickly cleanliness decays during sailing (0-100 scale per second). */
   messRate: number;
-  /** SimTower Progression Tier (1..4) required to build or upgrade into this tier (1 = available Day 1). */
+  /** SimTower Progression Tier (1..5) required to build or upgrade into this tier (1 = available Day 1). */
   requiredTier?: ProgressionTier;
   /** Paid license required to build/upgrade into this room (buy in Unlocks). */
   requiredTech?: TechId;
