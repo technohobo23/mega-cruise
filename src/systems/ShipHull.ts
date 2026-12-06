@@ -32,8 +32,8 @@ export function shipOutline(width: number, height: number, pointedBow = true): T
 }
 
 /** Closed underwater body with rounded bilges, a flat keel, and a raked bow stem. */
-export function underwaterHullGeometry(width: number, height: number): THREE.BufferGeometry {
-  const contour = shipOutline(width, height).getPoints(48);
+export function underwaterHullGeometry(width: number, height: number, outline = shipOutline(width, height), outlineOffsetX = 0): THREE.BufferGeometry {
+  const contour = outline.getPoints(48).map(p => new THREE.Vector2(p.x + outlineOffsetX, p.y));
   if (contour[0].distanceTo(contour[contour.length - 1]) < 0.0001) contour.pop();
   if (THREE.ShapeUtils.isClockWise(contour)) contour.reverse();
   const profiles = [

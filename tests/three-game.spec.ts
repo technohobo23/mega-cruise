@@ -256,7 +256,7 @@ test('placed walls trim behind slanted glass and restore their shape when the gl
   expect(errors).toEqual([]);
 });
 
-test('new upper decks share the hull footprint, remain unglazed, and preserve existing bow panels', async ({ page }) => {
+test('new upper decks remain unglazed while lower stern balconies preserve existing bow panels and interiors', async ({ page }) => {
   const save = starterSave();
   save.sim.vesselClassId = 'party_ferry';
   save.walls = [{ x: 9, y: 2, edge: 1, z: 0, style: 'tinted_glass', bowWindow: true }];
@@ -271,12 +271,12 @@ test('new upper decks share the hull footprint, remain unglazed, and preserve ex
   await expect.poll(async () => (await saved(page))?.walls.filter((wall) => wall.z === 1).length).toBe(0);
   await page.keyboard.press('Escape');
   await page.keyboard.press('q');
-  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
-  // Every deck retains the shared front row without moving existing rooms.
+  await expect(page.locator('#dock-deck-size')).toHaveText('11×6');
+  // The new stern row is usable without restoring deleted factory panes.
   await page.locator('#dock-tool-hallway').click();
   await page.waitForTimeout(300);
-  await drag(page, project(page, 9, 3), project(page, 9, 4));
-  await expect.poll(async () => (await saved(page))?.sim.rooms.some((r) => r.typeId === 'hallway' && r.cells.some((c) => c.x === 9))).toBe(true);
+  await drag(page, project(page, 0, 3, 11), project(page, 0, 4, 11));
+  await expect.poll(async () => (await saved(page))?.sim.rooms.some((r) => r.typeId === 'hallway' && r.cells.some((c) => c.x === 0))).toBe(true);
   await page.locator('#top-btn-shipyard').click();
   await page.locator('[data-stamp-deck]').click();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 3/3');
@@ -284,8 +284,10 @@ test('new upper decks share the hull footprint, remain unglazed, and preserve ex
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await saved(page))?.walls.length).toBe(1);
   const result = (await saved(page))!;
-  expect(result.walls).toEqual([{ x: 9, y: 2, edge: 1, z: 0, style: 'tinted_glass', bowWindow: true }]);
-  expect(result.sim.rooms.filter((room) => room.typeId !== 'hallway')).toEqual(originalRooms);
+  expect(result.walls).toEqual([{ x: 11, y: 2, edge: 1, z: 0, style: 'tinted_glass', bowWindow: true }]);
+  expect(result.sim.rooms.filter((room) => room.typeId !== 'hallway')).toEqual(originalRooms.map(room => ({
+    ...room, x: room.x + 2, cells: room.cells.map(cell => ({ ...cell, x: cell.x + 2 })),
+  })));
   await page.keyboard.press('v');
   await page.mouse.wheel(0, -240);
   await page.waitForTimeout(300);
@@ -295,15 +297,15 @@ test('new upper decks share the hull footprint, remain unglazed, and preserve ex
   await page.keyboard.up('Alt');
   await page.screenshot({ path: 'test-results/three-deck-bow-profile.png' });
   await page.reload();
-  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
+  await expect(page.locator('#dock-deck-size')).toHaveText('12×6');
   expect((await saved(page))!.walls).toEqual(result.walls);
   await page.keyboard.press('e');
-  await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
+  await expect(page.locator('#dock-deck-size')).toHaveText('11×6');
   await page.keyboard.press('e');
   await expect(page.locator('#dock-deck-size')).toHaveText('10×6');
 });
 
-test('deck additions keep the real lower layout and camera scale without forcing glass', async ({ page }) => {
+test('deck additions extend stern balconies while retaining the lower layout, cell scale, and optional glazing', async ({ page }) => {
   // Three's existing devtools hook observes the actual renderer without adding game UI or debug APIs.
   await page.addInitScript(() => {
     const scope = window as ProbedWindow;
@@ -392,9 +394,17 @@ test('deck additions keep the real lower layout and camera scale without forcing
     const after = await inspect();
     expect(after.bridge?.x).toBeCloseTo(deckOffsetX(count - 1) - 1.05);
     expect(after.bridge?.y).toBeCloseTo(deckElevation(count));
-    expect(after.projection).toEqual(before.projection);
-    expect(after.rooms).toEqual(before.rooms);
-    expect(after.lowerWalls).toEqual(before.lowerWalls);
+    expect(after.projection[0]).toBeLessThan(before.projection[0]);
+    const checkShift = (current: typeof before.rooms, original: typeof before.rooms) => {
+      expect(current).toHaveLength(original.length);
+      current.forEach((mesh, i) => {
+        expect([mesh.color, mesh.vertices]).toEqual([original[i].color, original[i].vertices]);
+        for (const bound of ['min', 'max'] as const) mesh[bound].forEach((value, axis) =>
+          expect(value).toBeCloseTo(original[i][bound][axis] + (axis === 0 ? count - 1 : 0), 5));
+      });
+    };
+    checkShift(after.rooms, before.rooms);
+    checkShift(after.lowerWalls, before.lowerWalls);
     expect(after.people.count).toBe(before.people.count);
     expect(after.people.y).toBeCloseTo(before.people.y);
     after.people.scale.forEach((size, i) => expect(size).toBeCloseTo(before.people.scale[i]));
@@ -405,7 +415,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
       expect(floor.scale).toEqual([1, 1, 1]);
       expect(floor.tileSize[0]).toBeCloseTo(1);
       expect(floor.tileSize[2]).toBeCloseTo(1);
-      expect(floor.tiles).toBe(10 * 6);
+      expect(floor.tiles).toBe((10 + count - 1 - z) * 6);
       if (z > 0) {
         const underside = Math.round((floor.y - DECK_PLATE_THICKNESS) * 10000) / 10000;
         expect(underside - after.floors[z - 1].y).toBeCloseTo(DECK_CLEAR_HEIGHT);
@@ -415,7 +425,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
     }
     expect(after.hullColors).not.toContain(0xe9e8da); // No solid replacement for built lower decks.
     expect(after.hullColors).not.toContain(0x9dc2bc); // No generated window strips.
-    expect((await saved(page))!.walls).toEqual(save.walls);
+    expect((await saved(page))!.walls).toEqual(save.walls.map(wall => ({ ...wall, x: wall.x + count - 1 })));
   }
   await page.screenshot({ path: 'test-results/full-layout-stacked-decks.png' });
   await page.keyboard.press('q');
@@ -453,7 +463,7 @@ test('deck additions keep the real lower layout and camera scale without forcing
   await page.keyboard.press('v');
   await page.locator('#dock-tool-wall').click();
   await page.locator('[data-build-wall="glass"]').click();
-  const frontStart = project(page, 9.47, 2, 10, 6, 2), frontEnd = project(page, 9.47, 3, 10, 6, 2);
+  const frontStart = project(page, 9.47, 2, 12, 6, 2), frontEnd = project(page, 9.47, 3, 12, 6, 2);
   await page.mouse.click(frontStart.x, frontStart.y);
   await page.mouse.click(frontEnd.x, frontEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'glass').length).toBe(2);
@@ -471,13 +481,13 @@ test('deck additions keep the real lower layout and camera scale without forcing
   expect(await frontRailAt(0, true)).toBe(true);
   await page.locator('#dock-tool-wall').click();
   await page.locator('[data-build-wall="slanted_glass"]').click();
-  const slantedStart = project(page, 9.47, 0, 10, 6, 2), slantedEnd = project(page, 9.47, 5, 10, 6, 2);
+  const slantedStart = project(page, 9.47, 0, 12, 6, 2), slantedEnd = project(page, 9.47, 5, 12, 6, 2);
   await page.mouse.click(slantedStart.x, slantedStart.y);
   await page.mouse.click(slantedEnd.x, slantedEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 2 && wall.style === 'slanted_glass').length).toBe(6);
   await expect.poll(() => frontRailAt(0, true)).toBe(false);
   await page.keyboard.press('q');
-  const lowerStart = project(page, 9.47, 0, 10, 6, 1), lowerEnd = project(page, 9.47, 5, 10, 6, 1);
+  const lowerStart = project(page, 10.47, 0, 12, 6, 1), lowerEnd = project(page, 10.47, 5, 12, 6, 1);
   await page.mouse.click(lowerStart.x, lowerStart.y);
   await page.mouse.click(lowerEnd.x, lowerEnd.y);
   await expect.poll(async () => (await saved(page))!.walls.filter((wall) => wall.z === 1 && wall.style === 'slanted_glass').length).toBe(6);
@@ -500,7 +510,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
     });
   });
   const save = starterSave();
-  save.sim.deckCount = 3; // Lower bow growth must not move the reserved boarding cell.
+  save.sim.deckCount = 3; // Two new stern rows move the original boarding cell and its rail opening together.
   save.sim.vesselClassId = 'party_ferry';
   await seed(page, save);
   await page.goto('/');
@@ -535,7 +545,7 @@ test('boarding ramps align with the reserved cell and leave one rail opening in 
       await page.locator('#btn-return-now').click();
       await expect(page.locator('#btn-return-drydock')).toBeVisible();
     }
-    const data = await inspect(), x = 5 + data.offset;
+    const data = await inspect(), x = 7 + data.offset;
     expect(data.drydock).toBe(phase === 'drydock');
     const rebuild = (items: typeof data.rails) => items.map(({ positions, matrix }) => {
       const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -615,11 +625,11 @@ test('railing ends beside slanted glazing and the gangway have upright end posts
     try {
       // Check below and above the middle rail so a horizontal rail cannot mask a missing upright.
       for (const height of [0.1, 0.28]) {
-        for (const x of [5.5, 6.5]) expect(hasPost(x, -0.72, 0, height), `gangway end x=${x}, height=${height}`).toBe(true);
-        expect(hasPost(6, -0.72, 0, height), 'gangway remains open').toBe(false);
+        for (const x of [6.5, 7.5]) expect(hasPost(x, -0.72, 0, height), `gangway end x=${x}, height=${height}`).toBe(true);
+        expect(hasPost(7, -0.72, 0, height), 'gangway remains open').toBe(false);
         for (let deck = 0; deck <= selectedDeck; deck++) {
           for (const z of [-0.72, 7.72]) {
-            const width = 12;
+            const width = 13 - deck;
             expect(hasPost(width - 1.5 + deckOffsetX(deck), z, deck, height),
               `glazing end on deck ${deck + 1}, side ${z}, height=${height}`).toBe(true);
             expect(hasPost(width - 0.9 + deckOffsetX(deck), z, deck, height), 'glazing return remains clear').toBe(false);
@@ -693,7 +703,7 @@ test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a sin
   await expect.poll(async () => (await saved(page))?.sim.deckCount).toBe(2);
   await page.reload();
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/2');
-  await expect(page.locator('#dock-deck-size')).toHaveText('12×7');
+  await expect(page.locator('#dock-deck-size')).toHaveText('13×7');
 });
 
 test('all room models and the largest six-deck liner render from the existing save format', async ({ page }) => {
@@ -737,20 +747,20 @@ test('ray picking still builds and selects the correct cells on an elevated, rot
   await page.keyboard.press('v');
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
-  await drag(page, project(page, 4, 2, 10, 6, 1), project(page, 5, 3, 10, 6, 1));
+  await drag(page, project(page, 4, 2, 11, 6, 1), project(page, 5, 3, 11, 6, 1));
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(1);
   await page.keyboard.down('Alt');
   await drag(page, { x: 800, y: 500 }, { x: 900, y: 500 });
   await page.keyboard.up('Alt');
   const azimuth = Math.PI * 3 / 4 - 0.6;
-  await drag(page, project(page, 7, 2, 10, 6, 1, azimuth), project(page, 8, 3, 10, 6, 1, azimuth));
+  await drag(page, project(page, 7, 2, 11, 6, 1, azimuth), project(page, 8, 3, 11, 6, 1, azimuth));
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter((room) => room.z === 1).length).toBe(2);
   const upperRooms = (await saved(page))!.sim.rooms.filter((room) => room.z === 1);
   expect(upperRooms[1].cells).toEqual(expect.arrayContaining([{ x: 7, y: 2 }, { x: 8, y: 3 }]));
   await page.mouse.wheel(0, -150);
   await page.waitForTimeout(100);
   await page.locator('#dock-tool-select').click();
-  const point = project(page, 7, 2, 10, 6, 1, azimuth, 1.35 * Math.exp(0.15));
+  const point = project(page, 7, 2, 11, 6, 1, azimuth, 1.35 * Math.exp(0.15));
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText(`Room ${upperRooms[1].code}`);
 });
@@ -1132,20 +1142,20 @@ test('stairs tool places a column, blocks rooms, and persists through reload', a
   await page.locator('#dock-tool-stairs').click();
   await expect(page.locator('[data-build-stair="column"]')).toBeVisible();
   await page.locator('[data-build-stair="column"]').click();
-  const point = project(page, 2, 2, 10);
+  const point = project(page, 2, 2, 11);
   await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
   const stairs = (await saved(page))!.stairs!;
   expect(stairs).toEqual(
     expect.arrayContaining([
       { x: 2, y: 2, z: 0, graphic: 'column' },
-      { x: 2, y: 2, z: 1, graphic: 'column' },
+      { x: 1, y: 2, z: 1, graphic: 'column' },
     ])
   );
   // Rooms cannot overwrite stair cells.
   await page.locator('[data-bottom-menu="cabins"]').click();
   await page.locator('[data-build-room="bunk"]').click();
-  await drag(page, project(page, 2, 2, 10), project(page, 3, 3, 10));
+  await drag(page, project(page, 2, 2, 11), project(page, 3, 3, 11));
   await expect(page.locator('#hud-toast')).toContainText(/stairs|Gangway/i);
   expect((await saved(page))!.sim.rooms).toHaveLength(0);
   await page.reload();
@@ -1153,7 +1163,7 @@ test('stairs tool places a column, blocks rooms, and persists through reload', a
   expect((await saved(page))!.stairs).toEqual(
     expect.arrayContaining([
       { x: 2, y: 2, z: 0, graphic: 'column' },
-      { x: 2, y: 2, z: 1, graphic: 'column' },
+      { x: 1, y: 2, z: 1, graphic: 'column' },
     ])
   );
 });
@@ -1167,19 +1177,19 @@ test('up/down stairs place paired graphics and red-block when a neighbor deck ha
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#dock-tool-stairs').click();
   await page.locator('[data-build-stair="up_down"]').click();
-  // Deck 0 targeting (3,2) writes down-stair onto deck 1 — room blocks.
-  await page.mouse.click(project(page, 3, 2, 10).x, project(page, 3, 2, 10).y);
+  // Deck 0 targeting (4,2) aligns with the occupied (3,2) on the shorter deck above.
+  await page.mouse.click(project(page, 4, 2, 11).x, project(page, 4, 2, 11).y);
   await expect(page.locator('#hud-toast')).toContainText(/Blocked/i);
   expect((await saved(page))?.stairs ?? []).toHaveLength(0);
   // Clear path: place up/down at empty (1,1) — deck 0 gets up_down, deck 1 gets down.
   await page.locator('#dock-tool-stairs').click();
   await page.locator('[data-build-stair="up_down"]').click();
-  await page.mouse.click(project(page, 1, 1, 10).x, project(page, 1, 1, 10).y);
+  await page.mouse.click(project(page, 1, 1, 11).x, project(page, 1, 1, 11).y);
   await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
   expect((await saved(page))!.stairs).toEqual(
     expect.arrayContaining([
       { x: 1, y: 1, z: 0, graphic: 'up_down' },
-      { x: 1, y: 1, z: 1, graphic: 'down' },
+      { x: 0, y: 1, z: 1, graphic: 'down' },
     ])
   );
 });

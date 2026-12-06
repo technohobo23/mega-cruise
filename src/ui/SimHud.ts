@@ -24,7 +24,7 @@ import {
 } from '@/sim/staffing';
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
+import { LOAN_OFFERS, MAX_BERTHS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import {
@@ -38,6 +38,7 @@ import {
   VoyageSummary,
 } from '@/sim/types';
 import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction';
+import { isVesselDeckCell } from '@/sim/VesselDecks';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
@@ -45,6 +46,7 @@ export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'build' | 'dem
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 const FLEET_ICONS: Record<VesselClassId, HudIconName> = {
   coastal_bucket: 'boat-starter', party_ferry: 'boat-party', resort_liner: 'boat-liner', mega_leviathan: 'boat-mega',
+  tiamat: 'boat-mega',
 };
 type BottomMenuId =
   | 'walls'
@@ -665,7 +667,7 @@ export class SimHud {
     const uBadge = document.getElementById('badge-unlocks');
     if (uBadge) {
       uBadge.style.display = 'inline-flex';
-      this.setTextCached('badge-unlocks', `T${snap.progressionTier}/4`);
+      this.setTextCached('badge-unlocks', `T${snap.progressionTier}/5`);
     }
 
     const cBadge = document.getElementById('badge-crew');
@@ -881,7 +883,7 @@ export class SimHud {
         ? Math.min(100, Math.round((snap.reputation / Math.max(1, snap.nextStarRep)) * 100))
         : 100;
 
-    const tierLabels = ['1.Starter', '2.Party', '3.Liner', '4.Mega'];
+    const tierLabels = ['1.Starter', '2.Party', '3.Liner', '4.Mega', '5.Tiamat'];
     const ladderHtml = VESSEL_ORDER.map((id, i) => {
       const cls =
         i < nextIdx - 1 ? 'done' : id === snap.vesselClassId ? 'current' : '';
@@ -904,7 +906,7 @@ export class SimHud {
             reqOk ? `$${net.toLocaleString()} net` : lockReason
           } — open Ship Upgrades</div>`;
         })()
-      : `<div class="hint" style="color:#6bcf8e;">Flagship Mega-Cruise unlocked!</div>`;
+      : `<div class="hint" style="color:#6bcf8e;">Flagship ${v.name} unlocked!</div>`;
 
     const achievementIcons: HudIconName[] = ['sail', 'wrench', 'cabins', 'star', 'gift', 'fun', 'crew', 'chat', 'chat', 'trophy'];
     const achDots = ACHIEVEMENT_CATALOG.map((a, index) => {
@@ -927,7 +929,7 @@ export class SimHud {
 
         <div class="progress-stats">
           <div class="progress-stat"><span>Guests</span><strong>${snap.capacity}<em>/${v.maxCapacity}</em></strong></div>
-          <div class="progress-stat"><span>Tier</span><strong>${snap.progressionTier}<em>/4</em></strong></div>
+          <div class="progress-stat"><span>Tier</span><strong>${snap.progressionTier}<em>/5</em></strong></div>
           <div class="progress-stat"><span>Rep</span><strong>${snap.reputation}<em>${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''}</em></strong></div>
         </div>
 
@@ -967,10 +969,10 @@ export class SimHud {
     const selectorSig = JSON.stringify([snap.activeShipId, snap.phase, snap.fleet]);
     if (selector && selectorSig !== this.lastFleetSelectorSig) {
       this.lastFleetSelectorSig = selectorSig;
-      const emptyBerth = Math.max(...snap.fleet.map((ship) => ship.berth)) + 2;
+      const emptyBerth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => !snap.fleet.some((ship) => ship.berth === i));
       const activeShip = snap.fleet.find((ship) => ship.id === snap.activeShipId)!;
       selector.innerHTML = `
-        <div class="fleet-selector-head">Active boat <span>${snap.fleet.length} owned</span></div>
+        <div class="fleet-selector-head">Active boat <span>${snap.fleet.length}/${MAX_BERTHS} berths</span></div>
         <div class="boat-selector-list" role="group" aria-label="Select active boat">
           ${snap.fleet.map((ship) => `<button type="button" class="boat-select-btn${ship.id === snap.activeShipId ? ' active' : ''}" data-select-ship="${ship.id}"
             aria-label="${VESSEL_CLASSES[ship.vesselClassId].name}, Berth ${ship.berth + 1}" aria-pressed="${ship.id === snap.activeShipId}"
@@ -979,7 +981,7 @@ export class SimHud {
           </button>`).join('')}
         </div>
         <div class="fleet-current-name">${VESSEL_CLASSES[activeShip.vesselClassId].name} · Berth ${activeShip.berth + 1}</div>
-        <div class="fleet-hint">${inDrydock ? `Berth ${emptyBerth} empty · Select a boat to activate it` : 'Return to drydock to switch boats'}</div>`;
+        <div class="fleet-hint">${inDrydock ? `${emptyBerth === undefined ? 'All five berths occupied' : `Berth ${emptyBerth + 1} empty`} · Select a boat to activate it` : 'Return to drydock to switch boats'}</div>`;
       selector.querySelectorAll<HTMLButtonElement>('[data-select-ship]').forEach((button) => {
         button.addEventListener('click', () => {
           const result = this.sim.selectShip(button.dataset.selectShip!);
@@ -1030,7 +1032,7 @@ export class SimHud {
       for (const c of r.cells) roomAtCell.set(`${c.x},${c.y}`, r);
     }
     const discSet = new Set(snap.hallwayReport.disconnectedRoomIds);
-    const gw = snap.hallwayReport.gangwayCell;
+    const gw = this.sim.getGangwayCell(deck.activeDeck);
     const showEntry = deck.activeDeck > 0 || snap.phase === 'drydock';
 
     const cellPx = Math.max(8, Math.min(20, Math.floor(208 / Math.max(deck.width, 1))));
@@ -1040,6 +1042,7 @@ export class SimHud {
     let rectsSvg = '';
     for (let y = 0; y < deck.height; y++) {
       for (let x = 0; x < deck.width; x++) {
+        if (!isVesselDeckCell(snap.vesselClassId, deck.width, deck.height, deck.deckCount, x, y, deck.activeDeck)) continue;
         const room = roomAtCell.get(`${x},${y}`);
         const idx = y * deck.width + x;
         let fill = '#001724';
@@ -1119,7 +1122,7 @@ export class SimHud {
 
     const deckTabs = Array.from({ length: deck.deckCount }, (_, z) => {
       const cnt = snap.rooms.filter((r) => r.z === z).length;
-      return `<button type="button" class="mm-deck-tab ${z === deck.activeDeck ? 'active' : ''}" data-mm-deck="${z}">D${z + 1}<span>(${cnt})</span></button>`;
+      return `<button type="button" class="mm-deck-tab ${z === deck.activeDeck ? 'active' : ''}" data-mm-deck="${z}" aria-label="Deck ${z + 1}, ${cnt} rooms">D${z + 1}<span>(${cnt})</span></button>`;
     }).join('');
 
     const legendByMode: Record<OverlayMode, string> = {
@@ -1148,7 +1151,7 @@ export class SimHud {
           ${gwMark}
         </svg>
       </div>
-      <div class="mm-decks">${deckTabs}</div>
+      <div class="mm-decks${deck.deckCount > 6 ? ' mm-decks-many' : ''}">${deckTabs}</div>
       <div class="mm-legend">${legendByMode[mode]}</div>
     `;
 
@@ -1427,20 +1430,22 @@ export class SimHud {
                 </button>
               </div>`;
           })()
-        : `<div class="card owned"><div class="card-head"><strong>Flagship Leviathan Commissioned!</strong><span class="pill ok-pill">MAX CLASS</span></div></div>`;
+        : `<div class="card owned"><div class="card-head"><strong>${v.name} Commissioned!</strong><span class="pill ok-pill">MAX CLASS</span></div><div class="card-sub">Delivered at full size. No structural upgrades.</div></div>`;
 
+      const berthsFull = snap.fleet.length >= MAX_BERTHS;
       const purchaseCards = VESSEL_ORDER.map((id) => {
         const ship = VESSEL_CLASSES[id];
         const cost = this.sim.getDrydockCost(ship.purchaseCost);
         const reqOk = snap.stars >= ship.minStars && snap.voyageNumber >= ship.minVoyages;
-        const canBuy = inDrydock && reqOk && snap.funds >= cost;
-        return `<div class="card refit-card">
+        const canBuy = inDrydock && !berthsFull && reqOk && snap.funds >= cost;
+        return `<div class="card refit-card${ship.tier === 5 ? ' card-span-two' : ''}" data-purchase-card="${id}">
           <div class="card-head"><strong>${ship.name}</strong><span class="price">$${cost.toLocaleString()}</span></div>
           <div class="card-meta">${ship.baseWidth}×${ship.baseHeight} · ${ship.baseDecks} decks · Up to ${ship.maxCapacity} guests</div>
-          <div class="card-sub">Keep your fleet. This boat becomes active in a new berth, with another empty berth added.</div>
+          <div class="card-sub">${ship.tagline}</div>
+          <div class="card-sub">${berthsFull ? 'All five berths are occupied. Trade in an existing ship to commission another class.' : `Keep your fleet. This boat becomes active in an empty berth (${snap.fleet.length}/${MAX_BERTHS} occupied).`}</div>
           ${!reqOk ? `<div class="card-req">Requires ${ship.minStars} stars &amp; ${ship.minVoyages} voyage(s)</div>` : ''}
           <button type="button" class="primary-btn" data-purchase-vessel="${id}" ${!canBuy ? 'disabled' : ''}>
-            ${!inDrydock ? 'Return to Drydock' : `Purchase($${cost.toLocaleString()})`}
+            ${!inDrydock ? 'Return to Drydock' : berthsFull ? 'All 5 Berths Occupied' : `Purchase ($${cost.toLocaleString()})`}
           </button>
         </div>`;
       }).join('');
@@ -1450,7 +1455,7 @@ export class SimHud {
         const current = snap.progressionTier === t.tier;
         const itemsHtml = t.unlocks.map((u) => `<li>${unlocked ? '✅' : '🔒'} ${u}</li>`).join('');
         return `
-          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}">
+          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}${t.tier === 5 ? ' card-span-two' : ''}" data-tier-card="${t.tier}">
             <div class="card-head">
               <strong>${t.name}</strong>
               <span class="pill ${unlocked ? 'ok-pill' : 'locked-pill'}">${current ? 'ACTIVE' : unlocked ? 'UNLOCKED' : `TIER ${t.tier}`}</span>
@@ -1464,7 +1469,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>🔧 Ship Upgrades &amp; Star Unlocks · ${v.name} (${'★'.repeat(snap.stars)})</h3>
-            <p class="drawer-sub">1) Expand your hull or buy a bigger ship below · 2) Click any room on your deck to upgrade it Lv 1 → Lv 2 → Lv 3 as you reach higher Tiers!</p>
+            <p class="drawer-sub">${v.fixedStructure ? 'Tiamat includes its complete hull and all decks. Build rooms on any deck; select a lower deck to work inside the ship.' : '1) Expand your hull or buy a bigger ship below · 2) Click any room on your deck to upgrade it Lv 1 → Lv 2 → Lv 3 as you reach higher Tiers!'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1472,20 +1477,20 @@ export class SimHud {
           <div class="card ${snap.hullAtMaxStats ? 'owned' : ''}">
             <div class="card-head">
               <strong>Current Ship: ${v.name}</strong>
-              ${snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/4</span>`}
+              ${v.fixedStructure ? '<span class="pill ok-pill">Tier 5 · Full Size</span>' : snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/5</span>`}
             </div>
             <div class="card-meta">
               Top Deck ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
-            <div class="card-sub">${v.tagline} Each new top deck shares the same X/Y footprint and starts empty. Add walls or glass wherever you choose.</div>
-            <div class="row" style="margin-top:6px;">
+            <div class="card-sub">${v.tagline} ${v.fixedStructure ? 'Build across the solid stern terraces, deck wings and lower aft promenade. The open stern canyon stays clear on Decks 4–12.' : 'Each new top deck starts empty at the base size. Every lower deck gains one buildable stern balcony row, keeping existing rooms, walls and stairs together.'}</div>
+            ${v.fixedStructure ? '<div class="card-sub">No structural upgrades — the complete hull and all 12 decks are included.</div>' : `<div class="row" style="margin-top:6px;">
               <button type="button" style="flex:1;" data-widen-hull ${!canWiden ? 'disabled' : ''}>
                 ${hullMaxed ? 'Hull Maxed' : `Widen Hull ($${widenCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
               </button>
               <button type="button" style="flex:1;" data-stamp-deck ${!canStamp ? 'disabled' : ''}>
                 ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${deckCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
               </button>
-            </div>
+            </div>`}
           </div>
           ${nextCard}
         </div>
@@ -2073,7 +2078,7 @@ export class SimHud {
         const current = snap.progressionTier === t.tier;
         const itemsHtml = t.unlocks.map((u) => `<li>${unlocked ? '✅' : '🔒'} ${u}</li>`).join('');
         return `
-          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}">
+          <div class="card ${current ? 'selected' : unlocked ? 'owned' : 'locked'}${t.tier === 5 ? ' card-span-two' : ''}" data-tier-card="${t.tier}">
             <div class="card-head">
               <strong>${t.name}</strong>
               <span class="pill ${unlocked ? 'ok-pill' : 'locked-pill'}">${current ? 'CURRENT TIER' : unlocked ? 'UNLOCKED' : `TIER ${t.tier}`}</span>
@@ -2087,7 +2092,7 @@ export class SimHud {
       return `
         <div class="drawer-header">
           <div>
-            <h3>SimTower Progression Ladder · Currently Tier ${snap.progressionTier}/4 (${'★'.repeat(snap.stars)} · Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''})</h3>
+            <h3>SimTower Progression Ladder · Currently Tier ${snap.progressionTier}/5 (${'★'.repeat(snap.stars)} · Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''})</h3>
             <p class="drawer-sub">No random tech paywalls! Earn Stars from profitable voyages OR commission a bigger Vessel Class to auto-unlock each entire Tier.</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
@@ -2482,7 +2487,7 @@ export class SimHud {
 
               <div class="bs-rating-box">
                 <div class="mini-bar-row">
-                  <span>Ship Rating: <strong>${'★'.repeat(s.starAfter)}</strong> (Tier ${s.tierAfter}/4)</span>
+                  <span>Ship Rating: <strong>${'★'.repeat(s.starAfter)}</strong> (Tier ${s.tierAfter}/5)</span>
                   <strong class="${s.reputationDelta >= 0 ? 'pos' : 'neg'}">Rep ${s.reputationDelta >= 0 ? '+' : ''}${s.reputationDelta}</strong>
                 </div>
                 <div class="mini-progress"><div style="width:${starProgressPct}%"></div></div>

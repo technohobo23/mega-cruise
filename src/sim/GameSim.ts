@@ -1,5 +1,6 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
+import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -18,8 +19,9 @@ import {
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
+import { isVesselDeckCell } from '@/sim/VesselDecks';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -237,6 +239,9 @@ export class GameSim {
   exportSaveData(): Record<string, unknown> {
     return {
       v: 1,
+      sternBalconyVersion: STERN_BALCONY_VERSION,
+      sternBalconyRows: STERN_BALCONY_ROWS,
+      tiamatSternVersion: TIAMAT_STERN_VERSION,
       activeShipId: this.activeShipId,
       activeBerth: this.activeBerth,
       nextShipSeq: this.nextShipSeq,
@@ -294,6 +299,8 @@ export class GameSim {
           !Number.isInteger(ship.deckCount) || ship.deckCount < 1 ||
           !Array.isArray(ship.rooms) || !Array.isArray(ship.staff)) continue;
         this.inactiveShips.set(ship.id, structuredClone({ ...ship,
+          hullWidth: resolveSavedHullWidth(ship.vesselClassId, ship.hullWidth),
+          rooms: translateDeckRooms(ship.rooms, z => savedDeckShift(raw, ship.vesselClassId, ship.deckCount, z)),
           staff: ship.staff.map(normalizeStaffMember), completedRefits: ship.completedRefits ?? [],
         }));
         berths.add(ship.berth);
@@ -303,14 +310,15 @@ export class GameSim {
       ...[this.activeShipId, ...this.inactiveShips.keys()].map((id) => (Number(id.replace('ship-', '')) || 1) + 1));
     this.completedRefits = new Set((raw.completedRefits as string[]) ?? []);
     this.unlockedTech = new Set((raw.unlockedTech as TechId[]) ?? []);
-    this.hullWidth = Number(raw.hullWidth ?? 6);
+    this.hullWidth = resolveSavedHullWidth(this.vesselClassId, Number(raw.hullWidth ?? 6));
     this.hullHeight = Number(raw.hullHeight ?? 4);
     this.deckCount = Number(raw.deckCount ?? 1);
     this.completedMilestones = new Set((raw.completedMilestones as string[]) ?? []);
     this.unlockedAchievements = new Set((raw.unlockedAchievements as string[]) ?? []);
     this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
     this.survivedOutbreak = Boolean(raw.survivedOutbreak);
-    this.rooms = Array.isArray(raw.rooms) ? (raw.rooms as RoomInstance[]) : [];
+    this.rooms = Array.isArray(raw.rooms) ? structuredClone(raw.rooms as RoomInstance[]) : [];
+    this.rooms = translateDeckRooms(this.rooms, z => savedDeckShift(raw, this.vesselClassId, this.deckCount, z));
     this.staff = Array.isArray(raw.staff)
       ? (raw.staff as StaffMember[]).map((s) => normalizeStaffMember(s))
       : [];
@@ -327,8 +335,8 @@ export class GameSim {
     this.voyageHistory = Array.isArray(raw.voyageHistory) ? (raw.voyageHistory as VoyageSummary[]) : [];
     this.passengers = 0;
     this.stats = { happiness: 78, hunger: 82, boredom: 76, health: 88, ...(raw.stats as PassengerStats | undefined) };
-    this.rooms = this.normalizeFixedAttractions(this.rooms, this.hullWidth, this.hullHeight, this.deckCount, true, this.staff);
-    for (const ship of this.inactiveShips.values()) ship.rooms = this.normalizeFixedAttractions(ship.rooms, ship.hullWidth, ship.hullHeight, ship.deckCount, false, ship.staff);
+    this.rooms = this.normalizeFixedAttractions(this.rooms, this.hullWidth, this.hullHeight, this.deckCount, true, this.staff, this.vesselClassId);
+    for (const ship of this.inactiveShips.values()) ship.rooms = this.normalizeFixedAttractions(ship.rooms, ship.hullWidth, ship.hullHeight, ship.deckCount, false, ship.staff, ship.vesselClassId);
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
@@ -420,6 +428,11 @@ export class GameSim {
 
   purchaseVessel(targetId: VesselClassId): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Purchase ships in Drydock.' };
+    const occupied = new Set(this.getOwnedShips().map((ship) => ship.berth));
+    const berth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => !occupied.has(i));
+    if (occupied.size >= MAX_BERTHS || berth === undefined) {
+      return { ok: false, message: `All ${MAX_BERTHS} berths are occupied. Trade in an existing ship to commission another class.` };
+    }
     const target = VESSEL_CLASSES[targetId];
     if (!target) return { ok: false, message: 'This ship is not for sale.' };
     if (this.getStars() < target.minStars || this.voyageNumber < target.minVoyages) {
@@ -427,7 +440,6 @@ export class GameSim {
     }
     const cost = this.getDrydockCost(target.purchaseCost);
     if (this.funds < cost) return { ok: false, message: `Need $${cost.toLocaleString()} to buy this ship.` };
-    const berth = Math.max(...this.getOwnedShips().map((ship) => ship.berth)) + 1;
     this.deckCallbacks.onShipChanging?.(this.activeShipId);
     this.inactiveShips.set(this.activeShipId, this.captureActiveShip());
     this.funds -= cost;
@@ -439,7 +451,8 @@ export class GameSim {
       selectedRoute: ['bait_bay'], selectedCruiseLength: 'day_trip', activeFlag: 'domestic',
       maritimeHeat: 0, nextRoomSeq: 1, nextStaffSeq: 1,
     });
-    this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}; Berth ${berth + 2} is empty and ready for another ship.`, 'good');
+    const nextBerth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => i !== berth && !occupied.has(i));
+    this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}. ${nextBerth === undefined ? 'All five berths are occupied.' : `Berth ${nextBerth + 1} is empty and ready for another ship.`}`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };
@@ -645,13 +658,12 @@ export class GameSim {
   }
 
   /**
-   * Unified SimTower Progression Tier (1..4):
+   * Unified SimTower Progression Tier (1..5):
    * Reaching either the Star Rating OR buying the Vessel Class unlocks that entire Tier automatically!
    */
   getProgressionTier(): ProgressionTier {
     const vesselTier = Math.max(...this.getOwnedShips().map((ship) => VESSEL_CLASSES[ship.vesselClassId].tier));
-    const starTier = Math.min(4, this.getStars());
-    return Math.max(1, Math.min(4, Math.max(vesselTier, starTier))) as ProgressionTier;
+    return Math.max(1, Math.min(5, Math.max(vesselTier, this.getStars()))) as ProgressionTier;
   }
 
   /**
@@ -666,12 +678,14 @@ export class GameSim {
       2: ['smart_manager', 'unlock_cabin', 'unlock_buffet', 'unlock_blackjack', 'unlock_pool', 'unlock_brig', 'flag_locker'],
       3: ['unlock_deluxe_cabin', 'unlock_restaurant', 'unlock_medbay', 'multi_port'],
       4: ['unlock_theater'],
+      5: [],
     };
     const tierLengths: Record<ProgressionTier, CruiseLengthId[]> = {
       1: ['day_trip'],
       2: ['weekend'],
       3: ['week_liner'],
       4: ['perpetual'],
+      5: [],
     };
 
     for (let t = 1 as ProgressionTier; t <= tier; t = (t + 1) as ProgressionTier) {
@@ -699,14 +713,13 @@ export class GameSim {
     return newlyUnlocked;
   }
 
-  getGangwayCell(): { x: number; y: number } {
-    return { x: Math.floor(this.hullWidth / 2), y: 0 };
+  getGangwayCell(z = 0): { x: number; y: number } {
+    return { x: gangwayX(this.hullWidth, this.deckCount, z, this.vesselClassId), y: 0 };
   }
 
-  /** Shared X footprint for every deck (optional z kept for call-site compat). */
-  getDeckWidth(_z?: number): number {
-    void _z;
-    return this.hullWidth;
+  /** Every lower deck extends one additional row toward the stern. */
+  getDeckWidth(z = 0): number {
+    return deckWidth(this.hullWidth, this.deckCount, z, this.vesselClassId);
   }
 
   getHallwayReport(): HallwayReport {
@@ -1110,6 +1123,9 @@ export class GameSim {
 
   /** Shared by construction, blueprint preflight and placement previews. */
   getRoomPlacementError(typeId: RoomTypeId, cells: readonly { x: number; y: number }[], z: number, rotation: PlacementRotation = 0): string | null {
+    if (cells.some(c => !isVesselDeckCell(this.vesselClassId, this.getDeckWidth(z), this.hullHeight, this.deckCount, c.x, c.y, z))) {
+      return this.vesselClassId === 'tiamat' ? 'Keep the stern canyon open. Build on the deck wings or the lower aft promenade.' : 'The room must fit entirely on the deck.';
+    }
     const def = ROOM_CATALOG[typeId];
     if (def.topDeckOnly && z !== this.deckCount - 1) {
       return `${def.name} can only be built on the top deck (Deck ${this.deckCount}).`;
@@ -1140,20 +1156,19 @@ export class GameSim {
     return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; its launch tower needs open sky.` : null;
   }
 
-  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[]): RoomInstance[] {
+  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], vessel: VesselClassId): RoomInstance[] {
     let result = [...rooms];
     for (const room of rooms) {
       const def = ROOM_CATALOG[room.typeId], fixed = def.fixedFootprint;
       if (!fixed) continue;
       const w = (room.rotation ?? 0) % 2 ? fixed.height : fixed.width;
       const h = (room.rotation ?? 0) % 2 ? fixed.width : fixed.height;
-      // Shared X/Y footprint: every deck uses the same width.
-      const deckW = width;
+      const deckW = deckWidth(width, decks, room.z, vessel);
       const x = Math.max(0, Math.min(deckW - w, Math.min(...room.cells.map(c => c.x))));
       const y = Math.max(0, Math.min(height - h, Math.min(...room.cells.map(c => c.y))));
       const cells = Array.from({ length: w * h }, (_, i) => ({ x: x + i % w, y: y + Math.floor(i / w) }));
       const blocked = w > deckW || h > height || room.z !== decks - 1 || cells.some(c =>
-        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor(width / 2) && c.y === 0) ||
+        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === gangwayX(width, decks, 0, vessel) && c.y === 0) ||
         result.some(other => other.id !== room.id && other.z === room.z && other.cells.some(p => p.x === c.x && p.y === c.y))) ||
         (active && this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + w - 1, y + h - 1, room.z));
       if (blocked) {
@@ -1986,6 +2001,7 @@ export class GameSim {
   }
 
   applyRefit(refitId: string): { ok: boolean; message?: string } {
+    if (VESSEL_CLASSES[this.vesselClassId].fixedStructure) return { ok: false, message: 'Tiamat Class is delivered at full size and has no structural upgrades.' };
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Drydock refits can only be done in port!' };
     }
@@ -2030,6 +2046,7 @@ export class GameSim {
   widenVesselHull(): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to modify hull.' };
     const v = VESSEL_CLASSES[this.vesselClassId];
+    if (v.fixedStructure) return { ok: false, message: `${v.name} has no structural upgrades.` };
     if (this.hullWidth >= v.maxWidth && this.hullHeight >= v.maxHeight) {
       return {
         ok: false,
@@ -2041,7 +2058,8 @@ export class GameSim {
       return { ok: false, message: `Need $${widenCost.toLocaleString()} (take a Bank Loan if short!).` };
     }
     this.funds -= widenCost;
-    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + 2);
+    const lengthGain = this.vesselClassId === 'mega_leviathan' ? 3 : 2;
+    this.hullWidth = Math.min(v.maxWidth, this.hullWidth + lengthGain);
     this.hullHeight = Math.min(v.maxHeight, this.hullHeight + 1);
     this.deckCallbacks.onResizeFootprint(this.hullWidth, this.hullHeight);
     this.pushLog(`Widened ${v.name} hull to ${this.hullWidth}×${this.hullHeight} (-$${widenCost}).`, 'good');
@@ -2052,6 +2070,7 @@ export class GameSim {
 
   stampVesselDeck(): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to stamp decks.' };
+    if (VESSEL_CLASSES[this.vesselClassId].fixedStructure) return { ok: false, message: 'Tiamat Class has no structural upgrades.' };
     const error = this.getDeckAdditionError();
     if (error) return { ok: false, message: error };
     const v = VESSEL_CLASSES[this.vesselClassId];
@@ -2066,9 +2085,10 @@ export class GameSim {
       return { ok: false, message: `Need $${deckCost.toLocaleString()} to stamp a new deck.` };
     }
     this.funds -= deckCost;
+    this.rooms = translateDeckRooms(this.rooms, () => STERN_BALCONY_ROWS);
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Added Deck ${this.deckCount} with an open shared footprint (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount}; every lower deck gained one stern balcony row (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

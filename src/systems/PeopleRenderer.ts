@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { StaffRole } from '@/sim/types';
+import type { StaffRole, VesselClassId } from '@/sim/types';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 
 export interface PersonAppearance {
@@ -61,6 +61,7 @@ const PARTS_PER_PERSON: Record<Batch, number> = { bodies: 1, heads: 1, details: 
 
 /** Five instanced draws for the whole crowd, with no per-person scene graph or textures. */
 export class PeopleRenderer {
+  vesselClassId: VesselClassId = 'coastal_bucket';
   private meshes: Record<Batch, THREE.InstancedMesh>;
   private readonly counts: Record<Batch, number> = { bodies: 0, heads: 0, details: 0, forms: 0, limbs: 0 };
   private capacity = 64;
@@ -132,7 +133,7 @@ export class PeopleRenderer {
     const swing = Math.sin(phase) * stride;
     const seated = pose?.seated ?? 0;
     const bob = (1 - Math.cos(phase * 2)) * 0.0025 * stride * (1 - seated) - seated * 0.14;
-    this.local.position.set(x + deckOffsetX(deck), deckElevation(deck) + (pose?.elevation ?? 0.025), z);
+    this.local.position.set(x + deckOffsetX(deck, this.vesselClassId), deckElevation(deck) + (pose?.elevation ?? 0.025), z);
     this.local.rotation.set(pose?.pitch ?? 0, yaw, 0, 'YXZ');
     this.local.scale.set(a.width, a.height, 1);
     this.local.updateMatrix();

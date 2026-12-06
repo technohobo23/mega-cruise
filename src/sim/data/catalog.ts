@@ -64,11 +64,24 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     requirementLabel: 'Reach 4★ Rating OR Buy Mega-Leviathan',
     minStars: 4,
     vesselClassId: 'mega_leviathan',
-    summary: 'Endgame floating city: Broadway theaters and the Perpetual International-Waters Casino Cruise!',
+    summary: 'A floating city: Broadway theaters and the Perpetual International-Waters Casino Cruise!',
     unlocks: [
       'Max-Tier Upgrade: Grand Theater (4 guests/cell) + headline Entertainers',
       'ENDGAME: Perpetual Casino Cruise (∞ Days until Return to Dock!)',
       'Up to 4-Stop Global Port Cycles',
+    ],
+  },
+  {
+    tier: 5,
+    name: 'Tier 5 — Tiamat Class',
+    requirementLabel: 'Reach 5★ Rating OR Buy Tiamat Class',
+    minStars: 5,
+    vesselClassId: 'tiamat',
+    summary: 'The largest flagship: a berth-length hull and 12 decks, delivered at full size.',
+    unlocks: [
+      'Tiamat Class: 70×12 build grid across 12 decks',
+      'Twin aft wings, an open stern canyon and a lower promenade',
+      'Up to 600 guests · No structural upgrades',
     ],
   },
 ];
@@ -870,7 +883,7 @@ export const HULL_REFITS: HullRefitDef[] = [
   {
     id: 'deck_2',
     name: 'Build Deck 2 (Upper Deck)',
-    description: 'Stack a second full deck with shared footprint.',
+    description: 'Add a full upper deck and extend each lower deck by one stern balcony row.',
     cost: 1400,
     addDeck: true,
     requiresRefitId: 'hull_8x6',

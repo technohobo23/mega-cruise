@@ -1,16 +1,21 @@
 import { bowLength } from '@/systems/ShipHull';
 import type { FleetShip } from '@/sim/types';
+import { MAX_BERTHS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { tiamatHullBounds } from '@/systems/TiamatStructure';
+import { deckWidth } from '@/sim/DeckLayout';
 
 export interface DockRect { minX: number; minZ: number; maxX: number; maxZ: number }
 export interface DockLock { centerZ: number; width: number; outerX: number }
 export const DRYDOCK_DETAIL_SCALE = 0.68;
 export const DRYDOCK_BERTH_GAP = 8;
+export const TIAMAT_BERTH_END_CLEARANCE = 1.25;
 
 /** Expand the existing repair yard with one outside sea gate per berth. */
-export function createDrydockLayout(width: number, height: number, berthCount = 2) {
+export function createDrydockLayout(width: number, height: number, berthCount = 2, minimumLength = 0) {
+  berthCount = Math.max(2, Math.min(MAX_BERTHS, berthCount));
   const yardStartX = -8;
-  const left = yardStartX - Math.max(18, width + 6);
   const right = width + Math.max(8, bowLength(height) + 2.1);
+  const left = Math.min(yardStartX - Math.max(18, width + 6), right - minimumLength);
   const back = height + 3.6;
   const front = -5.5;
   const secondBack = front - DRYDOCK_BERTH_GAP;
@@ -47,15 +52,22 @@ export function createDrydockLayout(width: number, height: number, berthCount = 
 
 /** All berths fit the fleet's largest hull; each ship is centered in its own basin. */
 export function createFleetDrydockLayout(fleet: readonly FleetShip[]) {
-  const width = Math.max(...fleet.map((ship) => ship.hullWidth));
-  const height = Math.max(...fleet.map((ship) => ship.hullHeight));
-  const berthCount = Math.max(...fleet.map((ship) => ship.berth)) + 2;
-  const layout = createDrydockLayout(width, height, berthCount);
+  // Size the working yard normally, then allow just enough length for Tiamat's full hull.
+  const width = Math.max(...fleet.map((ship) => ship.vesselClassId === 'tiamat' ? VESSEL_CLASSES.mega_leviathan.maxWidth : deckWidth(ship.hullWidth, ship.deckCount, 0, ship.vesselClassId)));
+  const height = Math.max(...fleet.map((ship) => ship.vesselClassId === 'tiamat' ? VESSEL_CLASSES.mega_leviathan.maxHeight : ship.hullHeight));
+  const berthCount = Math.min(MAX_BERTHS, Math.max(...fleet.map((ship) => ship.berth)) + 2);
+  const minimumLength = Math.max(0, ...fleet.filter(ship => ship.vesselClassId === 'tiamat').map(ship => {
+    const bounds = tiamatHullBounds(ship.hullWidth, ship.hullHeight);
+    return bounds.maxX - bounds.minX + TIAMAT_BERTH_END_CLEARANCE * 2;
+  }));
+  const layout = createDrydockLayout(width, height, berthCount, minimumLength);
   const ships = fleet.map((ship) => {
     const basin = layout.basins[ship.berth];
-    const shipWidth = ship.hullWidth;
+    const shipWidth = ship.vesselClassId === 'tiamat' ? ship.hullWidth : deckWidth(ship.hullWidth, ship.deckCount, 0, ship.vesselClassId);
+    const bounds = ship.vesselClassId === 'tiamat' ? tiamatHullBounds(shipWidth, ship.hullHeight)
+      : { minX: -1.85, maxX: shipWidth + bowLength(ship.hullHeight) };
     return { ...ship, width: shipWidth,
-      x: (basin.minX + basin.maxX - (-1.85 + shipWidth + bowLength(ship.hullHeight))) / 2,
+      x: (basin.minX + basin.maxX - (bounds.minX + bounds.maxX)) / 2,
       z: layout.locks[ship.berth].centerZ - (ship.hullHeight - 1) / 2,
     };
   });
