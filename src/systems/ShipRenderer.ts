@@ -9,7 +9,8 @@ import { CABIN_PALETTES, isCabinType } from '@/systems/CabinMaterials';
 import { DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
-import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
+import { HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
+import { buildBowMooring } from '@/systems/BowMooring';
 import { buildSternBridge } from '@/systems/SternBridge';
 import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
@@ -388,7 +389,6 @@ export class ShipRenderer {
       this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z, this.vesselClassId), height);
     }
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
-    const center = (height - 1) / 2;
     if (activeDeck === deckManager.getDeckCount() - 1) {
       if (this.tiamat) {
         buildTiamatBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
@@ -398,13 +398,7 @@ export class ShipRenderer {
         buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
       }
     }
-    // Bow bollards, a brass capstan, and a recessed blue foredeck accent.
-    const foredeckLength = bowLength(height);
-    a.cylinder(this.hull, width + foredeckLength * 0.34, deckElevation(0) + 0.09, center, 0.3, 0.18, 0x9c8150, 0.55);
-    for (const dz of [-0.5, 0.5]) {
-      a.cylinder(this.hull, width + foredeckLength * 0.17, deckElevation(0) + 0.1, center + dz, 0.1, 0.2, 0x334f5a, 0.4);
-      a.box(this.hull, width + foredeckLength * 0.17, deckElevation(0) + 0.22, center + dz, 0.21, 0.045, 0.08, 0x334f5a, 0.4);
-    }
+    buildBowMooring(this.hull, a, width, height, baseOffset);
     // Hull fenders and portholes sit beneath the playable floor.
     for (let x = 0; x < width; x += 2) for (const z of [-0.79, height - 0.21]) {
       const porthole = a.cylinder(this.hull, x, 0.53, z, 0.24, 0.055, 0xbba16d, 0.6);

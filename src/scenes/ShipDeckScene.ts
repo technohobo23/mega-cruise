@@ -81,6 +81,8 @@ export class ShipDeckScene {
   constructor(private readonly canvas: HTMLCanvasElement, private readonly scene: THREE.Scene,
     private readonly cameraController: CameraController, private readonly assets: ThreeAssets, private readonly lighting: EnvironmentLighting) {
     this.deckManager = new DeckManager(STARTING_FOOTPRINT.width, STARTING_FOOTPRINT.height, STARTING_FOOTPRINT.decks);
+    // New games start with a blank deck, including the bow.
+    this.deckManager.clearAllWallsAndDoors();
     this.renderer = new ShipRenderer(scene, assets);
     this.agents = new ShipAgents(scene, assets);
     this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
