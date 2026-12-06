@@ -334,6 +334,78 @@ export class DeckManager {
   }
 
   /**
+   * Rooms that earn a ceiling: individually enclosed, or part of a same-deck cluster
+   * merged across shared open (no wall/door) borders whose combined footprint is sealed.
+   * E.g. bar 1J + slots 1K with an open shared edge but a wall/door outer shell both roof.
+   */
+  enclosedCeilingRoomIds(
+    rooms: readonly { id: string; z: number; cells: readonly { x: number; y: number }[] }[]
+  ): Set<string> {
+    const capped = new Set<string>();
+    const byDeck = new Map<number, typeof rooms[number][]>();
+    for (const room of rooms) {
+      const list = byDeck.get(room.z);
+      if (list) list.push(room);
+      else byDeck.set(room.z, [room]);
+    }
+
+    const dirs: [number, number][] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    for (const [z, deckRooms] of byDeck) {
+      const cellOwner = new Map<string, string>();
+      for (const room of deckRooms) {
+        for (const cell of room.cells) cellOwner.set(`${cell.x},${cell.y}`, room.id);
+      }
+
+      const parent = new Map<string, string>();
+      for (const room of deckRooms) parent.set(room.id, room.id);
+      const find = (id: string): string => {
+        let cur = id;
+        while (parent.get(cur) !== cur) cur = parent.get(cur)!;
+        let walk = id;
+        while (walk !== cur) {
+          const next = parent.get(walk)!;
+          parent.set(walk, cur);
+          walk = next;
+        }
+        return cur;
+      };
+      const unite = (a: string, b: string): void => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent.set(ra, rb);
+      };
+
+      for (const room of deckRooms) {
+        for (const cell of room.cells) {
+          for (const [dx, dy] of dirs) {
+            const nx = cell.x + dx;
+            const ny = cell.y + dy;
+            const neighborId = cellOwner.get(`${nx},${ny}`);
+            if (!neighborId || neighborId === room.id) continue;
+            if (this.hasWallBetween(cell.x, cell.y, nx, ny, z)) continue;
+            unite(room.id, neighborId);
+          }
+        }
+      }
+
+      const clusters = new Map<string, typeof deckRooms>();
+      for (const room of deckRooms) {
+        const root = find(room.id);
+        const list = clusters.get(root);
+        if (list) list.push(room);
+        else clusters.set(root, [room]);
+      }
+
+      for (const cluster of clusters.values()) {
+        const cells = cluster.flatMap((room) => room.cells);
+        if (!this.isRoomEnclosed(cells, z)) continue;
+        for (const room of cluster) capped.add(room.id);
+      }
+    }
+    return capped;
+  }
+
+  /**
    * True when an orthogonal neighboring cell pair is separated by a wall or door.
    * (dx,dy) must be a unit step: (±1,0) or (0,±1).
    */

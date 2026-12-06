@@ -256,8 +256,8 @@ export class ShipRenderer {
   }
 
   /**
-   * Simple plaster plates over fully enclosed rooms. Open-air zones stay uncapped.
-   * Deck rake leaves half-cell cutouts on lower decks; ceilings fill those gaps.
+   * Simple plaster plates over enclosed rooms (and open-border clusters that seal together).
+   * Open-air zones stay uncapped. Deck rake leaves half-cell cutouts on lower decks; ceilings fill those gaps.
    */
   redrawCeilings(deck: DeckManager, snap: Pick<SimSnapshot, 'rooms'>): void {
     this.activeDeck = deck.getActiveDeck();
@@ -286,8 +286,9 @@ export class ShipRenderer {
     this.assets.clear(this.ceilings);
     const deckGroups = new Map<number, THREE.Group>();
     const ceilingY = DECK_CLEAR_HEIGHT - 0.02;
+    const cappedIds = deck.enclosedCeilingRoomIds(rooms);
     for (const room of rooms) {
-      if (!deck.isRoomEnclosed(room.cells, room.z)) continue;
+      if (!cappedIds.has(room.id)) continue;
       let parent = deckGroups.get(room.z);
       if (!parent) {
         parent = new THREE.Group();

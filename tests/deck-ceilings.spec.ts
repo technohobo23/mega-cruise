@@ -54,10 +54,45 @@ test('ceiling eligibility skips open-air rooms; visibility defaults to lower dec
     room('pool', 2, [{ x: 5, y: 1 }, { x: 6, y: 1 }], 'swimming_pool'),
   ];
 
-  const enclosed = rooms.filter((r) => deck.isRoomEnclosed(r.cells, r.z));
-  expect(enclosed.map((r) => r.id)).toEqual(['d0', 'd1', 'd2']);
+  const enclosed = [...deck.enclosedCeilingRoomIds(rooms)];
+  expect(enclosed.sort()).toEqual(['d0', 'd1', 'd2']);
 
+  const capped = rooms.filter((r) => enclosed.includes(r.id));
   const activeDeck = 2;
-  expect(enclosed.filter((r) => ceilingVisible(r.z, activeDeck, false)).map((r) => r.id)).toEqual(['d0', 'd1']);
-  expect(enclosed.filter((r) => ceilingVisible(r.z, activeDeck, true)).map((r) => r.id)).toEqual(['d0', 'd1', 'd2']);
+  expect(capped.filter((r) => ceilingVisible(r.z, activeDeck, false)).map((r) => r.id)).toEqual(['d0', 'd1']);
+  expect(capped.filter((r) => ceilingVisible(r.z, activeDeck, true)).map((r) => r.id)).toEqual(['d0', 'd1', 'd2']);
+});
+
+test('open-border room clusters get ceilings when the combined footprint is sealed', () => {
+  const deck = new DeckManager(12, 8, 1);
+  // Outer shell around a 4×2 block: left room (bar) + right room (slots), no interior wall.
+  sealRect(deck, 2, 2, 5, 3, 0);
+
+  const bar = room('1J', 0, [
+    { x: 2, y: 2 }, { x: 3, y: 2 },
+    { x: 2, y: 3 }, { x: 3, y: 3 },
+  ], 'cocktail_bar');
+  const slots = room('1K', 0, [
+    { x: 4, y: 2 }, { x: 5, y: 2 },
+    { x: 4, y: 3 }, { x: 5, y: 3 },
+  ], 'slots');
+
+  // Individually neither is enclosed (shared open border).
+  expect(deck.isRoomEnclosed(bar.cells, 0)).toBe(false);
+  expect(deck.isRoomEnclosed(slots.cells, 0)).toBe(false);
+
+  // Cluster enclosure roofs both.
+  expect([...deck.enclosedCeilingRoomIds([bar, slots])].sort()).toEqual(['1J', '1K']);
+
+  // Splitting with a wall: each room must seal on its own.
+  deck.addWall(3, 2, 1, 0);
+  deck.addWall(3, 3, 1, 0);
+  expect(deck.isRoomEnclosed(bar.cells, 0)).toBe(true);
+  expect(deck.isRoomEnclosed(slots.cells, 0)).toBe(true);
+  expect([...deck.enclosedCeilingRoomIds([bar, slots])].sort()).toEqual(['1J', '1K']);
+
+  // Open one outer edge of the slots room → cluster and solo both fail for slots.
+  deck.toggleWall(5, 2, 1, 0);
+  expect(deck.isRoomEnclosed(slots.cells, 0)).toBe(false);
+  expect([...deck.enclosedCeilingRoomIds([bar, slots])].sort()).toEqual(['1J']);
 });
