@@ -5,6 +5,7 @@ import { isCrewCabinTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/dat
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import { savedSternBalconyRows, STERN_BALCONY_ROWS, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
+import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId, VesselClassId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
@@ -291,7 +292,9 @@ export class ShipDeckScene {
   }
 
   private centerGrid(reset = false): void {
-    this.cameraController.frame(this.deckManager.getWidth(0), this.deckManager.getHeight(), deckElevation(this.deckManager.getActiveDeck()), reset);
+    const height = this.deckManager.getHeight();
+    const bounds = this.sim.getSnapshot().vesselClassId === 'tiamat' ? tiamatHullBounds(this.deckManager.getCoreWidth(), height) : undefined;
+    this.cameraController.frame(this.deckManager.getWidth(0), height, deckElevation(this.deckManager.getActiveDeck()), reset, bounds);
   }
 
   private updateActiveDeck(): void {

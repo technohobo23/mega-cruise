@@ -15,10 +15,12 @@ import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
 import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
-import { buildTiamatStern, tiamatDeckOutline } from '@/systems/TiamatStructure';
+import { tiamatDeckOutline } from '@/systems/TiamatStructure';
+import { buildTiamatStern } from '@/systems/TiamatStern';
 import { buildTiamatStacks } from '@/systems/TiamatStacks';
 import { buildTiamatBridge } from '@/systems/TiamatBridge';
 import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
@@ -273,13 +275,13 @@ export class ShipRenderer {
     }
     if (this.tiamat) {
       for (let z = 0; z <= activeDeck; z++) {
-        this.shell(outline(z), deckElevation(z) - 0.009, 0.005, 0xd6b78c, false, deckOffsetX(z, this.vesselClassId));
+        this.shell(outline(z), deckElevation(z) - 0.009, 0.005, 0xffffff, false, deckOffsetX(z, this.vesselClassId));
       }
     }
     // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
     this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x, deckManager.getWallSegments(0), baseOffset);
     for (let z = 1; z <= activeDeck; z++) {
-      this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z, this.vesselClassId));
+      this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z, this.vesselClassId), height);
     }
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
     const center = (height - 1) / 2;
@@ -306,7 +308,7 @@ export class ShipRenderer {
       const glass = a.cylinder(this.hull, x, 0.53, z + (z < 0 ? -0.035 : 0.035), 0.16, 0.02, 0x2b5c70, 0.3);
       glass.rotation.x = Math.PI / 2;
     }
-    if (this.tiamat) buildTiamatStern(this.hull, a, height, activeDeck);
+    if (this.tiamat) buildTiamatStern(this.hull, a, height, activeDeck, width, this.materials.teak);
     if (this.tiamat && activeDeck === deckManager.getDeckCount() - 1) {
       buildTiamatStacks(this.hull, a, height, deckManager.getDeckCount());
     }
@@ -322,11 +324,18 @@ export class ShipRenderer {
       .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge},${wall.style}`).sort().join(';');
   }
 
-  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0): void {
+  private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0, height = 0): void {
     const posts = new Set<string>();
     const runs: THREE.CurvePath<THREE.Vector2>[] = [];
     let previousEnd: THREE.Vector2 | undefined;
     const gaps = glazingRailGaps(walls);
+    if (this.tiamat && Math.abs(elevation - deckElevation(TIAMAT_CROSSWAY.deck)) < 0.001) {
+      // Both landings meet the existing wing floors without railings across their entrances.
+      for (const z of [TIAMAT_STERN.wingWidth - 0.5, height - TIAMAT_STERN.wingWidth - 0.5]) {
+        gaps.push({ minX: TIAMAT_CROSSWAY.minX - offsetX, maxX: TIAMAT_CROSSWAY.maxX - offsetX,
+          minZ: z - 0.015, maxZ: z + 0.015 });
+      }
+    }
     if (gateX !== null) gaps.push({ minX: gateX - BOARDING_WIDTH / 2, maxX: gateX + BOARDING_WIDTH / 2,
       minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
     const path = shape.getPoints(32);

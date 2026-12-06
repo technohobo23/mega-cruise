@@ -8,12 +8,13 @@ import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckColumnOffsetX, deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
-export type WallStyle = 'solid' | 'window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export type WallStyle = 'solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export const isWindowWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'untinted_window_wall';
 export function isGlassWall(style: unknown): style is Exclude<WallStyle, 'solid'> {
-  return style === 'window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
+  return style === 'window_wall' || style === 'untinted_window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
 }
 export const isSlantedWall = (style?: WallStyle): boolean => style === 'slanted_glass' || style === 'slanted_tinted_glass';
-export const isTintedWall = (style?: WallStyle): boolean => style === 'tinted_glass' || style === 'slanted_tinted_glass';
+export const isTintedWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
 export interface WallSegment { x: number; y: number; edge: WallEdge; style?: WallStyle; bowWindow?: boolean }
 export interface SavedWallSegment extends WallSegment { z: number }
 type WallPanel = { style: WallStyle; bowWindow?: boolean };

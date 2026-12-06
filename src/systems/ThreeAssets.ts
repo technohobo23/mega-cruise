@@ -31,12 +31,12 @@ export class ThreeAssets {
   readonly cylinderGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
   readonly sphereGeometry = new THREE.SphereGeometry(0.5, 12, 8);
   readonly planeGeometry = new THREE.PlaneGeometry(1, 1);
-  private materials = new Map<string, THREE.MeshStandardMaterial>();
+  private materials = new Map<string, THREE.Material>();
   private textures: THREE.Texture[] = [];
   private geometries = new Map<string, THREE.BufferGeometry>();
 
   /** Named finishes and shapes share resources across rooms, previews and fleet ships. */
-  surface(key: string, create: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  surface<T extends THREE.Material>(key: string, create: () => T): T {
     const name = `surface:${key}`;
     let material = this.materials.get(name);
     if (!material) {
@@ -44,7 +44,7 @@ export class ThreeAssets {
       material.name = key;
       this.materials.set(name, material);
     }
-    return material;
+    return material as T;
   }
 
   geometry(key: string, create: () => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -69,7 +69,7 @@ export class ThreeAssets {
 
   material(color: THREE.ColorRepresentation, metalness = 0, roughness = 0.65): THREE.MeshStandardMaterial {
     const key = `${color}:${metalness}:${roughness}`;
-    let material = this.materials.get(key);
+    let material = this.materials.get(key) as THREE.MeshStandardMaterial | undefined;
     if (!material) {
       material = new THREE.MeshStandardMaterial({ color, metalness, roughness });
       this.materials.set(key, material);

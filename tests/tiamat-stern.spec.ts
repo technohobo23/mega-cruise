@@ -33,13 +33,13 @@ function legacySave() {
     shipLayouts: { 'ship-1': { walls, doors, stairs, activeDeck: 0 }, 'ship-2': { walls, doors, stairs, activeDeck: 3 } } };
 }
 
-test('reclaimed tiles fit entirely on the original stern surfaces and preserve every hull profile', () => {
+test('reclaimed tiles fit the extended lower stern and unchanged upper wing profiles', () => {
   const deck = new DeckManager(70, 12, 12, 'tiamat');
   const added: number[] = [];
   for (let z = 0; z < 12; z++) {
     const shape = tiamatDeckOutline(70, 12, z);
     const world = shape.getPoints(32).map(p => p.x + deckOffsetX(z, 'tiamat'));
-    expect(Math.min(...world)).toBeCloseTo(-7.4 + z * 0.08, 10);
+    expect(Math.min(...world)).toBeCloseTo((z < 3 ? -10.4 : -7.4) + z * 0.08, 10);
     expect(shape.getPoints(32)).toHaveLength(z < 3 ? 132 : 200);
     const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape, 64), new THREE.MeshBasicMaterial());
     let count = 0;
@@ -55,7 +55,7 @@ test('reclaimed tiles fit entirely on the original stern surfaces and preserve e
     } finally { mesh.geometry.dispose(); mesh.material.dispose(); }
     added.push(count);
   }
-  expect(added).toEqual([70, 70, 58, 34, 26, 22, 18, 14, 10, 4, 0, 0]);
+  expect(added).toEqual([106, 106, 94, 34, 26, 22, 18, 14, 10, 4, 0, 0]);
   expect(deck.isBuildableCell(0, 0, 0)).toBe(false);
   expect(deck.isBuildableCell(0, 2, 0)).toBe(true);
   expect(deck.isBuildableCell(0, 1, 3)).toBe(true);
@@ -66,7 +66,7 @@ test('reclaimed tiles fit entirely on the original stern surfaces and preserve e
 test('old active and berthed stern layouts convert once without moving interiors or boarding access', () => {
   const old = legacySave(), sim = simulation();
   expect(sim.importSaveData(old.sim)).toBe(true);
-  const shifted = { ...cabin, x: cabin.x + 6, cells: cabin.cells.map(c => ({ ...c, x: c.x + 6 })) };
+  const shifted = { ...cabin, x: cabin.x + 9, cells: cabin.cells.map(c => ({ ...c, x: c.x + 9 })) };
   expect(sim.getRooms()).toEqual([shifted]);
   expect(sim.getOwnedShips()[1].rooms).toEqual([shifted]);
   expect(sim.getSnapshot().funds).toBe(old.sim.funds);
@@ -111,6 +111,24 @@ test('stern construction and paths stay on solid deck and stairs align across th
   const around = deck.findTilePath(0, 1, 0, 10, 3);
   expect(around.some(c => c.x >= 19)).toBe(true);
   expect(around.every(c => deck.isBuildableCell(c.x, c.y, 3))).toBe(true);
+});
+
+test('the previous reclaimed stern gains three lower rows once while rooms and access retain world positions', () => {
+  const old = legacySave();
+  old.sim.tiamatSternVersion = 1;
+  const sim = simulation();
+  expect(sim.importSaveData(old.sim)).toBe(true);
+  expect(sim.getRooms()[0].x).toBe(cabin.x + 3);
+  expect(sim.getOwnedShips()[1].rooms[0].x).toBe(cabin.x + 3);
+  const deck = new DeckManager(70, 12, 12, 'tiamat');
+  deck.importAllWalls(70, 12, 12, walls, doors, stairs, false, 1, 1);
+  expect(deck.exportAllWalls()).toEqual(walls.map(w => ({ ...w, x: w.x + (w.z < 3 ? 3 : 0) })));
+  expect(deck.exportAllDoors()[0].x).toBe(doors[0].x + 3);
+  expect(deck.exportAllStairs()).toEqual(stairs.map(s => ({ ...s, x: s.x + 3 })));
+  const migrated = sim.exportSaveData();
+  sim.importSaveData(migrated);
+  expect(sim.getRooms()).toEqual(migrated.rooms);
+  expect(sim.getSnapshot().funds).toBe(old.sim.funds);
 });
 
 type Saved = { sim: { tiamatSternVersion: number; funds: number; activeShipId: string; rooms: RoomInstance[]; inactiveShips: OwnedShip[] };
@@ -160,13 +178,14 @@ test('players reclaim lower stern and upper wings, place stairs, reload and swit
     scope.__THREE_DEVTOOLS__ = hook;
   }, legacySave());
   await page.goto('/');
-  await expect(page.locator('#dock-deck-size')).toHaveText('76×12');
-  await expect.poll(async () => (await savedGame(page)).sim.tiamatSternVersion).toBe(1);
+  await page.waitForFunction(() => (window as ProbeWindow).__sternProbe);
+  await expect(page.locator('#dock-deck-size')).toHaveText('79×12');
+  await expect.poll(async () => (await savedGame(page)).sim.tiamatSternVersion).toBe(TIAMAT_STERN_VERSION);
   const converted = await savedGame(page);
-  expect(converted.sim.rooms[0].x).toBe(9);
-  expect(converted.walls[0].x).toBe(13);
-  expect(converted.doors[0].x).toBe(14);
-  expect(converted.stairs[0].x).toBe(12);
+  expect(converted.sim.rooms[0].x).toBe(12);
+  expect(converted.walls[0].x).toBe(16);
+  expect(converted.doors[0].x).toBe(17);
+  expect(converted.stairs[0].x).toBe(15);
   await buildCabin(page, 0, 1, 1, 2, 0);
   await expect.poll(async () => (await savedGame(page)).sim.rooms.length).toBe(2);
   await page.locator('#dock-tool-stairs').click();

@@ -143,9 +143,10 @@ test('Walls submenu builds, replaces, saves, and clears full glass, slanted pane
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#dock-tool-wall').click();
-  await expect(page.locator('[data-build-wall]')).toHaveCount(6);
+  await expect(page.locator('[data-build-wall]')).toHaveCount(7);
   await expect(page.locator('[data-build-wall="glass"] strong')).toHaveText('Full Glass');
-  await expect(page.locator('[data-build-wall="window_wall"] strong')).toHaveText('Glass Wall');
+  await expect(page.locator('[data-build-wall="window_wall"] strong')).toHaveText('Tinted Glass Wall');
+  await expect(page.locator('[data-build-wall="untinted_window_wall"] strong')).toHaveText('Untinted Glass Wall');
   await expect(page.locator('[data-build-wall="tinted_glass"] strong')).toHaveText('Tinted Full Glass');
   await page.screenshot({ path: 'test-results/wall-panel-menu.png' });
   await page.locator('[data-build-wall="glass"]').click();
@@ -181,10 +182,66 @@ test('Walls submenu builds, replaces, saves, and clears full glass, slanted pane
   await page.reload();
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   expect((await saved(page))!.walls.filter((wall) => !wall.bowWindow).every((wall) => wall.style === 'window_wall')).toBe(true);
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="untinted_window_wall"]').click();
+  await expect(page.locator('#active-tool-text')).toContainText('Untinted Glass Wall');
+  await page.mouse.click(start.x, start.y);
+  await page.mouse.click(end.x, end.y);
+  await expect.poll(async () => (await saved(page))?.walls.filter((wall) => !wall.bowWindow && wall.style === 'untinted_window_wall').length).toBe(3);
+  await page.screenshot({ path: 'test-results/untinted-window-wall-panels.png' });
+  await page.reload();
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  expect((await saved(page))!.walls.filter((wall) => !wall.bowWindow).every((wall) => wall.style === 'untinted_window_wall')).toBe(true);
   await page.locator('#dock-tool-demolish').click();
   const middle = project(page, 3, 1.53);
   await page.mouse.click(middle.x, middle.y);
   await expect.poll(async () => (await saved(page))?.walls.filter((wall) => !wall.bowWindow).length).toBe(2);
+  expect(errors).toEqual([]);
+});
+
+test('existing framed glass saves become tinted and the new untinted finish survives replacement and reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const initial = starterSave();
+  initial.sim.rooms = [];
+  initial.walls = [{ x: 2, y: 2, edge: 0, z: 0, style: 'window_wall' }];
+  await seed(page, initial);
+  await page.addInitScript(() => {
+    const scope = window as ProbedWindow, hook = new EventTarget();
+    scope.__THREE_DEVTOOLS__ = hook;
+    hook.addEventListener('observe', event => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function(scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__shipProbe = { scene, camera };
+        render.call(this, scene, camera);
+      };
+    });
+  });
+  const finishes = () => page.evaluate(() => {
+    const result: { color: number; opacity: number }[] = [];
+    (window as ProbedWindow).__shipProbe!.scene.getObjectByName('ship-walls')!.traverse(object => {
+      const material = (object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (material?.transparent) result.push({ color: material.color.getHex(), opacity: material.opacity });
+    });
+    return result;
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  await expect.poll(finishes).toEqual([{ color: 0x294d60, opacity: 0.64 }]);
+  expect((await saved(page))!.walls).toEqual(initial.walls);
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="untinted_window_wall"]').click();
+  const point = project(page, 2, 1.53);
+  await page.mouse.click(point.x, point.y);
+  await page.mouse.click(point.x, point.y);
+  await expect.poll(async () => (await saved(page))!.walls[0].style).toBe('untinted_window_wall');
+  await expect.poll(finishes).toEqual([{ color: 0x8ccbd6, opacity: 0.24 }]);
+  await page.reload();
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  await expect.poll(finishes).toEqual([{ color: 0x8ccbd6, opacity: 0.24 }]);
+  expect((await saved(page))!.walls).toEqual([{ ...initial.walls[0], style: 'untinted_window_wall' }]);
   expect(errors).toEqual([]);
 });
 

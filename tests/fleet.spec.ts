@@ -211,7 +211,7 @@ test('Tiamat stern canyon blocks building, stairs and walking while the lower pr
   expect(deck.isBuildableCell(5, 5, 2)).toBe(true);
   expect(() => deck.addWall(5, 5, 0, 11)).toThrow();
   expect(deck.planStairPlacement('column', 5, 5, 2)).toBeNull();
-  expect(deck.planStairPlacement('column', 5, 2, 2)).toHaveLength(12);
+  expect(deck.planStairPlacement('column', 8, 2, 2)).toHaveLength(12);
   const path = deck.findTilePath(5, 2, 5, 9, 11);
   expect(path.length).toBeGreaterThan(0);
   expect(path.every(c => deck.isBuildableCell(c.x, c.y, 11))).toBe(true);
@@ -359,7 +359,7 @@ test('Tiamat purchase and tier cards span two columns, all decks render and the 
         .map((obj) => ((obj as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()) };
   });
   expect(rendered.floors).toBe(12);
-  expect(rendered.floorTiles).toEqual([910, 910, 898, 818, 810, 806, 802, 798, 794, 788, 784, 784]);
+  expect(rendered.floorTiles).toEqual([946, 946, 934, 818, 810, 806, 802, 798, 794, 792, 784, 784]);
   expect(rendered.elevations).toEqual(Array.from({ length: 12 }, (_, i) => deckElevation(i)));
   expect(rendered.hullColors).toContain(0x3588bc);
   await page.screenshot({ path: 'test-results/tiamat-structure.png' });

@@ -124,34 +124,39 @@ export class PoolModels {
   }
 
   private water(): THREE.MeshStandardMaterial {
-    const time = this.a.visualTime;
-    return this.a.surface('pool/water', () => {
-      const material = new THREE.MeshPhysicalMaterial({ color: 0x36bdd9, roughness: 0.11,
-        ior: 1.333, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.3,
-        transparent: true, opacity: 0.58, depthWrite: false });
-      material.userData.waterslideTime = time;
-      material.userData.renderOrder = 1;
-      material.onBeforeCompile = shader => {
-        shader.uniforms.uPoolTime = time;
-        shader.vertexShader = `varying vec2 vPoolPoint;\n${shader.vertexShader}`.replace(
-          '#include <begin_vertex>', '#include <begin_vertex>\nvPoolPoint = (modelMatrix * vec4(position, 1.0)).xz;');
-        shader.fragmentShader = `uniform float uPoolTime; varying vec2 vPoolPoint;\n${shader.fragmentShader}`
-          .replace('#include <color_fragment>', `#include <color_fragment>
-            vec2 p = vPoolPoint * 9.0;
-            float ripple = sin(p.x + sin(p.y * 0.73 + uPoolTime) + uPoolTime * 1.3)
-              * sin(p.y - sin(p.x * 0.61 - uPoolTime * 0.8));
-            float caustic = pow(1.0 - abs(ripple), 12.0);
-            diffuseColor.rgb += vec3(0.07, 0.12, 0.12) * caustic;
-            diffuseColor.a += caustic * 0.08;`)
-          .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
-            vec3 poolTangent = normalize(dFdx(-vViewPosition) + vec3(1e-10));
-            vec3 poolAcross = normalize(dFdy(-vViewPosition) + vec3(1e-10));
-            normal = normalize(normal + poolTangent * ripple * 0.055
-              + poolAcross * cos(p.x * 0.8 + p.y + uPoolTime) * 0.04);
-            nonPerturbedNormal = normal;`);
-      };
-      material.customProgramCacheKey = () => 'pool-water-v1';
-      return material;
-    });
+    return poolWaterMaterial(this.a);
   }
+}
+
+/** Shared animated finish for painted pools and the fixed Tiamat infinity basin. */
+export function poolWaterMaterial(assets: ThreeAssets): THREE.MeshStandardMaterial {
+  const time = assets.visualTime;
+  return assets.surface('pool/water', () => {
+    const material = new THREE.MeshPhysicalMaterial({ color: 0x36bdd9, roughness: 0.11,
+      ior: 1.333, clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.3,
+      transparent: true, opacity: 0.58, depthWrite: false });
+    material.userData.waterslideTime = time;
+    material.userData.renderOrder = 1;
+    material.onBeforeCompile = shader => {
+      shader.uniforms.uPoolTime = time;
+      shader.vertexShader = `varying vec2 vPoolPoint;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvPoolPoint = (modelMatrix * vec4(position, 1.0)).xz;');
+      shader.fragmentShader = `uniform float uPoolTime; varying vec2 vPoolPoint;\n${shader.fragmentShader}`
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 p = vPoolPoint * 9.0;
+          float ripple = sin(p.x + sin(p.y * 0.73 + uPoolTime) + uPoolTime * 1.3)
+            * sin(p.y - sin(p.x * 0.61 - uPoolTime * 0.8));
+          float caustic = pow(1.0 - abs(ripple), 12.0);
+          diffuseColor.rgb += vec3(0.07, 0.12, 0.12) * caustic;
+          diffuseColor.a += caustic * 0.08;`)
+        .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+          vec3 poolTangent = normalize(dFdx(-vViewPosition) + vec3(1e-10));
+          vec3 poolAcross = normalize(dFdy(-vViewPosition) + vec3(1e-10));
+          normal = normalize(normal + poolTangent * ripple * 0.055
+            + poolAcross * cos(p.x * 0.8 + p.y + uPoolTime) * 0.04);
+          nonPerturbedNormal = normal;`);
+    };
+    material.customProgramCacheKey = () => 'pool-water-v1';
+    return material;
+  });
 }

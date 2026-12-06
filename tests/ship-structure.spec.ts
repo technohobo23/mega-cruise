@@ -128,7 +128,7 @@ test('automatic bow glazing moves with shared hull widening, save/load, and dele
 test('glass variants block passage and room merging; replacements retain one canonical panel', () => {
   const deck = new DeckManager(10, 6, 2);
   deck.setActiveDeck(1);
-  for (const style of ['solid', 'window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as WallStyle[]) {
+  for (const style of ['solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as WallStyle[]) {
     for (let y = 0; y < 6; y++) deck.addWall(4, y, 1, 0, style);
     expect(deck.getWallStyle(5, 2, 3, 0)).toBe(style);
     expect(deck.getWallSegments(0).filter((panel) => !panel.bowWindow)).toHaveLength(6);
@@ -162,13 +162,15 @@ test('simulation exposes new lower stern rows while rejecting cells beyond the t
   expect(restored.getSnapshot().rooms[0].cells).toEqual([{ x: 8, y: 2 }, { x: 8, y: 3 }, { x: 9, y: 2 }, { x: 9, y: 3 }]);
 });
 
-test('window walls have a clear inset opening with solid surrounding bulkhead before and after batching', () => {
+for (const style of ['window_wall', 'untinted_window_wall'] as const) test(`${style} retains its inset window finish and opening before and after batching`, () => {
   const assets = new ThreeAssets(), panels = new WallPanels(assets);
   const group = new THREE.Group();
   try {
-    panels.build(group, 'window_wall');
+    panels.build(group, style);
     const pane = group.getObjectByName('window-pane') as THREE.Mesh;
-    expect(pane.material).toBe(panels.glass);
+    const finish = style === 'window_wall' ? panels.tintedGlass : panels.glass;
+    expect(pane.material).toBe(finish);
+    expect(finish.opacity).toBe(style === 'window_wall' ? 0.64 : 0.24);
     group.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(pane);
     expect(bounds.min.x).toBeCloseTo(-0.32);
@@ -186,7 +188,7 @@ test('window walls have a clear inset opening with solid surrounding bulkhead be
         const through = cast(0, 0.41);
         expect(through.length).toBeGreaterThan(0);
         // No opaque geometry blocks the aperture on either side of the pane.
-        expect(through.every((hit) => (hit.object as THREE.Mesh).material === panels.glass)).toBe(true);
+        expect(through.every((hit) => (hit.object as THREE.Mesh).material === finish)).toBe(true);
         for (const [x, y] of [[-0.45, 0.41], [0.45, 0.41], [0, 0.18], [0, 0.63]]) {
           const hit = cast(x, y)[0].object as THREE.Mesh;
           expect((hit.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0xe7e4d7);
@@ -208,7 +210,7 @@ test('partitions and their trim stay behind slanted glazing in every direction w
       expect(slantedWallCuts({ ...wall, x: 0, y: 0 }, [glazing])).toEqual([]);
       expect(slantedWallCuts({ ...glazing, x: 5, style: 'solid' }, [glazing])).toEqual([]);
       expect(slantedWallCuts(wall, [{ ...glazing, style: 'glass' }])).toEqual([]);
-      for (const style of ['solid', 'window_wall', 'glass', 'tinted_glass'] as const) {
+      for (const style of ['solid', 'window_wall', 'untinted_window_wall', 'glass', 'tinted_glass'] as const) {
         const level = new THREE.Group();
         // The same cut works on upper decks and with the ship offset in drydock.
         level.position.set(12, deckElevation(3), -2);
@@ -440,7 +442,7 @@ test('every upper deck plate sits at the existing low wall height without raisin
 });
 
 test('glass removes only its adjacent rail span in every direction; solid walls leave rails intact', () => {
-  for (const style of ['solid', 'window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
+  for (const style of ['solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
     for (const edge of [0, 1, 2, 3] as const) {
       const wall = { x: 3, y: 3, edge, style }, horizontal = edge % 2 === 0;
       const offset = edge === 0 || edge === 3 ? -0.72 : 0.72;

@@ -1,4 +1,4 @@
-import { isSlantedWall, isTintedWall, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
+import { isSlantedWall, isTintedWall, isWindowWall, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
@@ -100,7 +100,8 @@ const STAIR_OPTIONS: {
 
 const WALL_OPTIONS: { id: WallStyle; name: string; accent: string; detail: string }[] = [
   { id: 'solid', name: 'Solid Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with brass trim. Separates rooms and blocks passage.' },
-  { id: 'window_wall', name: 'Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a clear inset window and slim brass frame.' },
+  { id: 'window_wall', name: 'Tinted Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a smoke-tinted inset window and slim brass frame.' },
+  { id: 'untinted_window_wall', name: 'Untinted Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a clear inset window and slim brass frame.' },
   { id: 'glass', name: 'Full Glass', accent: '#8ccbd6', detail: 'Low, clear frameless glass with slim brass top and bottom edges.' },
   { id: 'slanted_glass', name: 'Slanted Glass', accent: '#5bafc5', detail: 'Low, sloping frameless glass. Matching glass end pieces automatically enclose each run.' },
   { id: 'tinted_glass', name: 'Tinted Full Glass', accent: '#294d60', detail: 'Low, frameless glass with a dark blue smoke tint and slim brass edges.' },
@@ -1634,15 +1635,16 @@ export class SimHud {
 
     if (menu === 'walls') {
       const cards = WALL_OPTIONS.map((opt) => {
-        const glass = opt.id !== 'solid' && opt.id !== 'window_wall';
+        const window = isWindowWall(opt.id);
+        const glass = opt.id !== 'solid' && !window;
         const slant = isSlantedWall(opt.id);
         const tinted = isTintedWall(opt.id);
         return `<button type="button" class="card clickable ${this.toolMode === 'wall' && this.selectedWallStyle === opt.id ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
           data-build-wall="${opt.id}" ${!inDrydock ? 'disabled' : ''}>
           <svg viewBox="0 0 140 70" width="140" height="70" aria-hidden="true" style="display:block;margin:0 auto 8px">
             <path d="M15 62H126L109 68H4Z" fill="#567875" opacity=".3"/>
-            <path d="M20 60L${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}L106 60Z" fill="${opt.accent}" fill-opacity="${tinted ? '.85' : glass ? '.4' : '1'}"/>
-            ${opt.id === 'window_wall' ? '<rect x="36" y="21" width="54" height="23" fill="#8ccbd6" fill-opacity=".65" stroke="#d0b47c" stroke-width="2"/>' : ''}
+            <path d="M20 60L${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}L106 60Z" fill="${opt.accent}" fill-opacity="${glass ? tinted ? '.85' : '.4' : '1'}"/>
+            ${window ? `<rect x="36" y="21" width="54" height="23" fill="${tinted ? '#294d60' : '#8ccbd6'}" fill-opacity="${tinted ? '.9' : '.4'}" stroke="#d0b47c" stroke-width="2"/>` : ''}
             <path d="M${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}" stroke="#d0b47c" stroke-width="3"/>
             <path d="M20 60H106" stroke="#d0b47c" stroke-width="5"/>
           </svg>

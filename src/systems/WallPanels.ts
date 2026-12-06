@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isSlantedWall, isTintedWall, WallSegment, WallStyle } from '@/core/DeckManager';
+import { isSlantedWall, isTintedWall, isWindowWall, WallSegment, WallStyle } from '@/core/DeckManager';
 import { DECK_CLEAR_HEIGHT, SLANTED_WINDOW_RAKE, ThreeAssets } from '@/systems/ThreeAssets';
 
 export interface PanelEnds { left: boolean; right: boolean }
@@ -33,8 +33,8 @@ export class WallPanels {
   /** Local +Z faces outside; all glazing stops at the same low parapet height. */
   build(parent: THREE.Group, style: WallStyle, ends: PanelEnds = { left: true, right: true }): void {
     const a = this.assets;
-    if (style === 'solid' || style === 'window_wall') {
-      if (style === 'window_wall') this.windowWall(parent);
+    if (style === 'solid' || isWindowWall(style)) {
+      if (isWindowWall(style)) this.windowWall(parent, isTintedWall(style) ? this.tintedGlass : this.glass);
       else a.box(parent, 0, 0.34, 0, 1.025, 0.68, 0.085, 0xe7e4d7);
       a.box(parent, 0, 0.71, 0, 1.045, 0.065, 0.11, 0xd0b47c);
       for (const side of [-1, 1]) a.box(parent, 0, 0.075, side * 0.049, 1.02, 0.1, 0.018, 0x567875);
@@ -64,7 +64,7 @@ export class WallPanels {
     }
   }
 
-  private windowWall(parent: THREE.Group): void {
+  private windowWall(parent: THREE.Group, material: THREE.MeshStandardMaterial): void {
     const a = this.assets;
     const width = 0.64, bottom = 0.25, top = 0.57;
     const height = top - bottom, center = (bottom + top) / 2;
@@ -77,7 +77,7 @@ export class WallPanels {
       a.box(parent, side * width / 2, center, 0, 0.018, height, 0.11, 0xd0b47c, 0.45);
     }
     for (const y of [bottom, top]) a.box(parent, 0, y, 0, width + 0.018, 0.018, 0.11, 0xd0b47c, 0.45);
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this.glass);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
     pane.name = 'window-pane';
     pane.position.y = center;
     pane.userData.ownedGeometry = true;

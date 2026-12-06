@@ -1,5 +1,5 @@
 import type { VesselClassId } from '@/sim/types';
-import { TIAMAT_BRIDGE, TIAMAT_STACKS, TIAMAT_STERN, tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
+import { TIAMAT_BRIDGE, TIAMAT_CROSSWAY, TIAMAT_STACKS, TIAMAT_STERN, tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
 
 export { TIAMAT_STERN } from '@/sim/DeckLayout';
 
@@ -15,7 +15,8 @@ export function isVesselDeckCell(vessel: VesselClassId, width: number, height: n
     x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= decks) return false;
   if (vessel !== 'tiamat') return true;
   if (z >= TIAMAT_STERN.canyonStartDeck && x < TIAMAT_STERN.canyonLength + tiamatSternRows(z) &&
-    y >= TIAMAT_STERN.wingWidth && y < height - TIAMAT_STERN.wingWidth) return false;
+    y >= TIAMAT_STERN.wingWidth && y < height - TIAMAT_STERN.wingWidth &&
+    !(z === TIAMAT_CROSSWAY.deck && x === TIAMAT_CROSSWAY.walkColumn)) return false;
   const stern = tiamatSternProfile(height, z);
   // Test the whole tile against the quadratic corners, including the canyon's inner returns.
   const roundedEdge = (distance: number): number => stern.x + stern.radius *
