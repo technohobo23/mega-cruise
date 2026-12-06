@@ -80,6 +80,7 @@ export class ShipDeckScene {
     this.deckManager = new DeckManager(STARTING_FOOTPRINT.width, STARTING_FOOTPRINT.height, STARTING_FOOTPRINT.decks);
     this.renderer = new ShipRenderer(scene, assets);
     this.agents = new ShipAgents(scene, assets);
+    this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
     this.ocean = new OceanRenderer(scene, assets);
     // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
@@ -422,6 +423,8 @@ export class ShipDeckScene {
       ? this.sim.getRoomAt(this.selectedCell.x, this.selectedCell.y, this.deckManager.getActiveDeck())
       : undefined;
     if (selectedRoom) {
+      // Freeform props are proc-gen; only fixed footprints (waterslide) still respond to R.
+      if (!ROOM_CATALOG[selectedRoom.typeId].fixedFootprint) return;
       const result = this.sim.rotateRoom(selectedRoom.id);
       if (!result.ok) {
         if (result.message) this.hud.showToast(result.message, 'err');
@@ -429,9 +432,13 @@ export class ShipDeckScene {
       }
       this.hud.showToast(`Room ${selectedRoom.code}: ${(selectedRoom.rotation ?? 0) * 90}°`, 'ok');
     } else if (this.toolMode === 'build') {
+      const def = ROOM_CATALOG[this.buildRoomType];
+      // Footprint rotation still matters for fixed templates and drag-rect flips; prop yaw does not.
       this.placementRotation = ((this.placementRotation + 1) % 4) as PlacementRotation;
       if (this.zoneDragStart) this.zoneTurns = (this.zoneTurns + 1) % 4;
-      this.hud.showToast(`${ROOM_CATALOG[this.buildRoomType].name}: ${this.placementRotation * 90}° · R to rotate`, 'ok');
+      if (def.fixedFootprint || this.zoneDragStart) {
+        this.hud.showToast(`${def.name}: ${this.placementRotation * 90}° · R to rotate footprint`, 'ok');
+      }
     } else if (this.toolMode === 'select' && this.clipboard) {
       const clip = this.clipboard;
       const rotateCell = (cell: { dx: number; dy: number }) => ({ dx: clip.height - 1 - cell.dy, dy: cell.dx });
@@ -439,9 +446,8 @@ export class ShipDeckScene {
         width: clip.height, height: clip.width,
         rooms: clip.rooms.map((room) => ({ ...room,
           rotation: ((room.rotation + 1) % 4) as PlacementRotation,
-          cells: room.cells.map((cell) => ({ ...rotateCell(cell), ...(cell.rotation === undefined ? {} : {
-            rotation: ((cell.rotation + 1) % 4) as PlacementRotation,
-          }) })),
+          // Drop legacy per-cell prop rotation; paste uses proc-gen from geometry.
+          cells: room.cells.map((cell) => ({ ...rotateCell(cell) })),
         })),
         walls: clip.walls.map((wall) => ({ ...rotateCell(wall), edge: ((wall.edge + 1) % 4) as WallEdge, ...(wall.style ? { style: wall.style } : {}) })),
         doors: clip.doors.map((door) => ({ ...rotateCell(door), edge: ((door.edge + 1) % 4) as WallEdge })),
@@ -762,13 +768,34 @@ export class ShipDeckScene {
       cells.push({ ...this.hoveredCell, color });
     }
     // Skip furniture ghosts on gangway/stairs (#24 entry guard + #25 reserved access).
-    const placements: PlacementPreview[] =
+    let placements: PlacementPreview[] = [];
+    if (
       this.toolMode === 'build' &&
       cells.length &&
       !this.sim.getRoomPlacementError(this.buildRoomType, cells, this.deckManager.getActiveDeck(), this.placementRotation) &&
       !cells.some((cell) => this.deckManager.isReservedAccessCell(cell.x, cell.y, this.deckManager.getActiveDeck()))
-        ? [{ typeId: this.buildRoomType, rotation: this.placementRotation, cells }]
-        : [];
+    ) {
+      const z = this.deckManager.getActiveDeck();
+      const origin = this.zoneDragStart ?? this.hoveredCell;
+      const originRoom = origin ? this.sim.getRoomAt(origin.x, origin.y, z) : undefined;
+      const extending =
+        originRoom &&
+        !ROOM_CATALOG[this.buildRoomType].fixedFootprint &&
+        originRoom.typeId === this.buildRoomType
+          ? originRoom
+          : undefined;
+      const layoutCells = extending
+        ? [...new Map([...extending.cells, ...cells].map((c) => [`${c.x},${c.y}`, { x: c.x, y: c.y }])).values()]
+        : cells.map((c) => ({ x: c.x, y: c.y }));
+      placements = [{
+        typeId: this.buildRoomType,
+        rotation: this.placementRotation,
+        cells,
+        layoutCells,
+        // Same type+cell seed the placed room will use in ShipRenderer.
+        seedKey: this.buildRoomType,
+      }];
+    }
     this.renderer.highlight(cells, [], false, placements);
   }
 
@@ -1166,9 +1193,7 @@ export class ShipDeckScene {
       rooms: grabbed.map((room) => ({
         typeId: room.typeId,
         rotation: room.rotation ?? 0,
-        cells: room.cells.map((c) => ({ dx: c.x - minX, dy: c.y - minY,
-          ...(c.rotation === undefined ? {} : { rotation: c.rotation }),
-        })),
+        cells: room.cells.map((c) => ({ dx: c.x - minX, dy: c.y - minY })),
       })),
       walls: this.deckManager
         .getWallSegments(z)

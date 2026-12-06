@@ -11,7 +11,7 @@ import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PeopleRenderer, PersonAppearance, PersonPose, personAppearance } from '@/systems/PeopleRenderer';
 import { PARK_DECK_Y, PARK_ENTRY, parkCrewPost, parkEntryCell, parkPathBlockers, parkPoint } from '@/systems/WaterslideLayout';
 import { WaterslideRides } from '@/systems/WaterslideRides';
-import { ChangingRoomVisits, changingEntry, isChangingFacility } from '@/systems/ChangingRooms';
+import { ChangingRoomVisits, changingEntry, DoorQuery, isChangingFacility } from '@/systems/ChangingRooms';
 
 export type TilePathFinder = (
   sx: number,
@@ -96,6 +96,11 @@ export class ShipAgents {
     this.people = new PeopleRenderer(this.root, assets);
     scene.add(this.root);
     this.resetAgents();
+  }
+
+  /** Keep cubicle approach points aligned with proc-gen booth orientation. */
+  setDoorQuery(hasDoor: DoorQuery): void {
+    this.changing.setDoorQuery(hasDoor);
   }
 
   resetAgents(): void {

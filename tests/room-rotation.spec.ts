@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { GameSim } from '@/sim/GameSim';
 
-test('selected-room rotation advances every furnishing and preserves room state across save/load', () => {
+test('selected freeform rooms no longer rotate furnishings via R', () => {
   let redraws = 0, saves = 0;
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {},
     onRoomsChanged: () => redraws++, onSaveRequested: () => saves++ });
@@ -11,17 +11,14 @@ test('selected-room rotation advances every furnishing and preserves room state 
   const original = structuredClone(sim.getRoomAt(0, 1, 0)!);
   const funds = sim.getSnapshot().funds;
   const counts = { redraws, saves };
-  expect(sim.rotateRoom(original.id)).toEqual({ ok: true });
-  expect(sim.getRoomAt(0, 1, 0)).toEqual({ ...original, rotation: 1,
-    cells: [{ x: 0, y: 1 }, { x: 1, y: 1, rotation: 0 }, { x: 0, y: 2, rotation: 2 }] });
+  expect(sim.rotateRoom(original.id)).toEqual({
+    ok: false,
+    message: 'Furniture faces walls automatically.',
+  });
+  expect(sim.getRoomAt(0, 1, 0)).toEqual(original);
   expect(sim.getSnapshot().funds).toBe(funds);
-  expect(redraws).toBe(counts.redraws + 1);
-  expect(saves).toBe(counts.saves + 1);
-  const restored = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
-  restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
-  expect(restored.getRoomAt(0, 1, 0)).toEqual(sim.getRoomAt(0, 1, 0));
-  for (let i = 0; i < 3; i++) expect(restored.rotateRoom(original.id).ok).toBe(true);
-  expect(restored.getRoomAt(0, 1, 0)).toEqual({ ...original, rotation: 0 });
+  expect(redraws).toBe(counts.redraws);
+  expect(saves).toBe(counts.saves);
 });
 
 test('room rotation rejects missing rooms and cannot edit a ship while sailing', () => {

@@ -834,7 +834,7 @@ test('box copy and paste retain complete room footprints, bulkheads, and doors',
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
 });
 
-test('R rotates the selected room, updates its model, and saves without changing the camera or copied room', async ({ page }) => {
+test('R on a selected freeform room no-ops prop rotation and keeps the camera and layout', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
@@ -873,53 +873,25 @@ test('R rotates the selected room, updates its model, and saves without changing
   });
   const before = await geometry();
   expect(before.checksums.length).toBeGreaterThan(0);
-  // Selecting any tile of a zone rotates that zone, even while hovering another room.
   const selected = project(page, 1, 2);
   await page.mouse.click(selected.x, selected.y);
   await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await expect(page.locator('#room-inspector')).toContainText('Props face walls automatically');
   const other = project(page, 4, 1);
   await page.mouse.move(other.x, other.y);
   await page.keyboard.press('r');
-  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(1);
-  await expect(page.locator('#room-inspector')).toContainText('R: rotate · 90°');
-  const once = (await saved(page))!;
-  expect(once.sim.rooms[0].cells[1].rotation).toBe(0);
-  expect(once.sim.rooms[0].cells.map(({ x, y }) => ({ x, y }))).toEqual(initial.sim.rooms[0].cells.map(({ x, y }) => ({ x, y })));
-  expect(once.sim.rooms.slice(1)).toEqual(initial.sim.rooms.slice(1));
-  expect(once.sim.funds).toBe(initial.sim.funds);
-  expect(once.walls).toEqual(initial.walls);
-  expect(once.doors).toEqual(initial.doors);
+  expect((await saved(page))?.sim.rooms[0].rotation ?? 0).toBe(initial.sim.rooms[0].rotation ?? 0);
   const after = await geometry();
-  expect(after.checksums).not.toEqual(before.checksums);
+  expect(after.checksums).toEqual(before.checksums);
   expect(after.camera).toEqual(before.camera);
   expect(after.projection).toEqual(before.projection);
-  for (let i = 0; i < 3; i++) await page.keyboard.press('r');
-  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(0);
-  expect((await geometry()).checksums).toEqual(before.checksums);
-  await page.locator('#dock-tool-copy').click();
-  await drag(page, project(page, 0, 1), project(page, 1, 2));
-  await expect(page.locator('#hud-toast')).toContainText('Copied');
-  await page.mouse.click(selected.x, selected.y);
-  const empty = project(page, 6, 3);
-  await page.mouse.move(empty.x, empty.y);
-  await page.keyboard.press('r');
-  await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(1);
-  await page.keyboard.press('Control+v');
-  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(5);
-  expect((await saved(page))?.sim.rooms.find(room => room.x === 6 && room.y === 3)?.rotation).toBe(0);
-  await page.reload();
-  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  expect((await saved(page))?.sim.rooms[0].rotation).toBe(1);
-  expect((await saved(page))?.sim.rooms[0].cells[1].rotation).toBe(0);
-  await page.mouse.click(selected.x, selected.y);
-  await page.locator('#btn-sail').click();
-  await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
-  await page.keyboard.press('r');
-  expect((await saved(page))?.sim.rooms[0].rotation).toBe(1);
+  expect((await saved(page))?.sim.rooms[0].cells.map(({ x, y }) => ({ x, y }))).toEqual(
+    initial.sim.rooms[0].cells.map(({ x, y }) => ({ x, y }))
+  );
   expect(errors).toEqual([]);
 });
 
-test('R rotates new furniture without resetting the camera and saves its orientation', async ({ page }) => {
+test('R no longer saves furniture orientation when placing freeform rooms', async ({ page }) => {
   await seed(page, starterSave());
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
@@ -936,7 +908,10 @@ test('R rotates new furniture without resetting the camera and saves its orienta
   await page.keyboard.press('r');
   await page.screenshot({ path: 'test-results/furniture-preview-after-rotation.png' });
   await page.mouse.click(point.x, point.y);
-  await expect.poll(async () => (await saved(page))?.sim.rooms.find((room) => room.x === 7 && room.y === 3)?.rotation).toBe(1);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.some((room) => room.x === 7 && room.y === 3)).toBe(true);
+  const placed = (await saved(page))!.sim.rooms.find((room) => room.x === 7 && room.y === 3)!;
+  // Hover+R without a drag no longer persists prop yaw for freeform rooms.
+  expect(placed.cells.every((cell) => cell.rotation === undefined)).toBe(true);
   await page.locator('[data-bottom-menu="ops"]').click();
   await page.locator('[data-build-room="toilet"]').click();
   const extension = project(page, 8, 3, 10, 6, 0, azimuth);
@@ -944,11 +919,9 @@ test('R rotates new furniture without resetting the camera and saves its orienta
   await page.keyboard.press('r');
   await page.keyboard.press('r');
   await page.mouse.click(extension.x, extension.y);
-  await expect.poll(async () => (await saved(page))?.sim.rooms.find((room) => room.id === 'room-4')?.cells.find((cell) => cell.x === 8 && cell.y === 3)?.rotation).toBe(2);
-  await page.reload();
-  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
-  expect((await saved(page))?.sim.rooms.find((room) => room.x === 7 && room.y === 3)?.rotation).toBe(1);
-  expect((await saved(page))?.sim.rooms.find((room) => room.id === 'room-4')?.cells.find((cell) => cell.x === 8 && cell.y === 3)?.rotation).toBe(2);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.some((room) => room.cells.some((cell) => cell.x === 8 && cell.y === 3))).toBe(true);
+  const toiletCell = (await saved(page))!.sim.rooms.flatMap((room) => room.cells).find((cell) => cell.x === 8 && cell.y === 3)!;
+  expect(toiletCell.rotation).toBeUndefined();
 });
 
 test('R rotates a room footprint before release and rejects a rotated footprint outside the deck', async ({ page }) => {

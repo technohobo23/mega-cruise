@@ -15,10 +15,24 @@ import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
 import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
+import {
+  doorEdgesForCell,
+  furnitureSeedKey,
+  resolveFurniture,
+} from '@/systems/FurnitureOrientation';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
-export interface PlacementPreview { typeId: RoomTypeId; rotation: PlacementRotation; cells: { x: number; y: number; rotation?: PlacementRotation }[] }
+export interface PlacementPreview {
+  typeId: RoomTypeId;
+  /** Footprint rotation for fixed templates (waterslide); ignored for proc-gen props. */
+  rotation: PlacementRotation;
+  cells: { x: number; y: number; rotation?: PlacementRotation }[];
+  /** Full zone geometry for wall/door rules when ghosting a partial extend. */
+  layoutCells?: { x: number; y: number }[];
+  /** Stable seed namespace for ghost RNG (defaults to typeId). */
+  seedKey?: string;
+}
 
 /** Real 3D hull, deck cutaways, room furnishings, bulkheads, and build previews. */
 export class ShipRenderer {
@@ -48,6 +62,7 @@ export class ShipRenderer {
   private activeRooms: RoomInstance[] = [];
   private activeDeck = 0;
   private vesselClassId: VesselClassId = 'coastal_bucket';
+  private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.materials = new DeckMaterials(assets);
@@ -70,6 +85,7 @@ export class ShipRenderer {
 
   redraw(deck: DeckManager, snap: SimSnapshot): void {
     this.vesselClassId = snap.vesselClassId;
+    this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck());
     const stairsSig = deck
@@ -90,12 +106,25 @@ export class ShipRenderer {
     this.gangway.visible = deck.getActiveDeck() === 0 && snap.phase === 'drydock';
   }
 
+  private bindDeckQueries(deck: DeckManager): void {
+    this.hasDoor = (x, y, edge, z) => deck.hasDoor(x, y, edge, z);
+  }
+
   redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
+    this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
     this.activeRooms = snap.rooms;
     this.activeDeck = deck.getActiveDeck();
     const rooms = snap.rooms.filter((room) => room.z <= deck.getActiveDeck());
-    const signature = `${this.elevation}|` + rooms.map((r) => `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y},${c.rotation ?? ''}`).join('/')}`).join(';');
+    // Doors affect prop placement/orientation — include them so door edits rebuild furniture.
+    const doorSig = deck.exportAllDoors()
+      .filter((door) => door.z <= deck.getActiveDeck())
+      .map((door) => `${door.z},${door.x},${door.y},${door.edge}`)
+      .sort()
+      .join(';');
+    const signature = `${this.elevation}|${doorSig}|` + rooms.map((r) =>
+      `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`
+    ).join(';');
     if (signature === this.roomSignature) return;
     this.roomSignature = signature;
     this.assets.clear(this.rooms);
@@ -132,10 +161,28 @@ export class ShipRenderer {
               horizontal ? thickness : 0.99, trim, cabinType ? 0.3 : 0);
           }
         }
-        const showFurniture = room.typeId !== 'hallway' && room.typeId !== 'waterslide' && (cabinType ? index === 0 : room.typeId === 'pool' || room.typeId === 'changing_room' || cell.rotation !== undefined || room.cells.length <= 2 || index % 2 === 0);
-        if (showFurniture) this.models.build(room.typeId, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0);
+        const doors = doorEdgesForCell(cell.x, cell.y, room.z, this.hasDoor);
+        // Seed from type+cell so construction ghosts match the placed result.
+        const main = resolveFurniture({
+          typeId: room.typeId,
+          cell,
+          cellIndex: index,
+          roomCells: room.cells,
+          doorEdges: doors,
+          seedKey: furnitureSeedKey(room.typeId, cell),
+        });
+        if (main.place) this.models.build(room.typeId, parent!, cell.x, cell.y, main.rotation);
         if (cabinType && index > 0 && index <= 2) {
-          this.models.buildCabinAnnex(cabinType, parent!, cell.x, cell.y, cell.rotation ?? room.rotation ?? 0, index);
+          const annex = resolveFurniture({
+            typeId: room.typeId,
+            cell,
+            cellIndex: index,
+            roomCells: room.cells,
+            doorEdges: doors,
+            seedKey: furnitureSeedKey(room.typeId, cell, index),
+            annex: true,
+          });
+          if (annex.place) this.models.buildCabinAnnex(cabinType, parent!, cell.x, cell.y, annex.rotation, index);
         }
       });
     }
@@ -482,16 +529,40 @@ export class ShipRenderer {
         .flatMap(r => { const connection = parkPoolConnection(r, layouts); return connection ? [connection] : []; });
       for (const placement of placements) {
         const type = placement.typeId;
-        const cell = placement.cells[0];
+        const layoutCells = placement.layoutCells ?? placement.cells;
+        const seedBase = placement.seedKey ?? `ghost:${type}`;
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
         else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
-        else if (type === 'changing_room') placement.cells.forEach(c => this.models.build(type, furniture, c.x, c.y, c.rotation ?? placement.rotation));
-        else if (cell) this.models.build(type, furniture, cell.x, cell.y, cell.rotation ?? placement.rotation);
-        if (isCabinType(type)) placement.cells.slice(1, 3).forEach((annex, index) => {
-          this.models.buildCabinAnnex(type, furniture,
-            annex.x, annex.y, annex.rotation ?? placement.rotation, index + 1);
-        });
+        else {
+          placement.cells.forEach((cell, index) => {
+            // Ghost uses the same layoutCells + live doors as the eventual placed room.
+            const layoutIndex = layoutCells.findIndex((c) => c.x === cell.x && c.y === cell.y);
+            const cellIndex = layoutIndex >= 0 ? layoutIndex : index;
+            const doors = doorEdgesForCell(cell.x, cell.y, this.activeDeck, this.hasDoor);
+            const main = resolveFurniture({
+              typeId: type,
+              cell,
+              cellIndex,
+              roomCells: layoutCells,
+              doorEdges: doors,
+              seedKey: furnitureSeedKey(seedBase, cell),
+            });
+            if (main.place) this.models.build(type, furniture, cell.x, cell.y, main.rotation);
+            if (isCabinType(type) && cellIndex > 0 && cellIndex <= 2) {
+              const annex = resolveFurniture({
+                typeId: type,
+                cell,
+                cellIndex,
+                roomCells: layoutCells,
+                doorEdges: doors,
+                seedKey: furnitureSeedKey(seedBase, cell, cellIndex),
+                annex: true,
+              });
+              if (annex.place) this.models.buildCabinAnnex(type, furniture, cell.x, cell.y, annex.rotation, cellIndex);
+            }
+          });
+        }
       }
       furniture.traverse((object) => {
         if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
