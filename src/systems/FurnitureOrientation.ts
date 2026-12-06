@@ -537,6 +537,93 @@ function longestSpanLines(
 }
 
 /**
+ * Interior chord span with optional parallel back-to-back neighbor.
+ * Skips cells already in `taken`. Used by buffet and slots.
+ */
+function planBackToBackSpan(
+  variant: PropVariant,
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  taken: Set<string>
+): PropPlacement[] {
+  const isSingle = roomCells.length === 1;
+  const freeLines = longestSpanLines(roomCells, doorEdgesFor)
+    .map((line) => ({
+      ...line,
+      cells: line.cells.filter((c) => !taken.has(takenKey(c.cell)) && isDoorClear(c, isSingle)),
+    }))
+    .filter((line) => line.cells.length > 0)
+    .sort((a, b) => b.cells.length - a.cells.length || a.coord - b.coord);
+  if (freeLines.length === 0) return [];
+
+  const primary = pickStable(
+    freeLines.filter((l) => l.cells.length === freeLines[0].cells.length),
+    `${seedKey}:b2b-line`
+  );
+  const neighbor = freeLines.find(
+    (l) =>
+      l !== primary &&
+      l.axis === primary.axis &&
+      Math.abs(l.coord - primary.coord) === 1 &&
+      l.cells.length > 0
+  );
+
+  let primaryRot: PlacementRotation;
+  let neighborRot: PlacementRotation | null = null;
+  if (neighbor) {
+    // Backs meet between the two lines.
+    if (primary.axis === 'x') {
+      if (primary.coord < neighbor.coord) {
+        primaryRot = 2;
+        neighborRot = 0;
+      } else {
+        primaryRot = 0;
+        neighborRot = 2;
+      }
+    } else if (primary.coord < neighbor.coord) {
+      primaryRot = 1;
+      neighborRot = 3;
+    } else {
+      primaryRot = 3;
+      neighborRot = 1;
+    }
+  } else {
+    primaryRot = pickStable(
+      primary.axis === 'x' ? [0, 2] : [1, 3],
+      `${seedKey}:b2b-face`
+    ) as PlacementRotation;
+  }
+
+  const placements: PropPlacement[] = [];
+  for (const entry of primary.cells) {
+    taken.add(takenKey(entry.cell));
+    placements.push({
+      cell: entry.cell,
+      cellIndex: entry.cellIndex,
+      variant,
+      rotation: primaryRot,
+      doorEdges: entry.doorEdges,
+    });
+  }
+  if (neighbor && neighborRot !== null) {
+    for (const entry of neighbor.cells) {
+      const key = takenKey(entry.cell);
+      if (taken.has(key)) continue;
+      taken.add(key);
+      placements.push({
+        cell: entry.cell,
+        cellIndex: entry.cellIndex,
+        variant,
+        rotation: neighborRot,
+        doorEdges: entry.doorEdges,
+      });
+    }
+  }
+  return placements;
+}
+
+/**
  * Buffet counters: span a full row/column. Prefer a wall-backed line; otherwise
  * place an interior span and orient backs against a parallel neighbor line when
  * one exists (back-to-back), else a seeded cross-axis facing.
@@ -558,75 +645,9 @@ function planBuffet(
   if (wallSpan.placements.length > 0) {
     placements.push(...wallSpan.placements);
   } else {
-    // Interior (or wall-less) span across the longest chord.
-    const lines = longestSpanLines(roomCells, doorEdgesFor);
-    if (lines.length > 0) {
-      const primary = pickStable(
-        lines.filter((l) => l.cells.length === lines[0].cells.length),
-        `${seedKey}:buffet-line`
-      );
-      // Look for a parallel neighbor line one cell away for back-to-back pairing.
-      const neighbor = lines.find(
-        (l) =>
-          l.axis === primary.axis &&
-          Math.abs(l.coord - primary.coord) === 1 &&
-          l.cells.length > 0
-      );
-      let primaryRot: PlacementRotation;
-      let neighborRot: PlacementRotation | null = null;
-      if (neighbor) {
-        // Backs meet between the two lines.
-        if (primary.axis === 'x') {
-          // Lines run along X (constant y). Lower y faces +Y (rot 2); higher faces -Y (rot 0).
-          if (primary.coord < neighbor.coord) {
-            primaryRot = 2;
-            neighborRot = 0;
-          } else {
-            primaryRot = 0;
-            neighborRot = 2;
-          }
-        } else {
-          // Lines run along Y (constant x). Lower x faces +X (rot 1); higher faces -X (rot 3).
-          if (primary.coord < neighbor.coord) {
-            primaryRot = 1;
-            neighborRot = 3;
-          } else {
-            primaryRot = 3;
-            neighborRot = 1;
-          }
-        }
-      } else {
-        primaryRot = pickStable(
-          primary.axis === 'x' ? [0, 2] : [1, 3],
-          `${seedKey}:buffet-face`
-        ) as PlacementRotation;
-      }
-
-      for (const entry of primary.cells) {
-        taken.add(takenKey(entry.cell));
-        placements.push({
-          cell: entry.cell,
-          cellIndex: entry.cellIndex,
-          variant: 'buffet_counter',
-          rotation: primaryRot,
-          doorEdges: entry.doorEdges,
-        });
-      }
-      if (neighbor && neighborRot !== null) {
-        for (const entry of neighbor.cells) {
-          const key = takenKey(entry.cell);
-          if (taken.has(key)) continue;
-          taken.add(key);
-          placements.push({
-            cell: entry.cell,
-            cellIndex: entry.cellIndex,
-            variant: 'buffet_counter',
-            rotation: neighborRot,
-            doorEdges: entry.doorEdges,
-          });
-        }
-      }
-    }
+    placements.push(
+      ...planBackToBackSpan('buffet_counter', roomCells, doorEdgesFor, seedKey, taken)
+    );
   }
 
   const remaining = indexRoom(roomCells, doorEdgesFor).filter(
@@ -636,7 +657,8 @@ function planBuffet(
 }
 
 /**
- * Slots: wall-span cabinets along one perimeter wall.
+ * Slots: wall-span banks on the perimeter AND buffet-style back-to-back banks
+ * on leftover door-clear cells (not wall-span alone).
  */
 function planSlots(
   roomCells: readonly { x: number; y: number }[],
@@ -644,9 +666,25 @@ function planSlots(
   seedKey: string,
   hasBuiltWall?: BuiltWallQuery
 ): PropPlacement[] {
-  return planWallSpan(
-    'slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots`, new Set(), new Set(), hasBuiltWall
-  ).placements;
+  const taken = new Set<string>();
+  // 1) Wall-span along one perimeter wall (prefer built bulkheads).
+  const wall = planWallSpan(
+    'slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots-wall`, new Set(), taken, hasBuiltWall
+  );
+  const placements = [...wall.placements];
+  // 2) Also try the opposite wall when free cells remain.
+  if (wall.wall !== null) {
+    const exclude = new Set<WallEdge>([wall.wall]);
+    const opposite = planWallSpan(
+      'slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots-opp`, exclude, taken, hasBuiltWall
+    );
+    placements.push(...opposite.placements);
+  }
+  // 3) Interior leftover: back-to-back banks (same rule as buffet counters).
+  placements.push(
+    ...planBackToBackSpan('slots', roomCells, doorEdgesFor, `${seedKey}:slots`, taken)
+  );
+  return placements;
 }
 
 /**

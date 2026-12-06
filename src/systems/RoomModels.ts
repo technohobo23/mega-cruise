@@ -81,9 +81,11 @@ export class RoomModels {
     const roundTable = () => {
       cylinder(0, 0.21, 0, 0.06, 0.4, 0x8a6a45, 0.35);
       cylinder(0, 0.42, 0, 0.42, 0.04, 0xf0e2c8);
-      chair(-0.28, 0.02, 0xcd6754, Math.PI / 2);
-      chair(0.28, 0.02, 0xcd6754, -Math.PI / 2);
-      chair(0, 0.3, 0xcd6754, Math.PI);
+      // Chair faces local −Z; yaw atan2(x,z) aims −Z at the table origin.
+      const seatAt = (px: number, pz: number) => chair(px, pz, 0xcd6754, Math.atan2(px, pz));
+      seatAt(-0.28, 0.02);
+      seatAt(0.28, 0.02);
+      seatAt(0, 0.3);
     };
 
     // Multi-variant stamps (wall-span / fill / intermittent planners).

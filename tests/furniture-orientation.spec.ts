@@ -213,13 +213,33 @@ test('buffet can wall-span or back-to-back span; tables fill leftovers', () => {
   expect(plan.some((p) => p.variant === 'buffet_counter')).toBe(true);
 });
 
-test('slots wall-span along one perimeter wall', () => {
+test('slots wall-span and may add back-to-back banks on leftovers', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+    { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+  ];
+  const plan = planRoomProps('slots', roomCells, () => [], 'slot-floor');
+  expect(plan.length).toBeGreaterThanOrEqual(3);
+  expect(plan.every((p) => p.variant === 'slots')).toBe(true);
+  // Wall banks share a facing; a back-to-back pair (if present) uses opposite facings.
+  const rotations = [...new Set(plan.map((p) => p.rotation))];
+  expect(rotations.length).toBeGreaterThanOrEqual(1);
+});
+
+test('slots with built walls keep a wall bank and can back-to-back inside', () => {
   const roomCells = [
     { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
     { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
   ];
-  const plan = planRoomProps('slots', roomCells, () => [], 'slot-floor');
-  expect(plan.length).toBeGreaterThanOrEqual(2);
-  expect(plan.every((p) => p.variant === 'slots')).toBe(true);
-  expect(new Set(plan.map((p) => p.rotation)).size).toBe(1);
+  // Built bulkhead only on −Y (edge 0).
+  const hasBuiltWall = (cell: { x: number; y: number }, edge: WallEdge) =>
+    edge === 0 && cell.y === 0;
+  const plan = planRoomProps('slots', roomCells, () => [], 'slot-walled', hasBuiltWall);
+  const wallBank = plan.filter((p) => p.cell.y === 0 && p.rotation === 0);
+  expect(wallBank.length).toBe(3);
+  // Leftover row can form a back-to-back partner (backs toward the wall bank).
+  const inner = plan.filter((p) => p.cell.y === 1);
+  expect(inner.length).toBeGreaterThan(0);
+  expect(inner.every((p) => p.rotation === 2)).toBe(true);
 });
