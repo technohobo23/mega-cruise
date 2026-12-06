@@ -1249,11 +1249,15 @@ export class SimHud {
         const label = !tierOk
           ? `${nextDef.shortLabel} · ${tierDef?.requirementLabel ?? `Tier ${reqTier}`}`
           : !techOk
-            ? `${nextDef.shortLabel} · buy ${techDef?.name ?? 'license'} in Unlocks`
+            ? `${nextDef.shortLabel} · buy ${techDef?.name ?? 'license'} in Ship Upgrades`
             : !inDrydock
               ? `${nextDef.shortLabel} · upgrade in Drydock`
               : `⬆ ${nextDef.name} · $${cost.toLocaleString()}`;
-        return `<button type="button" class="primary-btn" data-upgrade-zone="${targetId}" ${!canUpgrade ? 'disabled' : ''}>${label}</button>`;
+        const licenseHint =
+          tierOk && !techOk
+            ? `<button type="button" class="mini-act" data-insp-open-unlocks>Open Ship Upgrades → Licenses</button>`
+            : '';
+        return `<button type="button" class="primary-btn" data-upgrade-zone="${targetId}" ${!canUpgrade ? 'disabled' : ''}>${label}</button>${licenseHint}`;
       }).join('')}</div>`;
     } else if (def.upgradeOnly) {
       upgradeHtml = `<div class="pill ok-pill" style="align-self:flex-start;">★ Max Tier Zone</div>`;
@@ -1344,8 +1348,8 @@ export class SimHud {
         }
       });
     });
-    el.querySelector('#insp-open-unlocks')?.addEventListener('click', () => {
-      this.toggleTopMenu('shipyard');
+    el.querySelectorAll<HTMLElement>('[data-insp-open-unlocks]').forEach((btn) => {
+      btn.addEventListener('click', () => this.toggleTopMenu('shipyard'));
     });
     el.querySelector('#insp-open-crew')?.addEventListener('click', () => {
       this.toggleTopMenu('crew');
@@ -1407,6 +1411,28 @@ export class SimHud {
   }
 
   // ── TOP POPOVER SUBMENUS ───────────────────────────────────────────────────────────────
+
+  /** Cash license cards (TECH_CATALOG). Stars/tier never auto-grant these. */
+  private renderTechLicenseCards(snap: SimSnapshot): string {
+    return TECH_CATALOG.map((t) => {
+      const owned = snap.unlockedTech.includes(t.id);
+      const reqOk = snap.voyageNumber >= t.minVoyages && snap.stars >= t.minStars;
+      const canBuy = !owned && reqOk && snap.funds >= t.cost;
+      const reqLabel = `${t.minStars}★ · ${t.minVoyages} voyage${t.minVoyages === 1 ? '' : 's'}`;
+      return `
+        <div class="card ${owned ? 'owned' : ''}">
+          <div class="card-head">
+            <strong>${t.name}</strong>
+            <span class="${owned ? 'pill ok-pill' : 'price'}">${owned ? 'OWNED' : `$${t.cost}`}</span>
+          </div>
+          <div class="card-meta">${reqLabel}</div>
+          <div class="card-sub">${t.description} <strong>${t.unlocksText}</strong></div>
+          <button type="button" class="primary-btn" data-unlock-tech="${t.id}" ${!canBuy ? 'disabled' : ''}>
+            ${owned ? 'Licensed' : !reqOk ? `Requires ${reqLabel}` : snap.funds < t.cost ? `Need $${t.cost}` : `Buy License ($${t.cost})`}
+          </button>
+        </div>`;
+    }).join('');
+  }
 
   private renderTopMenuHtml(snap: SimSnapshot, menu: TopMenuId): string {
     if (menu === 'settings') {
@@ -1491,12 +1517,13 @@ export class SimHud {
             <ul class="tier-unlock-list">${itemsHtml}</ul>
           </div>`;
       }).join('');
+      const techCards = this.renderTechLicenseCards(snap);
 
       return `
         <div class="drawer-header">
           <div>
             <h3>🔧 Ship Upgrades &amp; Star Unlocks · ${v.name} (${'★'.repeat(snap.stars)})</h3>
-            <p class="drawer-sub">${v.fixedStructure ? 'Tiamat includes its complete hull and all decks. Build rooms on any deck; select a lower deck to work inside the ship.' : '1) Expand your hull or buy a bigger ship below · 2) Click any room on your deck to upgrade it Lv 1 → Lv 2 → Lv 3 as you reach higher Tiers!'}</p>
+            <p class="drawer-sub">${v.fixedStructure ? 'Tiamat includes its complete hull and all decks. Build rooms on any deck; select a lower deck to work inside the ship.' : '1) Expand your hull or buy a bigger ship · 2) Buy room licenses below · 3) Click a room on deck to upgrade Lv 1 → Lv 2 → Lv 3 in Drydock.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1525,7 +1552,10 @@ export class SimHud {
         <p class="drawer-sub">Keep every existing boat, layout and crew. Only the selected boat operates; switch boats in Ship Progress while in drydock.</p>
         <div class="submenu-grid wide">${purchaseCards}</div>
         ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">👷 Builders on retainer: ${snap.builderDiscountPct}% off every Drydock construction and refit price shown above.</div>` : ''}
-        <div class="sub-section-title">Tier Milestones (stars raise the ceiling; licenses cost cash)</div>
+        <div class="sub-section-title">Licenses &amp; Tech (cash — required before room Upgrade)</div>
+        <p class="drawer-sub">Stars/Tier only raise the ceiling. Buy each room license here, then click an existing zone on the deck to upgrade it in Drydock.</p>
+        <div class="submenu-grid wide">${techCards}</div>
+        <div class="sub-section-title">Tier Milestones (stars raise the ceiling; licenses cost cash above)</div>
         <div class="submenu-grid wide">${tierCards}</div>`;
     }
 
@@ -1607,7 +1637,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Ship Registry, False Flags & Maritime Heat (${snap.maritimeHeat}/100)</h3>
-            <p class="drawer-sub">${snap.canHotSwapFlags ? 'Velcro Multi-Flag Locker active! Hot-swap flags mid-voyage!' : 'Unlock Velcro Multi-Flag Locker in Unlocks to hot-swap flags in International Waters.'}</p>
+            <p class="drawer-sub">${snap.canHotSwapFlags ? 'Velcro Multi-Flag Locker active! Hot-swap flags mid-voyage!' : 'Buy Velcro Multi-Flag Locker in Ship Upgrades → Licenses to hot-swap flags in International Waters.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
@@ -1739,7 +1769,7 @@ export class SimHud {
                 </div>
                 <div class="card-sub">${
                   tierOk
-                    ? `Buy the <strong>${techDef?.name ?? 'license'}</strong> in Unlocks ($${techDef?.cost ?? 0}).`
+                    ? `Buy the <strong>${techDef?.name ?? 'license'}</strong> in Ship Upgrades → Licenses ($${techDef?.cost ?? 0}).`
                     : `Unlocks at <strong>${tierDef?.requirementLabel ?? `Tier ${reqTier}`}</strong>${techDef ? ` + ${techDef.name} license` : ''}.`
                 } ${def.chaosHint}</div>
               </div>`;
@@ -1797,8 +1827,8 @@ export class SimHud {
           </div>`
         : `
           <div class="card locked" style="margin-bottom:10px;">
-            <div class="card-head"><strong>Smart Manager (Chief Purser AI)</strong><span class="pill locked-pill">Auto-Unlocks at Tier 2</span></div>
-            <div class="card-sub">Buy the Smart Manager license in Unlocks to auto-dispatch crew. Meanwhile, assign crew to specific rooms for +30% speed &amp; revenue-linked tips!</div>
+            <div class="card-head"><strong>Smart Manager (Chief Purser AI)</strong><span class="pill locked-pill">License Required</span></div>
+            <div class="card-sub">Buy the Smart Manager license in Ship Upgrades → Licenses to auto-dispatch crew. Meanwhile, assign crew to specific rooms for +30% speed &amp; revenue-linked tips!</div>
           </div>`;
 
       const roles: StaffRole[] = [
@@ -1889,7 +1919,7 @@ export class SimHud {
                 <div class="pos-perk">${info.perkSummary}</div>
                 <div class="pos-people"><div class="pos-empty">${
                   tierOk
-                    ? `Buy the ${techDef?.name ?? 'license'} in Unlocks ($${techDef?.cost ?? 0}).`
+                    ? `Buy the ${techDef?.name ?? 'license'} in Ship Upgrades → Licenses ($${techDef?.cost ?? 0}).`
                     : `Unlocks at Tier ${info.requiredTier}${techDef ? ` + ${techDef.name} license` : ''}.`
                 }</div></div>
               </div>`;
@@ -2135,36 +2165,17 @@ export class SimHud {
           </div>`;
       }).join('');
 
-      const techCards = TECH_CATALOG.map((t) => {
-        const owned = snap.unlockedTech.includes(t.id);
-        const reqOk = snap.voyageNumber >= t.minVoyages && snap.stars >= t.minStars;
-        const canBuy = !owned && reqOk && snap.funds >= t.cost;
-        const reqLabel = `${t.minStars}★ · ${t.minVoyages} voyage${t.minVoyages === 1 ? '' : 's'}`;
-        return `
-          <div class="card ${owned ? 'owned' : ''}">
-            <div class="card-head">
-              <strong>${t.name}</strong>
-              <span class="${owned ? 'pill ok-pill' : 'price'}">${owned ? 'OWNED' : `$${t.cost}`}</span>
-            </div>
-            <div class="card-meta">${reqLabel}</div>
-            <div class="card-sub">${t.description} <strong>${t.unlocksText}</strong></div>
-            <button type="button" class="primary-btn" data-unlock-tech="${t.id}" ${!canBuy ? 'disabled' : ''}>
-              ${owned ? 'Licensed' : !reqOk ? `Requires ${reqLabel}` : snap.funds < t.cost ? `Need $${t.cost}` : `Buy License ($${t.cost})`}
-            </button>
-          </div>`;
-      }).join('');
-
       return `
         <div class="drawer-header">
           <div>
             <h3>SimTower Progression Ladder · Currently Tier ${snap.progressionTier}/5 (${'★'.repeat(snap.stars)} · Rep ${snap.reputation}${snap.nextStarRep !== null ? `/${snap.nextStarRep}` : ''})</h3>
-            <p class="drawer-sub">Stars raise your Tier ceiling. Room &amp; crew licenses are separate cash purchases below — no free auto-grants.</p>
+            <p class="drawer-sub">Stars raise your Tier ceiling. Room &amp; crew licenses are separate cash purchases below — no free auto-grants. Prefer top-bar <strong>Upgrades</strong> for the same license list.</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
         <div class="submenu-grid wide">${cards}</div>
         <div class="sub-section-title">Licenses &amp; Tech (cash purchases)</div>
-        <div class="submenu-grid wide">${techCards}</div>`;
+        <div class="submenu-grid wide">${this.renderTechLicenseCards(snap)}</div>`;
     }
 
     if (menu === 'achievements') {

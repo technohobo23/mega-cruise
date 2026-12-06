@@ -297,7 +297,7 @@ export interface RoomDef {
   messRate: number;
   /** SimTower Progression Tier (1..5) required to build or upgrade into this tier (1 = available Day 1). */
   requiredTier?: ProgressionTier;
-  /** Paid license required to build/upgrade into this room (buy in Unlocks). */
+  /** Paid license required to build/upgrade into this room (buy in Ship Upgrades → Licenses). */
   requiredTech?: TechId;
   /** Optional next tier this dragged zone can be upgraded into in-place! */
   upgradesTo?: RoomTypeId;

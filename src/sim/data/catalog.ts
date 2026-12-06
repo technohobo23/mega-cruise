@@ -34,7 +34,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     requirementLabel: 'Reach 2★ Rating OR Buy Party Cruise Ship',
     minStars: 2,
     vesselClassId: 'party_ferry',
-    summary: 'Unlocks the Tier-2 upgrade ceiling (buy each license in Unlocks), Smart Manager AI, Lido Pools, and 2-Day cruises.',
+    summary: 'Unlocks the Tier-2 upgrade ceiling (buy each license in Ship Upgrades), Smart Manager AI, Lido Pools, and 2-Day cruises.',
     unlocks: [
       'Click-to-Upgrade Lv 2 Rooms: Double Cabin, Seafood Buffet, Blackjack',
       'New Zones: Pool, Pool Deck, top-deck Waterslide Park & Security Brig',
@@ -49,7 +49,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     requirementLabel: 'Reach 3★ Rating OR Buy Ocean Resort Liner',
     minStars: 3,
     vesselClassId: 'resort_liner',
-    summary: 'Unlocks the Tier-3 luxury licenses (buy in Unlocks), Medical Bays, Executive Chefs, and multi-port ocean voyages.',
+    summary: 'Unlocks the Tier-3 luxury licenses (buy in Ship Upgrades), Medical Bays, Executive Chefs, and multi-port ocean voyages.',
     unlocks: [
       'Click-to-Upgrade Lv 3 Rooms: Deluxe Suite & Michelin Restaurant',
       'New Zone: Medical Bay (Plague Defense)',

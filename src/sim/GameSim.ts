@@ -1087,7 +1087,7 @@ export class GameSim {
       {
         id: 'ms_crew_up',
         title: 'Build Your Crew',
-        detail: 'Hire 2 crew members, then buy the Smart Manager license in Unlocks.',
+        detail: 'Hire 2 crew members, then buy the Smart Manager license in Ship Upgrades → Licenses.',
         rewardFunds: 1000,
         completed: this.completedMilestones.has('ms_crew_up'),
       },
@@ -1235,7 +1235,7 @@ export class GameSim {
     }
     if (def.requiredTech) {
       const tech = TECH_CATALOG.find((t) => t.id === def.requiredTech);
-      return `${def.name} requires the ${tech?.name ?? 'required license'} license (buy it in Unlocks).`;
+      return `${def.name} requires the ${tech?.name ?? 'required license'} license (buy it in Ship Upgrades → Licenses).`;
     }
     return `${def.name} is locked.`;
   }
@@ -1334,7 +1334,7 @@ export class GameSim {
     }
     if (info.requiredTech) {
       const tech = TECH_CATALOG.find((t) => t.id === info.requiredTech);
-      return `${info.label} requires the ${tech?.name ?? 'required license'} license (buy it in Unlocks).`;
+      return `${info.label} requires the ${tech?.name ?? 'required license'} license (buy it in Ship Upgrades → Licenses).`;
     }
     return `${info.label} is locked.`;
   }
@@ -2234,7 +2234,7 @@ export class GameSim {
     const tierAfter = this.getProgressionTier();
     if (tierAfter > tierBefore) {
       const unlocked = this.syncTierUnlocks(true);
-      this.pushLog(`TIER ${tierAfter} UNLOCKED! New tier: ${unlocked[0] ?? 'upgrades'} — buy licenses in Unlocks.`, 'good');
+      this.pushLog(`TIER ${tierAfter} UNLOCKED! New tier: ${unlocked[0] ?? 'upgrades'} — buy licenses in Ship Upgrades.`, 'good');
     } else {
       this.syncTierUnlocks(false);
     }
