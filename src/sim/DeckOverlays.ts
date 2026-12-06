@@ -22,6 +22,7 @@ const NOISE_SOURCE_DB: Partial<Record<string, number>> = {
   pool: 78,
   swimming_pool: 78,
   waterslide: 82,
+  flowrider: 84,
   slots: 72,
   blackjack: 68,
   buffet: 54,

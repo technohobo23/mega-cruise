@@ -161,6 +161,7 @@ export class ShipRenderer {
       floor.cells.push(...room.cells);
       const cells = new Set(room.cells.map((cell) => `${cell.x},${cell.y}`));
       if (room.typeId === 'waterslide') this.models.buildWaterslide(parent, room.cells, room.rotation ?? 0, Boolean(parkPoolConnection(room, rooms)));
+      if (room.typeId === 'flowrider') this.models.buildFlowRider(parent, room.cells, room.rotation ?? 0);
       const cabinType = isCabinType(room.typeId) ? room.typeId : null;
       room.cells.forEach((cell) => {
         if (room.typeId === 'swimming_pool') return;
@@ -177,7 +178,7 @@ export class ShipRenderer {
           }
         }
       });
-      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide') {
+      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide' && room.typeId !== 'flowrider') {
         this.stampRoomProps(parent!, room.typeId, room.cells, room.z, room.typeId);
       }
     }
@@ -592,6 +593,7 @@ export class ShipRenderer {
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
         else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
+        else if (type === 'flowrider') this.models.buildFlowRider(furniture, placement.cells, placement.rotation);
         else {
           const preview = new Set(placement.cells.map((c) => `${c.x},${c.y}`));
           this.stampRoomProps(furniture, type, layoutCells, this.activeDeck, seedBase, preview);

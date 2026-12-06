@@ -1237,7 +1237,7 @@ export class GameSim {
 
   private getDeckAdditionError(): string | null {
     const outdoor = this.rooms.find(room => ROOM_CATALOG[room.typeId].topDeckOnly);
-    return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; its launch tower needs open sky.` : null;
+    return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; ${outdoor.typeId === 'flowrider' ? 'the surf simulator' : 'its launch tower'} needs open sky.` : null;
   }
 
   private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], _vessel: VesselClassId): RoomInstance[] {
@@ -1571,7 +1571,7 @@ export class GameSim {
     const originRoom = origin ? this.getRoomAt(origin.x, origin.y, z) : undefined;
     const extendTarget =
       originRoom && originRoom.typeId === typeId ? originRoom : undefined;
-    if (extendTarget && def.fixedFootprint) return { ok: false, message: `${def.name} cannot be resized. Place a separate park on empty floor.` };
+    if (extendTarget && def.fixedFootprint) return { ok: false, message: `${def.name} cannot be resized. Place a separate ${typeId === 'flowrider' ? 'surf simulator' : 'park'} on empty floor.` };
 
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {

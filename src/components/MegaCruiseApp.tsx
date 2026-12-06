@@ -10,7 +10,7 @@ function HudIcon({ name }: { name: HudIconName }) {
 
 export function MegaCruiseApp() {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [bootError, setBootError] = useState(false);
+  const [bootError, setBootError] = useState<string | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -26,7 +26,10 @@ export function MegaCruiseApp() {
       })
       .catch((err) => {
         console.error('Mega Cruise Three.js boot failed:', err);
-        if (!cancelled) setBootError(true);
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : String(err);
+          setBootError(message || 'An unknown startup error occurred.');
+        }
       });
 
     return () => {
@@ -44,7 +47,11 @@ export function MegaCruiseApp() {
       {/* FULL-BLEED ISOMETRIC OCEAN & LIVING SHIP VIEWPORT */}
       <main id="viewport">
         <div id="game-container" ref={containerRef} />
-        {bootError && <div className="viewport-error" role="alert">The 3D view could not start. Enable hardware acceleration in your browser, then reload the game.</div>}
+        {bootError && <div className="viewport-error" role="alert">
+          <strong>The game could not start.</strong>
+          <p>Startup error: <span data-boot-error>{bootError}</span></p>
+          <button type="button" onClick={() => window.location.reload()}>Reload game</button>
+        </div>}
       </main>
 
       {/* FLOATING TOP TELEMETRY BAR */}

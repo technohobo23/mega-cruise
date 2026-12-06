@@ -7,6 +7,7 @@ import {
   WallEdge,
 } from '@/systems/FurnitureOrientation';
 import { PARK_CHANGING_ROOMS, PARK_DECK_Y, PARK_ENTRY, parkPoint } from '@/systems/WaterslideLayout';
+import { FLOW_BOOTHS, FLOW_DECK, FLOW_ENTRY, flowPoint } from '@/systems/FlowRiderLayout';
 
 export type DoorQuery = (x: number, y: number, edge: WallEdge, z: number) => boolean;
 
@@ -18,10 +19,15 @@ export interface ChangingBooth {
 }
 
 export function isChangingFacility(room: RoomInstance): boolean {
-  return !room.broken && room.cells.length > 0 && (room.typeId === 'waterslide' || room.typeId === 'changing_room');
+  return !room.broken && room.cells.length > 0 && (room.typeId === 'waterslide' || room.typeId === 'flowrider' || room.typeId === 'changing_room');
 }
 
 export function changingBooths(room: RoomInstance, hasDoor: DoorQuery = () => false): ChangingBooth[] {
+  if (room.typeId === 'flowrider') return FLOW_BOOTHS.map((x, index) => ({ index,
+    inside: flowPoint(room, x, FLOW_DECK, -2.88),
+    doorway: flowPoint(room, x, FLOW_DECK, -3.10),
+    approach: flowPoint(room, x, FLOW_DECK, -3.23),
+  }));
   if (room.typeId === 'waterslide') return PARK_CHANGING_ROOMS.map((p, index) => ({ index,
     inside: parkPoint(room, [p.x, PARK_DECK_Y, p.z]),
     doorway: parkPoint(room, [p.x, PARK_DECK_Y, -1.52]),
@@ -47,6 +53,7 @@ export function changingBooths(room: RoomInstance, hasDoor: DoorQuery = () => fa
 }
 
 export function changingEntry(room: RoomInstance, hasDoor: DoorQuery = () => false): THREE.Vector3 {
+  if (room.typeId === 'flowrider') return flowPoint(room, ...FLOW_ENTRY);
   if (room.typeId === 'waterslide') return parkPoint(room, PARK_ENTRY);
   const booths = changingBooths(room, hasDoor);
   return booths[0]?.approach ?? new THREE.Vector3(room.cells[0].x, 0.025, room.cells[0].y);
@@ -107,6 +114,7 @@ export class ChangingRoomVisits {
           const before = visit.position.clone();
           const entry = changingEntry(room, this.hasDoor);
           if (room.typeId === 'waterslide') entry.copy(parkPoint(room, [0.65 + Math.min(slot, 6) * 0.20, PARK_DECK_Y, -1.52]));
+          if (room.typeId === 'flowrider') entry.copy(flowPoint(room, 1 + Math.min(slot, 5) * 0.20, FLOW_DECK, -3.12));
           this.move(visit, entry, dt * 1.1);
           visit.stepDistance = before.distanceTo(visit.position); visit.walking = visit.stepDistance > 1e-6;
           return;

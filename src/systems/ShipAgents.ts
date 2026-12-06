@@ -13,6 +13,9 @@ import { PeopleRenderer, PersonAppearance, PersonPose, personAppearance } from '
 import { PARK_DECK_Y, PARK_ENTRY, parkCrewPost, parkEntryCell, parkPathBlockers, parkPoint } from '@/systems/WaterslideLayout';
 import { WaterslideRides } from '@/systems/WaterslideRides';
 import { ChangingRoomVisits, changingEntry, DoorQuery, isChangingFacility } from '@/systems/ChangingRooms';
+import { FlowMode, FlowRiderRides } from '@/systems/FlowRiderRides';
+import { flowBoardGeometry } from '@/systems/FlowRiderModels';
+import { FLOW_DECK, FLOW_ENTRY, flowEntryCell, flowPoint } from '@/systems/FlowRiderLayout';
 
 export type TilePathFinder = (
   sx: number,
@@ -91,11 +94,20 @@ export class ShipAgents {
   private readonly people: PeopleRenderer;
   private readonly rides = new WaterslideRides();
   private readonly changing = new ChangingRoomVisits();
+  private readonly flowRides = new FlowRiderRides();
+  private readonly flowBoards: Record<FlowMode, THREE.InstancedMesh>;
+  private readonly boardTransform = new THREE.Object3D();
   private pops: { sprite: THREE.Sprite; age: number; x: number; y: number; z: number }[] = [];
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.root.name = 'ship-agents';
     this.people = new PeopleRenderer(this.root, assets);
+    this.flowBoards = { surf: new THREE.InstancedMesh(flowBoardGeometry(assets, 'surf'), assets.material(0xffc653), MAX_PASSENGERS),
+      bodyboard: new THREE.InstancedMesh(flowBoardGeometry(assets, 'bodyboard'), assets.material(0xf26858), MAX_PASSENGERS) };
+    for (const [mode, mesh] of Object.entries(this.flowBoards)) {
+      mesh.name = `flowrider-${mode}-boards`; mesh.count = 0; mesh.frustumCulled = false;
+      mesh.castShadow = true; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.root.add(mesh);
+    }
     scene.add(this.root);
     this.resetAgents();
   }
@@ -108,6 +120,10 @@ export class ShipAgents {
   resetAgents(): void {
     this.rides.reset();
     this.changing.reset();
+    this.flowRides.reset();
+    for (const mesh of Object.values(this.flowBoards)) mesh.count = 0;
+    this.root.userData.flowriderRiders = [];
+    this.root.userData.flowriderCompleted = this.flowRides.completed;
     this.root.userData.changingGuests = [];
     this.root.userData.changingCompleted = 0;
     this.root.userData.passengerOutfits = [];
@@ -158,6 +174,7 @@ export class ShipAgents {
     this.updatePassengers(step, snap, height, findPath);
     this.updateCrew(step, snap, height, findPath);
     this.people.begin();
+    for (const mesh of Object.values(this.flowBoards)) mesh.count = 0;
     for (let i = 0; i < this.passengers.length; i++) {
       const passenger = this.passengers[i];
       if (!passenger.active || passenger.z > activeDeck) continue;
@@ -168,6 +185,32 @@ export class ShipAgents {
         this.people.person(change.swimwear ? passenger.swimAppearance : passenger.appearance, null,
           change.position.x, change.position.z, passenger.z, Math.atan2(change.direction.x, change.direction.z),
           passenger.gait, change.walking ? 1 : 0, this.timeSec + passenger.phaseOffset, { elevation: change.position.y });
+        continue;
+      }
+      const flow = this.flowRides.get(i);
+      if (flow) {
+        if (step > 0) passenger.gait += flow.walking ? flow.stepDistance * 10.5 : 0;
+        const yaw = Math.atan2(flow.direction.x, flow.direction.z);
+        const prone = flow.mode === 'bodyboard' && flow.board;
+        const p = flow.position.clone();
+        let orientation: THREE.Quaternion | undefined;
+        if (flow.board) {
+          const mesh = this.flowBoards[flow.mode], transform = this.boardTransform;
+          transform.position.set(p.x + deckOffsetX(passenger.z), deckElevation(passenger.z) + p.y, p.z);
+          transform.rotation.set(flow.pitch, yaw, flow.roll, 'YXZ'); transform.updateMatrix();
+          mesh.setMatrixAt(mesh.count++, transform.matrix);
+          orientation = transform.quaternion.clone();
+          if (prone) {
+            p.add(new THREE.Vector3(0, 0.10, -0.25 * passenger.appearance.height).applyQuaternion(orientation));
+            orientation.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+          } else {
+            p.add(new THREE.Vector3(0, 0.025, 0).applyQuaternion(orientation));
+            orientation.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
+          }
+        }
+        this.people.person(passenger.swimwear ? passenger.swimAppearance : passenger.appearance, null, p.x, p.z, passenger.z,
+          yaw, passenger.gait, flow.walking ? 1 : 0, this.timeSec + passenger.phaseOffset,
+          { elevation: p.y, orientation, activity: flow.board ? flow.mode : undefined });
         continue;
       }
       const ride = this.rides.get(i);
@@ -188,6 +231,8 @@ export class ShipAgents {
       this.drawPerson(agent, agent.role, step, agent.parkPose ?? this.parkGroundPose(agent, snap.rooms));
     }
     this.people.end();
+    for (const mesh of Object.values(this.flowBoards)) mesh.instanceMatrix.needsUpdate = true;
+    this.root.userData.flowriderRiders = this.flowRides.diagnostics();
     this.root.userData.waterslideRiders = this.rides.diagnostics();
     this.root.userData.changingGuests = this.changing.diagnostics();
     this.root.userData.changingCompleted = this.changing.completed;
@@ -230,6 +275,8 @@ export class ShipAgents {
     const pool = rooms.find(room => room.typeId === 'swimming_pool' && room.z === agent.z &&
       room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
     if (pool) return { elevation: 0.04 };
+    const flow = rooms.find(room => room.typeId === 'flowrider' && room.z === agent.z && room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
+    if (flow) return { elevation: FLOW_DECK };
     const park = rooms.find(room => room.typeId === 'waterslide' && room.z === agent.z && room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
     return park ? { elevation: parkPoint(park, [0, PARK_DECK_Y, 0]).y } : undefined;
   }
@@ -248,6 +295,7 @@ export class ShipAgents {
     this.root.removeFromParent();
     this.resetAgents();
     this.people.dispose();
+    for (const mesh of Object.values(this.flowBoards)) { mesh.dispose(); mesh.removeFromParent(); }
   }
 
   private updatePassengers(
@@ -262,6 +310,12 @@ export class ShipAgents {
         : 0;
     this.rides.update(dt, snap.rooms);
     this.changing.update(dt, snap.rooms);
+    this.flowRides.update(dt, snap.rooms);
+    for (const cancelled of this.flowRides.cancelled) {
+      const p = this.passengers[cancelled.id];
+      p.gx = p.targetX = cancelled.exit.x; p.gy = p.targetY = cancelled.exit.z;
+      p.path = []; p.targetRoomId = null; p.waitSec = 0.8; p.wanderLeft = 0;
+    }
 
     this.popCooldown = Math.max(0, this.popCooldown - dt);
     const accessibleByDeck = new Map<number, RoomInstance[]>();
@@ -279,6 +333,7 @@ export class ShipAgents {
       if (i >= targetCount) {
         this.rides.remove(i);
         this.changing.remove(i);
+        this.flowRides.remove(i);
         p.swimwear = false; p.changingFacilityId = null;
         p.active = false;
         p.path.length = 0;
@@ -293,6 +348,10 @@ export class ShipAgents {
         this.changing.remove(i); p.changingFacilityId = null;
         p.path = []; p.waitSec = 0;
         const destination = snap.rooms.find(r => r.id === p.targetRoomId);
+        if (destination?.typeId === 'flowrider') {
+          if (this.flowRides.join(i, destination, p.swimwear)) continue;
+          p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 0.8; p.wanderLeft = 0; continue;
+        }
         if (destination?.typeId === 'waterslide') {
           if (p.swimwear && this.rides.join(i, destination)) continue;
           p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 0.8; p.wanderLeft = 0; continue;
@@ -305,6 +364,13 @@ export class ShipAgents {
       }
       if (p.changingFacilityId && !snap.rooms.some(r => r.id === p.changingFacilityId && isChangingFacility(r))) {
         p.changingFacilityId = null; p.targetRoomId = null; p.path = []; p.waitSec = 1;
+      }
+      const flowVisit = this.flowRides.get(i);
+      if (flowVisit) {
+        p.gx = flowVisit.position.x; p.gy = flowVisit.position.z;
+        if (flowVisit.phase !== 'done') continue;
+        this.flowRides.remove(i); p.path = []; p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 1.6; p.wanderLeft = 0;
+        continue;
       }
       const visit = this.rides.get(i);
       if (visit) {
@@ -341,7 +407,7 @@ export class ShipAgents {
           } else {
             const startRoom = roomsOnDeck[i % roomsOnDeck.length];
             const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-            const access = startRoom.typeId === 'waterslide' || startRoom.typeId === 'swimming_pool' ? accessCellForDeck(snap, preferredDeck) : null;
+            const access = ['waterslide', 'swimming_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
             p.gx = access?.x ?? startCell.x + 0.5;
             p.gy = access?.y ?? startCell.y + 0.5;
             p.targetRoomId = startRoom.id;
@@ -349,7 +415,7 @@ export class ShipAgents {
         } else {
           const startRoom = roomsOnDeck[i % roomsOnDeck.length];
           const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-          const access = startRoom.typeId === 'waterslide' || startRoom.typeId === 'swimming_pool' ? accessCellForDeck(snap, preferredDeck) : null;
+          const access = ['waterslide', 'swimming_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
           p.gx = access?.x ?? startCell.x + 0.5;
           p.gy = access?.y ?? startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
@@ -393,6 +459,8 @@ export class ShipAgents {
         }
         const park = snap.rooms.find(room => room.id === p.targetRoomId && room.typeId === 'waterslide');
         if (park && p.swimwear && this.rides.join(i, park)) { p.path = []; p.waitSec = 0; p.wanderLeft = 0; return; }
+        const flow = snap.rooms.find(room => room.id === p.targetRoomId && room.typeId === 'flowrider');
+        if (flow && this.flowRides.join(i, flow, p.swimwear)) { p.path = []; p.waitSec = 0; p.wanderLeft = 0; return; }
         p.waitSec = 1.2 + (i % 4) * 0.65;
       });
     }
@@ -414,7 +482,7 @@ export class ShipAgents {
       p.targetRoomId != null ? roomsOnDeck.find((r) => r.id === p.targetRoomId) : undefined;
 
     // Prefer in-room wander while we still have steps left.
-    if (!forceNewRoom && currentRoom && currentRoom.typeId !== 'waterslide' && currentRoom.cells.length > 0 && p.wanderLeft > 0) {
+    if (!forceNewRoom && currentRoom && !['waterslide', 'flowrider'].includes(currentRoom.typeId) && currentRoom.cells.length > 0 && p.wanderLeft > 0) {
       p.wanderLeft -= 1;
       this.setAgentPathToRoomCell(p, currentRoom, width, height, findPath);
       return;
@@ -426,6 +494,11 @@ export class ShipAgents {
     if (destinations.length > 0 && Math.random() < 0.9) {
       const room = destinations[Math.floor(Math.random() * destinations.length)];
       if (this.routeThroughChanging(p, room, roomsOnDeck, findPath)) return;
+      if (room.typeId === 'flowrider') {
+        const gate = flowEntryCell(room), entry = flowPoint(room, ...FLOW_ENTRY);
+        p.targetRoomId = room.id; p.wanderLeft = 0; p.targetX = entry.x; p.targetY = entry.z;
+        this.applyPath(p, gate.x, gate.y, findPath); return;
+      }
       if (room.typeId === 'waterslide') {
         const gate = parkEntryCell(room), entry = parkPoint(room, PARK_ENTRY);
         p.targetRoomId = room.id; p.wanderLeft = 0; p.targetX = entry.x; p.targetY = entry.z;
@@ -442,7 +515,7 @@ export class ShipAgents {
       // Random hallway-ish tile — still never a crew cabin cell.
       p.targetRoomId = null;
       p.wanderLeft = 0;
-      if (roomsOnDeck.some(room => ['waterslide', 'swimming_pool', 'changing_room'].includes(room.typeId) && room.cells.some(c => c.x === tx && c.y === ty))) {
+      if (roomsOnDeck.some(room => ['waterslide', 'swimming_pool', 'changing_room', 'flowrider'].includes(room.typeId) && room.cells.some(c => c.x === tx && c.y === ty))) {
         p.waitSec = 1; p.path = []; return;
       }
     }
@@ -452,11 +525,11 @@ export class ShipAgents {
   }
 
   private routeThroughChanging(p: PassengerAgent, destination: RoomInstance, rooms: RoomInstance[], findPath?: TilePathFinder): boolean {
-    const desired = destination.typeId === 'waterslide' || destination.typeId === 'swimming_pool'
+    const desired = ['waterslide', 'swimming_pool', 'flowrider'].includes(destination.typeId)
       ? true : destination.typeId === 'pool' || destination.typeId === 'hallway' ? p.swimwear : false;
     if (p.swimwear === desired) return false;
     const facilities = rooms.filter(isChangingFacility);
-    const facility = destination.typeId === 'waterslide' ? destination : facilities.sort((a, b) =>
+    const facility = ['waterslide', 'flowrider'].includes(destination.typeId) ? destination : facilities.sort((a, b) =>
       changingEntry(a).distanceToSquared(new THREE.Vector3(p.gx, 0, p.gy)) -
       changingEntry(b).distanceToSquared(new THREE.Vector3(p.gx, 0, p.gy)))[0];
     if (!facility) {
@@ -464,7 +537,7 @@ export class ShipAgents {
       p.targetRoomId = null; p.path = []; p.waitSec = 2; p.wanderLeft = 0; return true;
     }
     const entry = changingEntry(facility);
-    const cell = facility.typeId === 'waterslide' ? parkEntryCell(facility) : { x: Math.round(entry.x), y: Math.round(entry.z) };
+    const cell = facility.typeId === 'flowrider' ? flowEntryCell(facility) : facility.typeId === 'waterslide' ? parkEntryCell(facility) : { x: Math.round(entry.x), y: Math.round(entry.z) };
     p.changingFacilityId = facility.id; p.desiredSwimwear = desired; p.targetRoomId = destination.id;
     p.wanderLeft = 0; p.targetX = entry.x; p.targetY = entry.z;
     this.applyPath(p, cell.x, cell.y, findPath);
@@ -492,7 +565,7 @@ export class ShipAgents {
       let agent = this.crewById.get(member.id);
       const poolPosts = targetRoom.typeId === 'swimming_pool' ? poolEdgeCells(targetRoom, snap) : [];
       if (targetRoom.typeId === 'swimming_pool' && !poolPosts.length) { activeIds.delete(member.id); continue; }
-      const cell = targetRoom.typeId === 'waterslide' ? parkEntryCell(targetRoom)
+      const cell = targetRoom.typeId === 'flowrider' ? flowEntryCell(targetRoom) : targetRoom.typeId === 'waterslide' ? parkEntryCell(targetRoom)
         : targetRoom.typeId === 'swimming_pool' ? poolPosts.reduce((best, p) =>
           Math.hypot(p.x - (agent?.gx ?? 0), p.y - (agent?.gy ?? 0)) <
           Math.hypot(best.x - (agent?.gx ?? 0), best.y - (agent?.gy ?? 0)) ? p : best)
@@ -538,15 +611,46 @@ export class ShipAgents {
           !enRoute && Math.hypot(agent.targetX - agent.gx, agent.targetY - agent.gy) <= 0.08;
         const roomChanged = agent.commitRoomId !== targetRoom.id;
 
-        if (agent.waitSec <= 0 && canRepathCrew(agent, tKey, enRoute, atDest, roomChanged)) {
+        if (agent.waitSec <= 0 && canRepathCrew(agent, tKey, enRoute, atDest, roomChanged) &&
+          !(targetRoom.typeId === 'flowrider' && agent.lastTargetKey === `${tKey}:surf-post`)) {
           // New station (or first commit) — path there before any wander.
           this.commitCrewToRoom(agent, targetRoom, cell.x, cell.y, tx, ty, tKey, findPath, true);
-        } else if (agent.waitSec <= 0 && atDest && agent.path.length === 0) {
+        } else if (agent.waitSec <= 0 && atDest && agent.path.length === 0 && targetRoom.typeId !== 'flowrider') {
           // Dwelling finished (or just arrived with wait already consumed) — wander / HK cycle.
           this.continueCrewIdleOrWander(agent, member, targetRoom, snap, width, height, findPath);
         }
       }
 
+      if (targetRoom.typeId === 'flowrider') {
+        const index = parkCrew.get(targetRoom.id) ?? 0; parkCrew.set(targetRoom.id, index + 1);
+        const post = flowPoint(targetRoom, -1.96, FLOW_DECK, 0.3 + index % 4 * 0.42), entry = flowPoint(targetRoom, ...FLOW_ENTRY);
+        if (isPoolCell(snap, agent.gx, agent.gy, agent.z)) {
+          const dry = nearestDryCell(snap, agent.gx, agent.gy, agent.z);
+          if (!dry) { activeIds.delete(member.id); continue; }
+          agent.gx = dry.x; agent.gy = dry.y; agent.path = []; agent.lastTargetKey = '';
+          agent.targetX = entry.x; agent.targetY = entry.z;
+        }
+        if (!dryWorkerPath(agent, snap)) {
+          agent.path = []; agent.lastTargetKey = ''; agent.waitSec = 0.75;
+          agent.targetX = entry.x; agent.targetY = entry.z; continue;
+        }
+        // Reach the entry before following the reserved dry perimeter to the instructor station.
+        if (agent.lastTargetKey !== `${tKey}:surf-post`) {
+          if (agent.path.length || Math.hypot(agent.gx - agent.targetX, agent.gy - agent.targetY) > 0.08) {
+            this.stepAlongPath(agent, CREW_SPEED * dt, () => {}); continue;
+          }
+          const corner = flowPoint(targetRoom, -1.96, FLOW_DECK, -3.12);
+          agent.path = [{ x: entry.x, y: entry.z }, { x: corner.x, y: corner.z }, { x: post.x, y: post.z }];
+          agent.targetX = post.x; agent.targetY = post.z; agent.lastTargetKey = `${tKey}:surf-post`;
+        }
+        this.stepAlongPath(agent, CREW_SPEED * dt, () => {});
+        agent.waitSec = 1; agent.parkPose = { elevation: FLOW_DECK }; agent.stride = agent.path.length ? 1 : 0;
+        if (!agent.path.length) {
+          const center = flowPoint(targetRoom, 0, FLOW_DECK, 0.3);
+          agent.facing = Math.atan2(center.x - post.x, center.z - post.z);
+        }
+        continue;
+      }
       if (targetRoom.typeId === 'waterslide') {
         const index = parkCrew.get(targetRoom.id) ?? 0;
         parkCrew.set(targetRoom.id, index + 1);
@@ -876,7 +980,7 @@ function accessCellForDeck(
   }
   // Empty upper deck mid-bow shaft (legacy walkable seed) before stairs are placed.
   const parks = snap.rooms.filter(r => r.z === z && r.typeId === 'waterslide');
-  const occupied = new Set(snap.rooms.filter(r => r.z === z && (r.typeId === 'waterslide' || r.typeId === 'swimming_pool'))
+  const occupied = new Set(snap.rooms.filter(r => r.z === z && ['waterslide', 'swimming_pool', 'flowrider'].includes(r.typeId))
     .flatMap(r => r.cells.map(c => `${c.x},${c.y}`)));
   if (occupied.has(`${gw.x},${gw.y}`)) {
     const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
