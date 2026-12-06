@@ -123,6 +123,7 @@ export function doorEdgesForCell(
 /**
  * Density / cabin rules that previously lived in ShipRenderer.redrawRooms.
  * Directed props may still be skipped later when they have no wall to face.
+ * Cabins should use {@link planCabinModules} instead of raw index checks.
  */
 export function cellEligibleForFurniture(
   typeId: RoomTypeId,
@@ -136,6 +137,46 @@ export function cellEligibleForFurniture(
   if (typeId === 'pool' || typeId === 'changing_room') return true;
   if (cellCount <= 2) return true;
   return cellIndex % 2 === 0;
+}
+
+export type CabinModule = 'bed' | 'vanity' | 'lounge';
+
+export interface CabinModuleSlot {
+  cell: { x: number; y: number };
+  cellIndex: number;
+  module: CabinModule;
+  /** 0 = main bed build; 1 = vanity annex; 2 = lounge annex. */
+  moduleIndex: 0 | 1 | 2;
+  doorEdges: WallEdge[];
+}
+
+const CABIN_MODULE_ORDER: readonly CabinModule[] = ['bed', 'vanity', 'lounge'];
+
+/**
+ * Pack bed → vanity → lounge onto door-clear cells (array order), so a door on
+ * what used to be "index 2" no longer drops the lounge while index 3 stays empty.
+ */
+export function planCabinModules(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[]
+): CabinModuleSlot[] {
+  const isSingle = roomCells.length === 1;
+  const slots: CabinModuleSlot[] = [];
+  for (let cellIndex = 0; cellIndex < roomCells.length && slots.length < CABIN_MODULE_ORDER.length; cellIndex++) {
+    const cell = roomCells[cellIndex];
+    const doorEdges = [...doorEdgesFor(cell, cellIndex)];
+    // Rule 3: keep door tiles clear in multi-cell cabins.
+    if (doorEdges.length > 0 && !isSingle) continue;
+    const walls = perimeterEdges(cell, roomCells);
+    const doorSet = new Set(doorEdges);
+    const solidWalls = walls.filter((edge) => !doorSet.has(edge));
+    const candidates = solidWalls.length > 0 ? solidWalls : isSingle ? walls : [];
+    if (candidates.length === 0) continue;
+    const module = CABIN_MODULE_ORDER[slots.length];
+    const moduleIndex = slots.length as 0 | 1 | 2;
+    slots.push({ cell, cellIndex, module, moduleIndex, doorEdges });
+  }
+  return slots;
 }
 
 /**
@@ -156,7 +197,22 @@ export function resolveFurniture(query: FurnitureQuery): FurnitureDecision {
     return { place: false, rotation: 0 };
   }
 
-  const walls = perimeterEdges(query.cell, query.roomCells);
+  return orientFurniture(query.typeId, query.cell, query.roomCells, doorEdges, query.seedKey, isSingle);
+}
+
+/** Wall-backed (or undirected) yaw once a cell is already known to be placeable. */
+export function orientFurniture(
+  typeId: RoomTypeId,
+  cell: { x: number; y: number },
+  roomCells: readonly { x: number; y: number }[],
+  doorEdges: readonly WallEdge[],
+  seedKey: string,
+  isSingle = roomCells.length === 1
+): FurnitureDecision {
+  const kind = furnitureKind(typeId);
+  if (kind === 'none') return { place: false, rotation: 0 };
+
+  const walls = perimeterEdges(cell, roomCells);
   const doorSet = new Set(doorEdges);
   const solidWalls = walls.filter((edge) => !doorSet.has(edge));
 
@@ -164,13 +220,13 @@ export function resolveFurniture(query: FurnitureQuery): FurnitureDecision {
     // Prefer solid backs; on 1×1 with only door edges, fall back so Mike's exception still looks furnished.
     const candidates = solidWalls.length > 0 ? solidWalls : isSingle ? walls : [];
     if (candidates.length === 0) return { place: false, rotation: 0 };
-    const wall = pickStable(candidates, `${query.seedKey}:wall`);
-    const offset = BACK_EDGE_OFFSET[query.typeId] ?? 0;
+    const wall = pickStable(candidates, `${seedKey}:wall`);
+    const offset = BACK_EDGE_OFFSET[typeId] ?? 0;
     return { place: true, rotation: ((wall + offset) % 4) as PlacementRotation };
   }
 
   // Undirected: free to fill interior cells; spin among four facings for variety.
-  return { place: true, rotation: pickStable([0, 1, 2, 3], `${query.seedKey}:spin`) };
+  return { place: true, rotation: pickStable([0, 1, 2, 3], `${seedKey}:spin`) };
 }
 
 export function furnitureSeedKey(

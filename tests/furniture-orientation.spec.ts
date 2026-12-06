@@ -3,7 +3,9 @@ import {
   furnitureKind,
   furnitureSeedKey,
   perimeterEdges,
+  planCabinModules,
   resolveFurniture,
+  WallEdge,
 } from '@/systems/FurnitureOrientation';
 
 test('directed props prefer a solid wall back and stay stable for the same seed', () => {
@@ -101,4 +103,22 @@ test('hallways and waterslide parks skip per-cell furniture', () => {
     roomCells: [{ x: 0, y: 0 }],
     seedKey: 'hall',
   }).place).toBe(false);
+});
+
+test('2×2 cabins pack bed/vanity/lounge onto door-clear cells regardless of door corner', () => {
+  // Paint order: (0,0)=idx0, (0,1)=idx1, (1,0)=idx2, (1,1)=idx3
+  const roomCells = [{ x: 0, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 0 }, { x: 1, y: 1 }];
+  const doorsOn = (doorCell: { x: number; y: number }, edge: WallEdge = 2) =>
+    (cell: { x: number; y: number }) =>
+      cell.x === doorCell.x && cell.y === doorCell.y ? [edge] as WallEdge[] : [];
+
+  // Door on former lounge index (1,0) — old code dropped the armchair; packing keeps all three.
+  const doorOnLoungeCorner = planCabinModules(roomCells, doorsOn({ x: 1, y: 0 }));
+  expect(doorOnLoungeCorner.map((s) => s.module)).toEqual(['bed', 'vanity', 'lounge']);
+  expect(doorOnLoungeCorner.map((s) => `${s.cell.x},${s.cell.y}`)).toEqual(['0,0', '0,1', '1,1']);
+
+  // Door on former empty index (1,1) — still three modules on the other corners.
+  const doorOnEmptyCorner = planCabinModules(roomCells, doorsOn({ x: 1, y: 1 }));
+  expect(doorOnEmptyCorner.map((s) => s.module)).toEqual(['bed', 'vanity', 'lounge']);
+  expect(doorOnEmptyCorner.map((s) => `${s.cell.x},${s.cell.y}`)).toEqual(['0,0', '0,1', '1,0']);
 });
