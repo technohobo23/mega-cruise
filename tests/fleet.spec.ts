@@ -4,7 +4,6 @@ import { DeckManager, type SavedWallSegment } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
 import { deckWidth, tiamatSternRows } from '@/sim/DeckLayout';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
-import { HULL_REFITS } from '@/sim/data/catalog';
 import type { OwnedShip, RoomInstance, StaffMember } from '@/sim/types';
 import { createFleetDrydockLayout } from '@/systems/DrydockLayout';
 import { bowLength } from '@/systems/ShipHull';
@@ -20,7 +19,7 @@ const cabin: RoomInstance = {
   cleanliness: 65, broken: false,
 };
 const crew: StaffMember = {
-  id: 'staff-1', name: 'Carl', role: 'housekeeping', wagePerLeg: 40,
+  id: 'staff-1', name: 'Carl', role: 'housekeeping', wagePerDay: 40,
   assignedRoomId: cabin.id, assignedRoomIds: [cabin.id], activeRoomId: cabin.id, tipsEarned: 75,
 };
 
@@ -39,25 +38,25 @@ test('purchases retain ships and charge full price; selection restores each ship
   const sim = simulation({ completedRefits: ['custom-refit'], smartManagerEnabled: true });
   const original = structuredClone(sim.getOwnedShips()[0]);
   expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 188_000, rooms: [], staff: [], deckCount: 2 });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 182_000, rooms: [], staff: [], deckCount: 2 });
   expect(sim.getOwnedShips()).toHaveLength(2);
   expect(sim.getOwnedShips()[0]).toEqual(original);
   expect(sim.selectShip('ship-1')).toEqual({ ok: true });
   expect(sim.getOwnedShips()[0]).toEqual(original);
-  expect(sim.getSnapshot()).toMatchObject({ vesselClassId: 'coastal_bucket', smartManagerEnabled: true, completedRefits: ['custom-refit'] });
+  expect(sim.getSnapshot()).toMatchObject({ vesselClassId: 'coastal_bucket', smartManagerEnabled: true });
   expect(sim.getSnapshot().progressionTier).toBe(4);
   // Another boat of the same class has a unique identity and a separate berth.
   expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-3', funds: 176_000 });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-3', funds: 164_000 });
   expect(sim.getSnapshot().fleet.map((ship) => ship.berth)).toEqual([0, 1, 2]);
-  expect(sim.getNetEquity()).toBe(176_000 + 3000 + 8500 * 2 + 300);
+  expect(sim.getNetEquity()).toBe(164_000 + 4000 + 12000 * 2 + 300);
 });
 
 test('purchase validation leaves fleet and funds untouched on failure', () => {
   const sim = simulation({ funds: 2999 });
   const before = sim.exportSaveData();
   expect(sim.purchaseVessel('party_ferry').ok).toBe(false);
-  expect(sim.purchaseVessel('coastal_bucket').ok).toBe(false);
+  expect(sim.purchaseVessel('resort_liner').ok).toBe(false);
   expect(sim.selectShip('missing-ship').ok).toBe(false);
   expect(sim.exportSaveData()).toEqual(before);
   const locked = simulation({ voyageNumber: 0 });
@@ -68,13 +67,13 @@ test('purchase validation leaves fleet and funds untouched on failure', () => {
 test('multiple Starter Boats can be purchased without trading in existing boats, including after reload', () => {
   const sim = simulation();
   for (let i = 0; i < 3; i++) expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
-  expect(sim.getSnapshot()).toMatchObject({ funds: 191_000, vesselClassId: 'coastal_bucket', activeShipId: 'ship-4' });
+  expect(sim.getSnapshot()).toMatchObject({ funds: 200_000, vesselClassId: 'coastal_bucket', activeShipId: 'ship-4' });
   expect(sim.getSnapshot().fleet.map((ship) => ship.vesselClassId)).toEqual(Array(4).fill('coastal_bucket'));
   expect(new Set(sim.getSnapshot().fleet.map((ship) => ship.id)).size).toBe(4);
   const restored = simulation();
   restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
   expect(restored.purchaseVessel('coastal_bucket').ok).toBe(true);
-  expect(restored.getSnapshot()).toMatchObject({ funds: 188_000, activeShipId: 'ship-5' });
+  expect(restored.getSnapshot()).toMatchObject({ funds: 200_000, activeShipId: 'ship-5' });
   expect(restored.getOwnedShips()).toHaveLength(5);
 });
 
@@ -171,7 +170,6 @@ test('Tiamat unlocks tier five, fills its berth and rejects every structural upg
   const before = sim.exportSaveData();
   expect(sim.widenVesselHull().ok).toBe(false);
   expect(sim.stampVesselDeck().ok).toBe(false);
-  expect(sim.applyRefit(HULL_REFITS[0].id)).toMatchObject({ ok: false, message: expect.stringContaining('no structural upgrades') });
   expect(sim.exportSaveData()).toEqual(before);
   const layout = createFleetDrydockLayout(snap.fleet);
   const ship = layout.ships.find((entry) => entry.vesselClassId === 'tiamat')!;
@@ -571,7 +569,7 @@ test('buying, building and selecting ships moves the camera and preserves layout
   const purchase = await saved(page);
   expect(purchase.walls.filter((wall) => wall.z === 1)).toEqual([]);
   expect(purchase.walls.filter((wall) => wall.z === 0 && wall.bowWindow)).toHaveLength(8);
-  expect(purchase.sim.funds).toBe(188_000);
+  expect(purchase.sim.funds).toBe(182_000);
   expect(purchase.sim.rooms).toEqual([]);
   expect(purchase.sim.inactiveShips[0].rooms).toEqual(original.sim.rooms);
   expect(purchase.sim.inactiveShips[0].staff).toEqual(original.sim.staff);
@@ -669,14 +667,14 @@ test('Starter Boats remain purchasable while owned and have separate icon select
   await page.locator('#top-btn-shipyard').click();
   const starter = page.locator('[data-purchase-vessel="coastal_bucket"]');
   await expect(starter).toBeEnabled();
-  await expect(starter).toContainText('$3,000');
+  await expect(starter).toContainText('$0');
   await starter.click();
   await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-select-ship]')).toHaveCount(2);
   await expect(starter).toBeEnabled();
   await starter.click();
   await expect(shipButton(page, 'ship-3')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => (await saved(page)).sim.funds).toBe(194_000);
+  await expect.poll(async () => (await saved(page)).sim.funds).toBe(200_000);
   await expect(page.locator('[data-select-ship] svg use')).toHaveCount(3);
   await expect(shipButton(page, 'ship-3').locator('use')).toHaveAttribute('href', '/hud/icons.svg#boat-starter');
   await page.keyboard.press('Escape');

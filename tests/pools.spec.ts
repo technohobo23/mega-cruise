@@ -23,14 +23,33 @@ function layout(rotation: PlacementRotation = 0): { park: RoomInstance; pool: Ro
   return { park, pool };
 }
 
-function simulation(): GameSim {
+function simulation(overrides: Record<string, unknown> = {}): GameSim {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({ ...sim.exportSaveData(), funds: 100000, reputation: 100, hullWidth: 14, hullHeight: 9,
-    deckCount: 1, vesselClassId: 'party_ferry', rooms: [],
+    deckCount: 1, vesselClassId: 'party_ferry', rooms: [], unlockedTech: ['unlock_pool'],
     completedMilestones: sim.getSnapshot().milestones.map(m => m.id),
-    unlockedAchievements: ACHIEVEMENT_CATALOG.map(a => a.id) });
+    unlockedAchievements: ACHIEVEMENT_CATALOG.map(a => a.id), ...overrides });
   return sim;
 }
+
+test('Pool and Pool Deck require a purchased license and retain it after reload', () => {
+  const sim = simulation({ unlockedTech: [], voyageNumber: 3 });
+  const funds = sim.getSnapshot().funds;
+  for (const type of ['swimming_pool', 'pool'] as const) {
+    expect(sim.placeRoom(type, 1, 7, 0)).toMatchObject({ ok: false, message: expect.stringContaining('Pool Engineering license') });
+  }
+  expect(sim.getSnapshot().funds).toBe(funds);
+  expect(sim.unlockTech('unlock_pool')).toEqual({ ok: true });
+  expect(sim.getSnapshot().funds).toBe(funds - 1800);
+  expect(sim.placeRoom('swimming_pool', 1, 7, 0)).toEqual({ ok: true });
+  expect(sim.placeRoom('pool', 3, 7, 0)).toEqual({ ok: true });
+  const restored = simulation({ unlockedTech: [] });
+  restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
+  expect(restored.getSnapshot().unlockedTech).toContain('unlock_pool');
+  expect(restored.getSnapshot().funds).toBe(sim.getSnapshot().funds);
+  expect(restored.placeRoom('swimming_pool', 5, 7, 0)).toEqual({ ok: true });
+  expect(restored.placeRoom('pool', 7, 7, 0)).toEqual({ ok: true });
+});
 
 test('a single pool tile grows by painting or dragging, charges only new tiles, and survives copying and reload', () => {
   const sim = simulation(), funds = sim.getSnapshot().funds;

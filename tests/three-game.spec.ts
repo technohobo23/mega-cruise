@@ -707,7 +707,7 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#top-btn-crew').click();
   await page.locator('[data-hire-role="housekeeping"]').click();
-  await expect(page.locator('#top-crew-pill')).toContainText('1/2');
+  await expect(page.locator('#top-crew-pill')).toContainText('1/4');
   await page.keyboard.press('Escape');
   // Mid-screen route tracker removed; Voyage Planner owns the route graphic.
   await expect(page.locator('#voyage-tracker')).toHaveCount(0);
@@ -1087,6 +1087,7 @@ for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const)
     const save = starterSave();
     save.sim.vesselClassId = 'resort_liner';
     save.sim.reputation = 80;
+    save.sim.unlockedTech = ['unlock_buffet'];
     // A mature ship has already received its progression rewards; isolate the upgrade price.
     save.sim.completedMilestones = ['ms_first_build', 'ms_first_voyage', 'ms_expand_vessel', 'ms_crew_up', 'ms_upgrade_vessel', 'ms_food_evolution', 'ms_perpetual_casino'];
     save.sim.unlockedAchievements = ACHIEVEMENT_CATALOG.map((achievement) => achievement.id);

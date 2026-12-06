@@ -65,10 +65,9 @@ test('parks cannot extend; fixed-footprint rotation and copying survive reload a
   const saved = structuredClone(sim.exportSaveData()), restored = simulation();
   restored.importSaveData(JSON.parse(JSON.stringify(saved)));
   expect(restored.getSnapshot().rooms).toEqual(sim.getSnapshot().rooms);
-  for (const result of [sim.stampVesselDeck(), sim.applyRefit('deck_2')]) {
-    expect(result).toEqual({ ok: false, message: 'Remove Waterslide Park before adding a deck; its launch tower needs open sky.' });
-    expect(sim.exportSaveData()).toEqual(saved);
-  }
+  const blocked = sim.stampVesselDeck();
+  expect(blocked).toEqual({ ok: false, message: 'Remove Waterslide Park before adding a deck; its launch tower needs open sky.' });
+  expect(sim.exportSaveData()).toEqual(saved);
   expect(added).toBe(0);
   expect(sim.removeRoom(1, 1, 0).ok).toBe(true);
   expect(sim.removeRoom(7, 1, 0).ok).toBe(true);
@@ -478,8 +477,18 @@ test('sailing passengers use the working park and crew hold their tower and runo
         await page.locator('#btn-speed-2').click();
       }
     }
-    return state.completed.every(count => count > 0);
-  }, { timeout: 110_000, intervals: [200, 300, 400] }).toBe(true);
+    return {
+      allSlidesCompleted: state.completed.every(count => count > 0),
+      capturedViewingSection,
+      sawPrivateChange,
+      sawSwimwearInPool,
+    };
+  }, { timeout: 110_000, intervals: [200, 300, 400] }).toEqual({
+    allSlidesCompleted: true,
+    capturedViewingSection: true,
+    sawPrivateChange: true,
+    sawSwimwearInPool: true,
+  });
   expect(seen.has('stairs')).toBe(true);
   expect(seen.has('slide')).toBe(true);
   expect(capturedViewingSection).toBe(true);

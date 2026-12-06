@@ -127,7 +127,7 @@ test('players add a deck, retain old interiors and stairs, build on the new ster
   await expect(page.locator('#dock-deck-size')).toHaveText('12×8');
   await expect.poll(async () => (await saved(page)).sim.deckCount).toBe(3);
   const after = await saved(page);
-  expect(after.sim.funds).toBe(before.sim.funds - 6000);
+  expect(after.sim.funds).toBe(before.sim.funds - 8000);
   expect(after.sim.rooms).toEqual(before.sim.rooms.map(r => ({ ...r, x: r.x + 1, cells: r.cells.map(c => ({ ...c, x: c.x + 1 })) })));
   expect(after.walls).toEqual(before.walls.map(w => ({ ...w, x: w.x + 1 })));
   expect(after.doors).toEqual(before.doors.map(d => ({ ...d, x: d.x + 1 })));
