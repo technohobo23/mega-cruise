@@ -94,17 +94,21 @@ export class RoomModels {
     } else if (variant === 'locker') {
       this.cabins.buildLocker(g);
     } else if (variant === 'toilet_stall' || (type === 'toilet' && variant === 'default')) {
-      // Slightly downsized stall: toilet + side barriers + front door leaf, back on −Z.
-      box(-0.34, 0.38, -0.02, 0.035, 0.7, 0.55, 0xd9d5c6);
-      box(0.34, 0.38, -0.02, 0.035, 0.7, 0.55, 0xd9d5c6);
-      box(0, 0.7, -0.3, 0.72, 0.06, 0.035, 0xc4c0b2);
-      // Door hangs from +X stile, ajar toward +Z so the cell stays walkable.
-      box(0.18, 0.36, 0.26, 0.32, 0.66, 0.03, 0xcfcab8);
-      box(0.04, 0.36, 0.26, 0.02, 0.08, 0.035, 0xa7bab8, 0.5);
-      box(0, 0.28, -0.22, 0.24, 0.52, 0.15, 0xf4f1de);
-      cylinder(0, 0.18, 0.0, 0.24, 0.26, 0xf8f6e9);
-      cylinder(0, 0.33, 0.0, 0.26, 0.035, 0xb9d1d4);
-      box(0.12, 0.4, -0.16, 0.035, 0.06, 0.035, 0xa7bab8, 0.6);
+      // Two stalls per cell, backs wedged to −Z; edge barriers at ±0.48 so wall-span
+      // neighbors read as one continuous stall run (shared divider at x=0).
+      box(-0.48, 0.36, -0.12, 0.03, 0.68, 0.7, 0xd9d5c6);
+      box(0, 0.36, -0.12, 0.03, 0.68, 0.7, 0xd9d5c6);
+      box(0.48, 0.36, -0.12, 0.03, 0.68, 0.7, 0xd9d5c6);
+      box(0, 0.68, -0.44, 0.98, 0.05, 0.03, 0xc4c0b2);
+      for (const px of [-0.24, 0.24]) {
+        box(px, 0.26, -0.34, 0.2, 0.48, 0.14, 0xf4f1de);
+        cylinder(px, 0.16, -0.16, 0.2, 0.22, 0xf8f6e9);
+        cylinder(px, 0.29, -0.16, 0.22, 0.03, 0xb9d1d4);
+        box(px + 0.08, 0.36, -0.28, 0.03, 0.05, 0.03, 0xa7bab8, 0.6);
+        // Door ajar toward +Z aisle.
+        box(px + 0.1, 0.34, 0.2, 0.26, 0.62, 0.025, 0xcfcab8);
+        box(px - 0.02, 0.34, 0.2, 0.018, 0.07, 0.03, 0xa7bab8, 0.5);
+      }
     } else if (variant === 'sink') {
       // Full-width countertop + wall mirror; basins pulled back toward the mirror/faucet.
       box(0, 0.36, -0.28, 0.92, 0.14, 0.3, 0xe3e9dd);
@@ -149,16 +153,15 @@ export class RoomModels {
       for (const px of [-0.42, 0.42]) box(px, 0.77, -0.3, 0.025, 0.42, 0.025, 0xc0bc9a, 0.4);
       box(0, 0.98, -0.24, 0.92, 0.045, 0.36, 0xf4e0b0);
     } else if (variant === 'slots' || (type === 'slots' && variant === 'default')) {
-      // Cabinets wedged toward −Z so back-to-back banks nearly meet at the cell edge;
-      // stools stay on the +Z aisle side.
+      // Cabinets + stools pulled further toward −Z so back-to-back banks nearly kiss.
       for (const px of [-0.22, 0.22]) {
-        box(px, 0.22, -0.28, 0.31, 0.44, 0.36, 0x34314e);
-        box(px, 0.62, -0.34, 0.31, 0.4, 0.25, 0x595076);
-        box(px, 0.63, -0.2, 0.24, 0.22, 0.02, 0x36b9b1);
-        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.63, -0.18, 0.05, 0.13, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
-        box(px, 0.85, -0.34, 0.29, 0.05, 0.23, 0xe9b65f, 0.4);
-        cylinder(px, 0.17, 0.28, 0.055, 0.34, 0xdeb565, 0.6);
-        cylinder(px, 0.35, 0.28, 0.2, 0.055, 0x9b5478);
+        box(px, 0.22, -0.36, 0.31, 0.44, 0.34, 0x34314e);
+        box(px, 0.62, -0.4, 0.31, 0.4, 0.24, 0x595076);
+        box(px, 0.63, -0.26, 0.24, 0.22, 0.02, 0x36b9b1);
+        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.63, -0.24, 0.05, 0.13, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
+        box(px, 0.85, -0.4, 0.29, 0.05, 0.22, 0xe9b65f, 0.4);
+        cylinder(px, 0.17, 0.12, 0.055, 0.34, 0xdeb565, 0.6);
+        cylinder(px, 0.35, 0.12, 0.2, 0.055, 0x9b5478);
       }
     } else switch (type) {
       case 'bunk':

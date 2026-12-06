@@ -156,9 +156,14 @@ export class CabinModels {
     const fabric = this.m.finish('linen', CABIN_PALETTES.staff_cabin.accent);
     // Beds run along X so the non-ladder long side can hug the −Z wall.
     for (const y of [0, 0.35]) {
-      this.box(g, 0, y + 0.13, -0.12, 0.78, 0.2, 0.42, this.m.finish('wood', 0x5b4434));
+      const upper = y > 0;
+      // Upper bunk: shorter brown boxing so the lower bunk has more crawl space.
+      const boxH = upper ? 0.11 : 0.2;
+      const boxY = upper ? y + 0.175 : y + 0.13;
+      this.box(g, 0, boxY, -0.12, 0.78, boxH, 0.42, this.m.finish('wood', 0x5b4434));
       this.box(g, 0, y + 0.25, -0.12, 0.74, 0.1, 0.38, this.m.finish('linen', 0xf7efe0));
-      this.box(g, 0, y + 0.31, -0.08, 0.72, 0.05, 0.28, fabric);
+      // Blanket centered on the mattress (same z as mattress).
+      this.box(g, 0, y + 0.31, -0.12, 0.72, 0.05, 0.3, fabric);
       // One pillow at the head (−X short end), not a pair along the long wall edge.
       this.pillow(g, -0.28, y + 0.34, -0.12, 0.16, 0.28, this.m.finish('linen', 0xfff9ef), -0.08);
     }
