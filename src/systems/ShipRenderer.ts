@@ -420,13 +420,13 @@ export class ShipRenderer {
       this.gangway.add(label);
       this.cell(floor, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
     }
-    // Player stairs: cut away floor for down access; seat ascending treads in the cell.
+    // Player stairs: cut away floor for down access; ascending cells keep floating white-log treads.
     for (const stair of deck.getStairsOnDeck(z)) {
       const hasDown = this.stairHasDownAccess(stair.graphic, z);
       const drawUp = this.stairShowsAscending(stair.graphic, z, deckCount);
       if (hasDown) this.drawStairCutaway(floor, stair.x, stair.y);
       else this.cell(floor, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
-      if (drawUp) this.drawStairMesh(floor, stair.x, stair.y, stair.graphic);
+      if (drawUp) this.drawStairMesh(floor, stair.x, stair.y);
     }
   }
 
@@ -465,94 +465,14 @@ export class ShipRenderer {
     }
   }
 
-  /**
-   * Ascending flight with landings. A straight run that keeps entry/exit landings
-   * inside one cell is steeper than DECK_CLEAR_HEIGHT allows, so we shape a 180°
-   * switchback (mid landing between decks) instead of filling the whole tile.
-   */
-  private drawStairMesh(parent: THREE.Group, x: number, y: number, _graphic: 'column' | 'up_down' | 'up' | 'down'): void {
-    void _graphic;
-    const landingDepth = 0.2;
-    const usableRun = 1 - 2 * landingDepth;
-    // Climb toward the next deck plate; leave a hair under the soffit.
-    const climb = DECK_CLEAR_HEIGHT - 0.06;
-    const maxStraightSlope = 0.78;
-    if (climb / usableRun > maxStraightSlope) {
-      this.drawSwitchbackStairs(parent, x, y, climb);
-      return;
-    }
-    this.drawStraightStairs(parent, x, y, climb, usableRun, landingDepth);
-  }
-
-  /** Straight flight with bottom (viewed deck) and top (deck-above) landings. */
-  private drawStraightStairs(
-    parent: THREE.Group,
-    x: number,
-    y: number,
-    climb: number,
-    usableRun: number,
-    landingDepth: number
-  ): void {
+  /** Ascending marker: straight white floating tread logs (pre-landing/switchback look). */
+  private drawStairMesh(parent: THREE.Group, x: number, y: number): void {
     const steps = 7;
-    const treadW = 0.58;
-    const rise = climb / steps;
-    const run = usableRun / steps;
-    const baseZ = y - 0.5 + landingDepth;
-    this.assets.box(parent, x, 0.02, y - 0.5 + landingDepth * 0.5, 0.84, 0.04, landingDepth - 0.02, 0xcfc6ae, 0.15);
-    this.assets.box(parent, x - 0.26, climb * 0.5, y, 0.05, climb + 0.04, usableRun + 0.06, 0x8a7a5c, 0.2);
-    this.assets.box(parent, x + 0.26, climb * 0.5, y, 0.05, climb + 0.04, usableRun + 0.06, 0x8a7a5c, 0.2);
+    const stepH = 0.105;
+    const startY = y - 0.35;
     for (let i = 0; i < steps; i++) {
-      const stepY = i * rise + rise * 0.45;
-      const stepZ = baseZ + i * run + run * 0.45;
-      this.assets.box(parent, x, stepY, stepZ, treadW, 0.04, run * 0.8, 0xd4cbb3, 0.12);
-      this.assets.box(parent, x, stepY + 0.018, stepZ + run * 0.25, treadW * 0.9, 0.012, 0.025, 0xb7aa8e, 0.18);
-    }
-    this.assets.box(parent, x, climb + 0.02, y + 0.5 - landingDepth * 0.5, 0.7, 0.04, landingDepth - 0.02, 0xcfc6ae, 0.15);
-  }
-
-  /**
-   * 180° switchback: bottom landing on this deck, mid landing between decks,
-   * top landing for the deck above. Flights are half-cell wide so landings stay readable.
-   */
-  private drawSwitchbackStairs(parent: THREE.Group, x: number, y: number, climb: number): void {
-    const midH = climb * 0.5;
-    const steps = 5;
-    const treadW = 0.34;
-    const flightRun = 0.52;
-    // Bottom landing — walk-on space on the viewed deck.
-    this.assets.box(parent, x, 0.02, y - 0.38, 0.84, 0.04, 0.2, 0xcfc6ae, 0.15);
-    // Lower flight (port / −X), climbing toward +Z.
-    this.drawStairFlight(parent, x - 0.22, y - 0.28, flightRun, 0.04, midH, steps, 1, treadW);
-    // Mid landing — turnaround between decks.
-    this.assets.box(parent, x, midH + 0.02, y + 0.38, 0.84, 0.04, 0.2, 0xcfc6ae, 0.15);
-    // Upper flight (starboard / +X), climbing back toward −Z.
-    this.drawStairFlight(parent, x + 0.22, y + 0.28, flightRun, midH + 0.04, climb, steps, -1, treadW);
-    // Top landing — arrival space for the deck above.
-    this.assets.box(parent, x + 0.22, climb + 0.02, y - 0.34, treadW + 0.08, 0.04, 0.22, 0xcfc6ae, 0.15);
-  }
-
-  /** One run of seated treads + a stringer. `dir` is +1/−1 along world Z. */
-  private drawStairFlight(
-    parent: THREE.Group,
-    x: number,
-    zStart: number,
-    runLen: number,
-    y0: number,
-    y1: number,
-    steps: number,
-    dir: 1 | -1,
-    treadW: number
-  ): void {
-    const rise = (y1 - y0) / steps;
-    const run = runLen / steps;
-    const midY = (y0 + y1) * 0.5;
-    const midZ = zStart + dir * (runLen * 0.5);
-    this.assets.box(parent, x, midY, midZ, 0.05, Math.abs(y1 - y0) + 0.05, runLen + 0.05, 0x8a7a5c, 0.2);
-    for (let i = 0; i < steps; i++) {
-      const stepY = y0 + i * rise + rise * 0.45;
-      const stepZ = zStart + dir * (i * run + run * 0.45);
-      this.assets.box(parent, x, stepY, stepZ, treadW, 0.04, run * 0.78, 0xd4cbb3, 0.12);
-      this.assets.box(parent, x, stepY + 0.018, stepZ + dir * run * 0.22, treadW * 0.9, 0.012, 0.025, 0xb7aa8e, 0.18);
+      const rise = i * 0.065 + 0.04;
+      this.assets.box(parent, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
     }
   }
 
