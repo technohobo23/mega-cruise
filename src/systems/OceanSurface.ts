@@ -60,10 +60,36 @@ export const oceanVertexShader = `
   }
 `;
 
+/** The pool samples the existing FFT's short waves in ship-local coordinates. */
+export const poolOceanVertexShader = `
+  attribute float beachDepth;
+  varying float vPoolDepth;
+  varying vec3 vWorld;
+  varying vec2 vSea;
+  varying vec3 vPoolAxisX, vPoolAxisZ;
+  ${shared}
+  void main() {
+    vSea = uv * 3.0;
+    vPoolDepth = beachDepth;
+    vPoolAxisX = normalize(mat3(modelMatrix) * vec3(1.0, 0.0, 0.0));
+    vPoolAxisZ = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    float wave = texture2D(uDisplacement1, vSea / lengths.y).y * 0.08
+      + texture2D(uDisplacement2, vSea / lengths.z).y * 0.30;
+    world.y += clamp(wave / ${OCEAN_METERS_PER_UNIT.toFixed(1)}, -0.003, 0.003) * smoothstep(0.0, 0.055, beachDepth);
+    vWorld = world.xyz;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
 export const oceanFragmentShader = `
   precision highp float;
   varying vec3 vWorld;
   varying vec2 vSea;
+  #ifdef POOL_WATER
+    varying float vPoolDepth;
+    varying vec3 vPoolAxisX, vPoolAxisZ;
+  #endif
   ${shared}
   uniform sampler2D uFoamDetail, uReflection, uSceneColor, uSceneDepth;
   uniform samplerCube uSky;
@@ -83,13 +109,25 @@ export const oceanFragmentShader = `
   float coverage(vec4 foamTexel) { return foamTexel.a*foamTexel.r; }
   void main() {
     vec2 p=vWorld.xz;
+    #ifdef POOL_WATER
+    if(vPoolDepth<=0.0) discard;
+    #else
     if(uDrydock>0.5 && p.x>uBasinBounds.x && p.x<uBasinBounds.z && p.y>uBasinBounds.y && p.y<uBasinBounds.w) discard;
     if(uDrydock>0.5 && p.x>uSecondBasinBounds.x && p.x<uSecondBasinBounds.z && p.y>uSecondBasinBounds.y && p.y<uSecondBasinBounds.w) discard;
+    #endif
     vec4 s0=texture2D(uSlope0,vSea/lengths.x);
     vec4 s1=texture2D(uSlope1,vSea/lengths.y);
     vec4 s2=texture2D(uSlope2,vSea/lengths.z);
+    #ifdef POOL_WATER
+    s0=vec4(0.0);
+    s1*=vec4(0.24,0.24,0.0576,0.0576);
+    s2*=vec4(0.90,0.90,0.81,0.81);
+    #endif
     vec2 slopes=s0.xy+s1.xy+s2.xy;
     float variance=max(0.0,s0.z+s0.w-dot(s0.xy,s0.xy))+max(0.0,s1.z+s1.w-dot(s1.xy,s1.xy))+max(0.0,s2.z+s2.w-dot(s2.xy,s2.xy));
+    #ifdef POOL_WATER
+    float hull=smoothstep(0.0,0.055,vPoolDepth);
+    #else
     vec2 uvWake=wakeUv(p);
     float mask=wakeMask(uvWake);
     vec4 wake=texture2D(uWakeWater,uvWake)*mask;
@@ -97,9 +135,13 @@ export const oceanFragmentShader = `
     slopes+=wake.ba;
     float hullDistanceToWater=hullDistance(p);
     float hull=smoothstep(0.0,0.7,hullDistanceToWater);
+    #endif
     // Mipmapped second moments turn subpixel waves into roughness instead of shimmering.
     float roughness=clamp(sqrt(0.065*0.065+variance*0.8+dot(fwidth(slopes),fwidth(slopes))*0.15),0.065,0.4);
     vec3 normal=normalize(vec3(-slopes.x*hull,1.0,-slopes.y*hull));
+    #ifdef POOL_WATER
+    normal=normalize(vec3(0.0,1.0,0.0)-(vPoolAxisX*slopes.x+vPoolAxisZ*slopes.y)*hull);
+    #endif
     vec3 view=isOrthographic ? normalize(vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2])) : normalize(cameraPosition-vWorld);
     float NoV=max(0.01,dot(normal,view));
     float fresnel=0.0204+0.9796*pow(1.0-NoV,5.0);
@@ -126,17 +168,32 @@ export const oceanFragmentShader = `
       thickness=waterViewZ-unproject(screen,depth).z;
     }
     thickness=depth>0.9999 ? 35.0 : max(0.0,thickness);
+    #ifdef POOL_WATER
+    // The same depth/refraction model, with clear turquoise pool absorption.
+    thickness=min(thickness,max(0.0,vPoolDepth)/max(0.2,view.y)*1.5);
+    vec3 transmission=exp(-vec3(8.0,1.25,1.8)*thickness);
+    vec3 scatter=vec3(0.006,0.42,0.55);
+    #else
     vec3 transmission=exp(-vec3(5.0,0.8,0.48)*thickness);
     vec3 scatter=mix(vec3(0.0015,0.066,0.078),vec3(0.001,0.048,0.071),uIntl);
+    #endif
     vec3 submerged=texture2D(uSceneColor,refractUv).rgb;
+    #ifdef POOL_WATER
+    if(thickness<=0.001) submerged=texture2D(uSceneColor,screen).rgb;
+    if(depth>0.9999) submerged=scatter;
+    #else
     if(depth>0.9999 || thickness<=0.0) submerged=scatter;
+    #endif
     vec3 body=submerged*transmission+scatter*(1.0-transmission);
     body*=0.78+0.45*max(0.0,dot(normal,uSunDirection));
+    #ifndef POOL_WATER
     float backlight=pow(max(0.0,dot(view,-uSunDirection)),3.0);
     float crest=max(0.0,texture2D(uDisplacement0,vSea/lengths.x).y)*0.12;
     body+=vec3(0.004,0.045,0.04)*crest*(0.3+backlight);
+    #endif
     vec3 color=mix(body,reflection,min(0.97,fresnel));
 
+    #ifndef POOL_WATER
     // Diffuse daylight illuminates foam; direct celestial-disc glare is omitted.
     float NoL=max(0.0,dot(normal,uSunDirection));
 
@@ -158,6 +215,7 @@ export const oceanFragmentShader = `
     float foamRelief=0.85+0.15*micro;
     vec3 foamColor=vec3(0.62,0.74,0.73)*foamRelief*(0.65+0.35*NoL);
     color=mix(color,foamColor,clamp(foam,0.0,0.9));
+    #endif
     gl_FragColor=vec4(color,1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

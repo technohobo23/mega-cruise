@@ -1,5 +1,7 @@
 import { LoanOfferDef, VesselClassDef, VesselClassId } from '@/sim/types';
 
+export const MAX_BERTHS = 5;
+
 export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
   coastal_bucket: {
     id: 'coastal_bucket',
@@ -77,10 +79,31 @@ export const VESSEL_CLASSES: Record<VesselClassId, VesselClassDef> = {
     minStars: 3,
     minVoyages: 4,
   },
+  tiamat: {
+    id: 'tiamat',
+    name: 'Tiamat Class',
+    tier: 5,
+    tagline: 'A berth-filling flagship with an ocean-blue hull, 12 decks and twin aft wings around an open stern promenade. Delivered at full size with no structural upgrades.',
+    baseWidth: 70,
+    baseHeight: 12,
+    baseDecks: 12,
+    maxWidth: 70,
+    maxHeight: 12,
+    maxDecks: 12,
+    maxCapacity: 600,
+    purchaseCost: 200000,
+    tradeInValue: 150000,
+    widenHullCost: 0,
+    stampDeckCost: 0,
+    fixedStructure: true,
+    minStars: 4,
+    minVoyages: 6,
+  },
 };
 
 /** Extend existing Leviathans without stretching or moving their authored rooms. */
 export function resolveSavedHullWidth(vessel: VesselClassId, width: number): number {
+  if (vessel === 'tiamat') return Math.max(width, VESSEL_CLASSES.tiamat.baseWidth);
   return vessel === 'mega_leviathan' && width >= 20 && width <= 22 ? Math.round(width * 1.5) : width;
 }
 
@@ -89,6 +112,7 @@ export const VESSEL_ORDER: VesselClassId[] = [
   'party_ferry',
   'resort_liner',
   'mega_leviathan',
+  'tiamat',
 ];
 
 export const LOAN_OFFERS: LoanOfferDef[] = [

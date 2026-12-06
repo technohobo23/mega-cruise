@@ -408,6 +408,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .submenu-grid.wide {
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
 }
+.submenu-grid > .card-span-two {
+  grid-column: span 2;
+}
 .submenu-split {
   display: grid;
   grid-template-columns: 270px 1fr;
@@ -624,7 +627,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .tier-ladder {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 3px;
 }
 .tier-pip {
@@ -1863,6 +1866,7 @@ button.ready-chip:hover { border-color: var(--accent); color: #fff; background: 
 @media (max-width: 900px) and (pointer: coarse) and (orientation: portrait) {
   .submenu-grid,
   .submenu-grid.wide { grid-template-columns: 1fr; }
+  .submenu-grid > .card-span-two { grid-column: 1 / -1; }
 
   .floating-drawer {
     max-height: calc(100dvh - 132px - env(safe-area-inset-top) - env(safe-area-inset-bottom));

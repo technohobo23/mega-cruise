@@ -477,8 +477,18 @@ test('sailing passengers use the working park and crew hold their tower and runo
         await page.locator('#btn-speed-2').click();
       }
     }
-    return state.completed.every(count => count > 0);
-  }, { timeout: 110_000, intervals: [200, 300, 400] }).toBe(true);
+    return {
+      allSlidesCompleted: state.completed.every(count => count > 0),
+      capturedViewingSection,
+      sawPrivateChange,
+      sawSwimwearInPool,
+    };
+  }, { timeout: 110_000, intervals: [200, 300, 400] }).toEqual({
+    allSlidesCompleted: true,
+    capturedViewingSection: true,
+    sawPrivateChange: true,
+    sawSwimwearInPool: true,
+  });
   expect(seen.has('stairs')).toBe(true);
   expect(seen.has('slide')).toBe(true);
   expect(capturedViewingSection).toBe(true);

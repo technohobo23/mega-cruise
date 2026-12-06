@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DECK_HEIGHT, SLANTED_WINDOW_RAKE } from '@/sim/DeckLayout';
+import type { VesselClassId } from '@/sim/types';
 
-export const DECK_CLEAR_HEIGHT = 0.7;
-export const DECK_PLATE_THICKNESS = 0.14;
-export const DECK_HEIGHT = DECK_CLEAR_HEIGHT + DECK_PLATE_THICKNESS;
-export const SLANTED_WINDOW_RAKE = (DECK_CLEAR_HEIGHT - 0.04) / 1.27;
+export { DECK_CLEAR_HEIGHT, DECK_PLATE_THICKNESS, DECK_HEIGHT, SLANTED_WINDOW_RAKE } from '@/sim/DeckLayout';
 // Shared widths: step each upper deck back to meet the lower slanted window tops.
-export const deckOffsetX = (deck: number): number => -deck * SLANTED_WINDOW_RAKE;
+export const deckOffsetX = (deck: number, _vessel?: VesselClassId): number => {
+  void _vessel;
+  return -deck * SLANTED_WINDOW_RAKE;
+};
 export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 
 /** Geometry and materials shared across a complete ship. */
@@ -32,12 +34,12 @@ export class ThreeAssets {
   readonly cylinderGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
   readonly sphereGeometry = new THREE.SphereGeometry(0.5, 12, 8);
   readonly planeGeometry = new THREE.PlaneGeometry(1, 1);
-  private materials = new Map<string, THREE.MeshStandardMaterial>();
+  private materials = new Map<string, THREE.Material>();
   private textures: THREE.Texture[] = [];
   private geometries = new Map<string, THREE.BufferGeometry>();
 
   /** Named finishes and shapes share resources across rooms, previews and fleet ships. */
-  surface(key: string, create: () => THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  surface<T extends THREE.Material>(key: string, create: () => T): T {
     const name = `surface:${key}`;
     let material = this.materials.get(name);
     if (!material) {
@@ -45,7 +47,7 @@ export class ThreeAssets {
       material.name = key;
       this.materials.set(name, material);
     }
-    return material;
+    return material as T;
   }
 
   geometry(key: string, create: () => THREE.BufferGeometry): THREE.BufferGeometry {
@@ -70,7 +72,7 @@ export class ThreeAssets {
 
   material(color: THREE.ColorRepresentation, metalness = 0, roughness = 0.65): THREE.MeshStandardMaterial {
     const key = `${color}:${metalness}:${roughness}`;
-    let material = this.materials.get(key);
+    let material = this.materials.get(key) as THREE.MeshStandardMaterial | undefined;
     if (!material) {
       material = new THREE.MeshStandardMaterial({ color, metalness, roughness });
       this.materials.set(key, material);

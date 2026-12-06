@@ -4,7 +4,9 @@ import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle
 import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId } from '@/sim/types';
+import { savedSternBalconyRows, STERN_BALCONY_ROWS, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
+import { tiamatHullBounds } from '@/systems/TiamatStructure';
+import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId, VesselClassId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRenderer';
@@ -85,6 +87,7 @@ export class ShipDeckScene {
     // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
       onResizeFootprint: (w, h) => {
+        this.deckManager.setVesselClass(this.sim.getSnapshot().vesselClassId);
         this.deckManager.resizeFootprint(w, h);
         this.centerGrid();
         this.redraw();
@@ -124,11 +127,13 @@ export class ShipDeckScene {
         this.inactiveRenderers.delete(ship.id);
         this.renderer.root.name = 'ship-renderer';
         const layout = this.shipLayouts.get(ship.id);
-        this.deckManager = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount);
+        this.deckManager = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
         if (layout) {
           this.deckManager.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount,
             layout.walls, layout.doors, layout.stairs);
           this.deckManager.setActiveDeck(layout.activeDeck);
+        } else if (ship.vesselClassId === 'tiamat') {
+          this.deckManager.setActiveDeck(ship.deckCount - 1);
         }
         this.toolMode = 'select';
         this.cancelGesture();
@@ -143,7 +148,7 @@ export class ShipDeckScene {
         // Commissioning clears the interior while retaining the new ship's bow glazing.
         this.deckManager.clearAllWallsAndDoors(true);
         this.deckManager.clearAllRoomCellTags();
-        this.deckManager.setActiveDeck(0);
+        this.deckManager.setActiveDeck(this.sim.getSnapshot().vesselClassId === 'tiamat' ? this.deckManager.getDeckCount() - 1 : 0);
         this.updateActiveDeck();
         this.clearSelectionHover();
         this.agents.resetAgents();
@@ -288,7 +293,9 @@ export class ShipDeckScene {
   }
 
   private centerGrid(reset = false): void {
-    this.cameraController.frame(this.deckManager.getWidth(0), this.deckManager.getHeight(), deckElevation(this.deckManager.getActiveDeck()), reset);
+    const height = this.deckManager.getHeight();
+    const bounds = this.sim.getSnapshot().vesselClassId === 'tiamat' ? tiamatHullBounds(this.deckManager.getCoreWidth(), height) : undefined;
+    this.cameraController.frame(this.deckManager.getWidth(0), height, deckElevation(this.deckManager.getActiveDeck()), reset, bounds);
   }
 
   private updateActiveDeck(): void {
@@ -504,18 +511,31 @@ export class ShipDeckScene {
       const w = Number(parsed.sim.hullWidth ?? STARTING_FOOTPRINT.width);
       const h = Number(parsed.sim.hullHeight ?? STARTING_FOOTPRINT.height);
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1);
+      this.deckManager.setVesselClass((parsed.sim.vesselClassId as VesselClassId) ?? 'coastal_bucket');
+      const previousSternRows = savedSternBalconyRows(parsed.sim);
+      const previousTiamatSternVersion = Number(parsed.sim.tiamatSternVersion ?? 0);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows, previousTiamatSternVersion);
       this.sim.importSaveData(parsed.sim);
-      // Leviathan (and similar) saves may remap hullWidth; grow the shared footprint and berthed layouts.
-      const restoredWidth = this.sim.getSnapshot().hullWidth;
-      if (restoredWidth !== w) this.deckManager.resizeFootprint(restoredWidth, h);
+      const loaded = this.sim.getSnapshot();
+      if (w !== loaded.hullWidth || h !== loaded.hullHeight) {
+        // Extend existing Tiamats as well as new purchases, keeping authored cells intact.
+        this.deckManager.resizeFootprint(loaded.hullWidth, loaded.hullHeight);
+      }
+      if (parsed.sim.vesselClassId === 'tiamat') {
+        const shipId = this.sim.getSnapshot().activeShipId;
+        this.deckManager.setActiveDeck(this.shipLayouts.get(shipId)?.activeDeck ?? d - 1);
+      }
+      // Apply the same stern-row conversion to each berthed ship's partitions and access cells.
       const savedShips = Array.isArray(parsed.sim.inactiveShips) ? parsed.sim.inactiveShips as OwnedShip[] : [];
       for (const ship of this.sim.getOwnedShips()) {
         const previous = savedShips.find(saved => saved?.id === ship.id);
         const layout = this.shipLayouts.get(ship.id);
-        if (!previous || !layout || previous.hullWidth === ship.hullWidth) continue;
-        const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount);
-        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false);
+        if (!previous || !layout) continue;
+        const currentGrid = ship.vesselClassId === 'tiamat' ? previousTiamatSternVersion === TIAMAT_STERN_VERSION
+          : previousSternRows === STERN_BALCONY_ROWS;
+        if (currentGrid && previous.hullWidth === ship.hullWidth) continue;
+        const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
+        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows, previousTiamatSternVersion);
         deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
         layout.walls = deck.exportAllWalls();
         layout.doors = deck.exportAllDoors();
@@ -595,7 +615,7 @@ export class ShipDeckScene {
         renderer.root.userData.active = false;
         this.inactiveRenderers.set(ship.id, renderer);
       }
-      const deck = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount);
+      const deck = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
       const saved = this.shipLayouts.get(ship.id);
       if (saved) {
         deck.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount, saved.walls, saved.doors, saved.stairs);
@@ -819,7 +839,7 @@ export class ShipDeckScene {
       this.wallPreviewEnd.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    );
+    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
   }
 
   private readonly onPointerDown = (pointer: GridPointer): void => {
@@ -1253,6 +1273,11 @@ export class ShipDeckScene {
     const snap = this.sim.getSnapshot();
 
     // Preflight: don't spend money or place half a blueprint.
+    if ([...clip.walls, ...clip.doors].some(c => !this.deckManager.isBuildableCell(anchor.x + c.dx, anchor.y + c.dy, z) ||
+      this.deckManager.isStructureCell(anchor.x + c.dx, anchor.y + c.dy, z))) {
+      this.hud.showToast('The blueprint must stay on buildable deck. Keep the stern canyon open.', 'err');
+      return;
+    }
     let totalCost = 0;
     const gangway = this.deckManager.getGangwayCell();
     for (const room of clip.rooms) {
@@ -1364,7 +1389,7 @@ export class ShipDeckScene {
       end.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    );
+    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
     if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
       this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);
@@ -1393,10 +1418,10 @@ export class ShipDeckScene {
 
   private updateHover(pointer: GridPointer): void {
     const elevation = deckElevation(this.deckManager.getActiveDeck());
-    const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck());
+    const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
     const cell = GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
-    if (!cell) {
+    if (!cell || !this.deckManager.isBuildableCell(cell.x, cell.y) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }

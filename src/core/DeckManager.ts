@@ -4,14 +4,17 @@
  */
 
 import { RoomType, roomFloorColor } from '@/config/rooms';
+import type { VesselClassId } from '@/sim/types';
+import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
-export type WallStyle = 'solid' | 'window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export type WallStyle = 'solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export const isWindowWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'untinted_window_wall';
 export function isGlassWall(style: unknown): style is Exclude<WallStyle, 'solid'> {
-  return style === 'window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
+  return style === 'window_wall' || style === 'untinted_window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
 }
 export const isSlantedWall = (style?: WallStyle): boolean => style === 'slanted_glass' || style === 'slanted_tinted_glass';
-export const isTintedWall = (style?: WallStyle): boolean => style === 'tinted_glass' || style === 'slanted_tinted_glass';
+export const isTintedWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
 export interface WallSegment { x: number; y: number; edge: WallEdge; style?: WallStyle; bowWindow?: boolean }
 export interface SavedWallSegment extends WallSegment { z: number }
 type WallPanel = { style: WallStyle; bowWindow?: boolean };
@@ -43,7 +46,7 @@ export interface GridRect {
   y1: number;
 }
 
-export type RoomValidationReason = 'wall' | 'overlap';
+export type RoomValidationReason = 'wall' | 'overlap' | 'footprint';
 
 export interface RoomValidation {
   ok: boolean;
@@ -67,7 +70,7 @@ export class DeckManager {
   private stairs: Map<string, StairGraphic>[] = [];
   private activeDeck = 0;
 
-  constructor(width: number, height: number, deckCount: number) {
+  constructor(width: number, height: number, deckCount: number, private vesselClassId: VesselClassId = 'coastal_bucket') {
     if (width < 1 || height < 1) {
       throw new Error('Deck footprint must be at least 1×1');
     }
@@ -95,8 +98,20 @@ export class DeckManager {
     return this.footprint.width;
   }
 
+  getCoreWidth(): number { return this.footprint.width; }
+
   getHeight(): number {
     return this.footprint.height;
+  }
+
+  setVesselClass(id: VesselClassId): void { this.vesselClassId = id; }
+
+  isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
+    return isVesselDeckCell(this.vesselClassId, this.footprint.width, this.getHeight(), this.getDeckCount(), x, y, z);
+  }
+
+  isStructureCell(x: number, y: number, z = this.activeDeck): boolean {
+    return isVesselStructureCell(this.vesselClassId, this.getDeckCount(), x, y, z, this.footprint.width);
   }
 
   getDeckCount(): number {
@@ -160,7 +175,7 @@ export class DeckManager {
   private addBowWindows(z: number): void {
     if (this.decks.length > 1 && z === this.decks.length - 1) return;
     for (let y = 0; y < this.getHeight(); y++) {
-      const x = this.getWidth(z) - 1;
+      const x = this.footprint.width - 1;
       if (!this.hasBarrier(x, y, 1, z)) this.walls[z].set(this.wallKey(x, y, 1), { style: this.defaultBowStyle(z), bowWindow: true });
     }
   }
@@ -456,6 +471,9 @@ export class DeckManager {
   }
 
   validateRoomRect(rect: GridRect, z = this.activeDeck): RoomValidation {
+    for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
+      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return { ok: false, reason: 'footprint' };
+    }
     if (this.hasInteriorWallInRect(rect, z)) return { ok: false, reason: 'wall' };
     if (this.hasRoomOverlapInRect(rect, z)) return { ok: false, reason: 'overlap' };
     return { ok: true };
@@ -490,7 +508,8 @@ export class DeckManager {
   }
 
   /** Reserved Boarding Gangway entry tile (Deck 0). Same XY footprint on every deck. */
-  getGangwayCell(): { x: number; y: number } {
+  getGangwayCell(_z = 0): { x: number; y: number } {
+    void _z;
     return { x: Math.floor(this.footprint.width / 2), y: 0 };
   }
 
@@ -540,6 +559,14 @@ export class DeckManager {
    * Up/Down writes whichever neighbors exist (needs at least one).
    */
   planStairPlacement(
+    mode: StairMode, x: number, y: number, z = this.activeDeck
+  ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
+    if (!this.isBuildableCell(x, y, z)) return null;
+    const plan = this.stairPlacementPlan(mode, x, y, z);
+    return plan?.every(c => this.isBuildableCell(c.x, c.y, c.z) && !this.isStructureCell(c.x, c.y, c.z)) ? plan : null;
+  }
+
+  private stairPlacementPlan(
     mode: StairMode,
     x: number,
     y: number,
@@ -612,6 +639,7 @@ export class DeckManager {
     const reachableHallwayKeys = new Set<string>();
     const queue: { x: number; y: number }[] = [];
     const seed = (x: number, y: number) => {
+      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
       const key = `${x},${y}`;
       if (!isWalkable(key) || reachableHallwayKeys.has(key)) return;
       reachableHallwayKeys.add(key);
@@ -637,7 +665,7 @@ export class DeckManager {
       for (const d of dirs) {
         const nx = cur.x + d.dx;
         const ny = cur.y + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
         if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
         const nk = `${nx},${ny}`;
         if (!isWalkable(nk) || reachableHallwayKeys.has(nk)) continue;
@@ -689,6 +717,8 @@ export class DeckManager {
     const startY = clamp(Math.round(sy), 0, height - 1);
     const goalX = clamp(Math.round(tx), 0, width - 1);
     const goalY = clamp(Math.round(ty), 0, height - 1);
+    if (!this.isBuildableCell(startX, startY, z) || !this.isBuildableCell(goalX, goalY, z) ||
+      this.isStructureCell(startX, startY, z) || this.isStructureCell(goalX, goalY, z)) return [];
     if (startX === goalX && startY === goalY) return [{ x: goalX, y: goalY }];
 
     const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
@@ -718,7 +748,7 @@ export class DeckManager {
       for (const d of dirs) {
         const nx = cx + d.dx;
         const ny = cy + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
         if (this.hasWall(cx, cy, d.edge, z)) continue;
         if (blockedCells?.has(`${nx},${ny}`)) continue;
         const nIdx = ny * width + nx;
@@ -802,8 +832,12 @@ export class DeckManager {
     walls: SavedWallSegment[],
     doors: { x: number; y: number; edge: WallEdge; z: number }[] = [],
     stairs: StairCell[] = [],
-    initializeBowGlazing = false
+    initializeBowGlazing = false,
+    _previousSternRows?: number,
+    _previousTiamatSternVersion?: number
   ): void {
+    void _previousSternRows;
+    void _previousTiamatSternVersion;
     this.footprint = { width, height };
     this.decks = [];
     this.walls = [];
@@ -822,13 +856,15 @@ export class DeckManager {
       // Remove the old factory front from uppermost decks, preserving authored panels and lower glazing.
       if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
         w.edge === 1 && x === width - 1) continue;
-      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < width && w.y >= 0 && w.y < height) {
+      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < width && w.y >= 0 && w.y < height &&
+        this.isBuildableCell(x, w.y, w.z)) {
         const style = isGlassWall(w.style) ? w.style : 'solid';
         this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow);
       }
     }
     for (const d of doors) {
-      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < this.getWidth(d.z) && d.y >= 0 && d.y < height) {
+      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < width && d.y >= 0 && d.y < height &&
+        this.isBuildableCell(d.x, d.y, d.z)) {
         this.toggleDoor(d.x, d.y, d.edge, d.z);
       }
     }
@@ -837,9 +873,9 @@ export class DeckManager {
         s.z >= 0 &&
         s.z < deckCount &&
         s.x >= 0 &&
-        s.x < this.getWidth(s.z) &&
+        s.x < width &&
         s.y >= 0 &&
-        s.y < height &&
+        s.y < height && this.isBuildableCell(s.x, s.y, s.z) &&
         (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
       ) {
         this.setStair(s.x, s.y, s.graphic, s.z);
@@ -853,9 +889,8 @@ export class DeckManager {
     }
   }
 
-  private assertInBounds(x: number, y: number, _z = this.activeDeck): void {
-    void _z;
-    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height) {
+  private assertInBounds(x: number, y: number, z = this.activeDeck): void {
+    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height || !this.isBuildableCell(x, y, z)) {
       throw new Error(
         `Cell (${x},${y}) outside shared footprint ${this.footprint.width}×${this.footprint.height}`
       );

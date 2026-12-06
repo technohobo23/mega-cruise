@@ -79,7 +79,7 @@ export class Game {
   };
 
   private renderFrame(): void {
-    // All three views share one transform update; offscreen captures do not animate the world.
+    // Water captures and the viewport share one transform update; captures do not animate the world.
     this.scene.updateMatrixWorld();
     this.scene.matrixWorldAutoUpdate = false;
     try {

@@ -1,12 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import type * as THREE from 'three';
-import type { SavedWallSegment } from '@/core/DeckManager';
+import * as THREE from 'three';
+import { DeckManager, type SavedWallSegment } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import type { OwnedShip, RoomInstance, StaffMember } from '@/sim/types';
 import { createFleetDrydockLayout } from '@/systems/DrydockLayout';
 import { bowLength } from '@/systems/ShipHull';
 import { deckElevation } from '@/systems/ThreeAssets';
+import { MAX_BERTHS, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { tiamatDeckOutline, tiamatHullBounds } from '@/systems/TiamatStructure';
+import { deckOffsetX } from '@/systems/ThreeAssets';
 
 const STORAGE_KEY = 'mega_cruise_save_v2';
 const cabin: RoomInstance = {
@@ -34,25 +37,25 @@ test('purchases retain ships and charge full price; selection restores each ship
   const sim = simulation({ completedRefits: ['custom-refit'], smartManagerEnabled: true });
   const original = structuredClone(sim.getOwnedShips()[0]);
   expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 188_000, rooms: [], staff: [], deckCount: 2 });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 182_000, rooms: [], staff: [], deckCount: 2 });
   expect(sim.getOwnedShips()).toHaveLength(2);
   expect(sim.getOwnedShips()[0]).toEqual(original);
   expect(sim.selectShip('ship-1')).toEqual({ ok: true });
   expect(sim.getOwnedShips()[0]).toEqual(original);
-  expect(sim.getSnapshot()).toMatchObject({ vesselClassId: 'coastal_bucket', smartManagerEnabled: true, completedRefits: ['custom-refit'] });
+  expect(sim.getSnapshot()).toMatchObject({ vesselClassId: 'coastal_bucket', smartManagerEnabled: true });
   expect(sim.getSnapshot().progressionTier).toBe(4);
   // Another boat of the same class has a unique identity and a separate berth.
   expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-3', funds: 176_000 });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-3', funds: 164_000 });
   expect(sim.getSnapshot().fleet.map((ship) => ship.berth)).toEqual([0, 1, 2]);
-  expect(sim.getNetEquity()).toBe(176_000 + 3000 + 8500 * 2 + 300);
+  expect(sim.getNetEquity()).toBe(164_000 + 4000 + 12000 * 2 + 300);
 });
 
 test('purchase validation leaves fleet and funds untouched on failure', () => {
   const sim = simulation({ funds: 2999 });
   const before = sim.exportSaveData();
   expect(sim.purchaseVessel('party_ferry').ok).toBe(false);
-  expect(sim.purchaseVessel('coastal_bucket').ok).toBe(false);
+  expect(sim.purchaseVessel('resort_liner').ok).toBe(false);
   expect(sim.selectShip('missing-ship').ok).toBe(false);
   expect(sim.exportSaveData()).toEqual(before);
   const locked = simulation({ voyageNumber: 0 });
@@ -63,13 +66,13 @@ test('purchase validation leaves fleet and funds untouched on failure', () => {
 test('multiple Starter Boats can be purchased without trading in existing boats, including after reload', () => {
   const sim = simulation();
   for (let i = 0; i < 3; i++) expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
-  expect(sim.getSnapshot()).toMatchObject({ funds: 191_000, vesselClassId: 'coastal_bucket', activeShipId: 'ship-4' });
+  expect(sim.getSnapshot()).toMatchObject({ funds: 200_000, vesselClassId: 'coastal_bucket', activeShipId: 'ship-4' });
   expect(sim.getSnapshot().fleet.map((ship) => ship.vesselClassId)).toEqual(Array(4).fill('coastal_bucket'));
   expect(new Set(sim.getSnapshot().fleet.map((ship) => ship.id)).size).toBe(4);
   const restored = simulation();
   restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
   expect(restored.purchaseVessel('coastal_bucket').ok).toBe(true);
-  expect(restored.getSnapshot()).toMatchObject({ funds: 188_000, activeShipId: 'ship-5' });
+  expect(restored.getSnapshot()).toMatchObject({ funds: 200_000, activeShipId: 'ship-5' });
   expect(restored.getOwnedShips()).toHaveLength(5);
 });
 
@@ -122,12 +125,12 @@ test('legacy single-ship saves get an initial berth and expandable fleet', () =>
   expect(sim.getRooms()).toEqual([cabin]);
 });
 
-test('fleet dock creates one empty berth and fits every hull without overlapping basins', () => {
+test('fleet dock stops at five berths and fits every hull without overlapping basins', () => {
   const sim = simulation({ funds: 1_000_000 });
   for (const id of ['party_ferry', 'resort_liner', 'mega_leviathan', 'party_ferry'] as const) sim.purchaseVessel(id);
   const layout = createFleetDrydockLayout(sim.getSnapshot().fleet);
-  expect(layout.basins).toHaveLength(6);
-  expect(layout.locks).toHaveLength(6);
+  expect(layout.basins).toHaveLength(5);
+  expect(layout.locks).toHaveLength(5);
   expect(layout.ships.map((ship) => ship.berth)).toEqual([0, 1, 2, 3, 4]);
   for (const ship of layout.ships) {
     expect(ship.width).toBe(ship.hullWidth);
@@ -144,6 +147,127 @@ test('fleet dock creates one empty berth and fits every hull without overlapping
   }
 });
 
+test('five-berth cap rejects purchases without charging funds and still permits trade-ins after reload', () => {
+  const sim = simulation({ funds: 1_000_000 });
+  for (let i = 1; i < MAX_BERTHS; i++) expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
+  const restored = simulation();
+  restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
+  const before = restored.exportSaveData();
+  expect(restored.purchaseVessel('party_ferry')).toMatchObject({ ok: false, message: expect.stringContaining('5 berths') });
+  expect(restored.exportSaveData()).toEqual(before);
+  expect(restored.upgradeVesselClass('party_ferry').ok).toBe(true);
+  expect(restored.getOwnedShips()).toHaveLength(MAX_BERTHS);
+  expect(createFleetDrydockLayout(restored.getSnapshot().fleet).basins).toHaveLength(MAX_BERTHS);
+});
+
+test('Tiamat unlocks tier five, fills its berth and rejects every structural upgrade path', () => {
+  const sim = simulation({ funds: 1_000_000, voyageNumber: 8 });
+  expect(sim.purchaseVessel('tiamat')).toEqual({ ok: true });
+  const snap = sim.getSnapshot();
+  const vessel = VESSEL_CLASSES.tiamat;
+  expect(snap).toMatchObject({ progressionTier: 5, hullWidth: 70, hullHeight: 12, deckCount: 12, funds: 800_000 });
+  const before = sim.exportSaveData();
+  expect(sim.widenVesselHull().ok).toBe(false);
+  expect(sim.stampVesselDeck().ok).toBe(false);
+  expect(sim.exportSaveData()).toEqual(before);
+  const layout = createFleetDrydockLayout(snap.fleet);
+  const ship = layout.ships.find((entry) => entry.vesselClassId === 'tiamat')!;
+  const basin = layout.basins[ship.berth];
+  const bounds = tiamatHullBounds(ship.hullWidth, ship.hullHeight);
+  expect((bounds.maxX - bounds.minX) / (basin.maxX - basin.minX)).toBeGreaterThan(0.94);
+  for (let deck = 0; deck < vessel.baseDecks; deck++) {
+    for (const point of tiamatDeckOutline(vessel.baseWidth, vessel.baseHeight, deck).getPoints(32)) {
+      expect(point.x + deckOffsetX(deck, 'tiamat') + ship.x).toBeGreaterThan(basin.minX + 0.5);
+      expect(point.x + deckOffsetX(deck, 'tiamat') + ship.x).toBeLessThan(basin.maxX - 0.5);
+      expect(-point.y + ship.z).toBeGreaterThan(basin.minZ);
+      expect(-point.y + ship.z).toBeLessThan(basin.maxZ);
+    }
+  }
+  expect(sim.selectShip('ship-1').ok).toBe(true);
+  expect(sim.getProgressionTier()).toBe(5);
+  expect(sim.getRooms()).toEqual([cabin]);
+  const restored = simulation();
+  restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
+  expect(restored.selectShip(ship.id).ok).toBe(true);
+  expect(restored.getSnapshot()).toMatchObject({ progressionTier: 5, vesselClassId: 'tiamat', deckCount: 12 });
+  expect(simulation({ reputation: 145 }).getProgressionTier()).toBe(5);
+});
+
+test('Tiamat stern canyon blocks building, stairs and walking while the lower promenade and other ships stay usable', () => {
+  const sim = simulation({ funds: 1_000_000, voyageNumber: 8 });
+  sim.purchaseVessel('tiamat');
+  const before = sim.exportSaveData();
+  expect(sim.placeRoom('hallway', 5, 5, 11).ok).toBe(false);
+  expect(sim.placeZoneRect('hallway', 10, 2, 16, 9, 11).ok).toBe(false);
+  expect(sim.placeRoomCells('hallway', [{ x: 5, y: 5 }], 11).ok).toBe(false);
+  expect(sim.exportSaveData()).toEqual(before);
+  expect(sim.placeRoom('hallway', 5, 5, 2).ok).toBe(true);
+  expect(sim.placeZoneRect('bunk', 5, 1, 6, 2, 11).ok).toBe(true);
+  const deck = new DeckManager(70, 12, 12, 'tiamat');
+  expect(deck.isBuildableCell(5, 5, 11)).toBe(false);
+  expect(deck.isBuildableCell(5, 5, 2)).toBe(true);
+  expect(() => deck.addWall(5, 5, 0, 11)).toThrow();
+  expect(deck.planStairPlacement('column', 5, 5, 2)).toBeNull();
+  expect(deck.planStairPlacement('column', 8, 2, 2)).toHaveLength(12);
+  const path = deck.findTilePath(5, 2, 5, 9, 11);
+  expect(path.length).toBeGreaterThan(0);
+  expect(path.every(c => deck.isBuildableCell(c.x, c.y, 11))).toBe(true);
+  expect(path.some(c => c.x >= 14)).toBe(true);
+  expect(deck.findTilePath(5, 2, 5, 5, 11)).toEqual([]);
+  expect(deck.computeHallwayConnectivity([], 11).reachableHallwayKeys.has('5,5')).toBe(false);
+  expect(new DeckManager(70, 12, 12).isBuildableCell(5, 5, 11)).toBe(true);
+  for (const z of [2, 3, 11]) {
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(tiamatDeckOutline(70, 12, z)), new THREE.MeshBasicMaterial());
+    const hits = (x: number, y: number) => new THREE.Raycaster(new THREE.Vector3(x, -y, 1), new THREE.Vector3(0, 0, -1)).intersectObject(mesh).length;
+    expect(hits(5, 5) > 0).toBe(z === 2);
+    expect(hits(5, 1)).toBeGreaterThan(0);
+    expect(hits(5, 10)).toBeGreaterThan(0);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+});
+
+test('Tiamat gains twenty middle columns on every deck while retaining the original bow and stern profiles', () => {
+  const vessel = VESSEL_CLASSES.tiamat;
+  const extension = vessel.baseWidth - 50;
+  expect(extension).toBe(20);
+  const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.baseDecks, vessel.id);
+  for (let z = 0; z < vessel.baseDecks; z++) {
+    const before = tiamatDeckOutline(50, vessel.baseHeight, z).getPoints(32);
+    const after = tiamatDeckOutline(vessel.baseWidth, vessel.baseHeight, z).getPoints(32);
+    expect(after).toHaveLength(before.length);
+    before.forEach((point, i) => {
+      expect(after[i].y).toBeCloseTo(point.y);
+      expect(after[i].x).toBeCloseTo(point.x >= 49.6 - 1e-8 ? point.x + extension : point.x);
+    });
+    for (let x = 50; x < vessel.baseWidth; x++) for (let y = 0; y < vessel.baseHeight; y++) {
+      expect(deck.isBuildableCell(x, y, z)).toBe(true);
+    }
+  }
+});
+
+test('saved active and inactive Tiamats receive the longer footprint without losing their layout or crew', () => {
+  const active = simulation({ vesselClassId: 'tiamat', hullWidth: 50, hullHeight: 12, deckCount: 12, funds: 123456,
+    sternBalconyVersion: undefined, sternBalconyRows: undefined });
+  expect(active.getSnapshot()).toMatchObject({ hullWidth: 70, deckCount: 12, funds: 123456 });
+  expect(active.getRooms()).toEqual([cabin]);
+  expect(active.getOwnedShips()[0].staff).toEqual([crew]);
+  const inactive = { ...active.getOwnedShips()[0], id: 'ship-2', berth: 1, hullWidth: 50 };
+  const company = simulation({ inactiveShips: [inactive], sternBalconyVersion: undefined, sternBalconyRows: undefined });
+  expect(company.getOwnedShips()[1]).toMatchObject({ hullWidth: 70, deckCount: 12, rooms: [cabin], staff: [crew] });
+  expect(company.selectShip('ship-2').ok).toBe(true);
+  expect(company.getSnapshot().hullWidth).toBe(70);
+  const deck = new DeckManager(70, 12, 12, 'tiamat');
+  const panes = [{ x: 69, y: 2, z: 0, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true }];
+  deck.importAllWalls(70, 12, 12, panes, [], [], false, 0);
+  expect(deck.exportAllWalls()).toEqual(panes);
+  for (let z = 0; z < 12; z++) {
+    expect(deck.getWidth(z)).toBe(70);
+    expect(company.getDeckWidth(z)).toBe(70);
+    expect(deck.getGangwayCell(z)).toEqual({ x: 35, y: 0 });
+  }
+});
+
 type SavedGame = { sim: Record<string, unknown> & { inactiveShips: OwnedShip[]; rooms: RoomInstance[] }; walls: SavedWallSegment[]; doors: unknown[]; stairs: unknown[]; shipLayouts: Record<string, unknown> };
 type ProbedWindow = Window & { __THREE_DEVTOOLS__?: EventTarget; __fleetProbe?: { scene: THREE.Scene; camera: THREE.Camera } };
 
@@ -156,7 +280,7 @@ async function saved(page: Page): Promise<SavedGame> {
 }
 
 async function seedBrowser(page: Page, overrides: Record<string, unknown> = {},
-  layout: { walls?: SavedWallSegment[]; shipLayouts?: Record<string, unknown> } = {}): Promise<void> {
+  layout: { sim?: Record<string, unknown>; walls?: SavedWallSegment[]; shipLayouts?: Record<string, unknown> } = {}): Promise<void> {
   const sim = simulation({ rooms: [{ ...structuredClone(cabin), cleanliness: 100 }],
     staff: [{ ...structuredClone(crew), activeRoomId: null }], ...overrides }).exportSaveData();
   const initial = { sim,
@@ -191,15 +315,242 @@ async function seedBrowser(page: Page, overrides: Record<string, unknown> = {},
   await expect.poll(async () => Boolean((await saved(page)).shipLayouts?.[activeShipId])).toBe(true);
 }
 
-async function projectActiveCell(page: Page, x: number, y: number) {
-  return page.evaluate(({ x, y, elevation }) => {
+async function projectActiveCell(page: Page, x: number, y: number, z = 0) {
+  return page.evaluate(({ x, y, z, elevation }) => {
     const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
     const ship = scene.children.find((object) => object.userData.active === true)!;
-    const point = ship.position.clone().set(x, elevation, y).applyMatrix4(ship.matrixWorld).project(camera);
+    const offset = ship.getObjectByName(`deck-floor-${z}`)!.position.x;
+    const point = ship.position.clone().set(x + offset, elevation, y).applyMatrix4(ship.matrixWorld).project(camera);
     const rect = document.querySelector('canvas')!.getBoundingClientRect();
     return { x: rect.left + (point.x + 1) * rect.width / 2, y: rect.top + (1 - point.y) * rect.height / 2 };
-  }, { x, y, elevation: deckElevation(0) });
+  }, { x, y, z, elevation: deckElevation(z) });
 }
+
+test('Tiamat purchase and tier cards span two columns, all decks render and the fifth berth ends expansion', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await seedBrowser(page, { funds: 1_000_000, voyageNumber: 8 });
+  await page.locator('#top-btn-shipyard').click();
+  const purchase = page.locator('[data-purchase-card="tiamat"]');
+  const tier = page.locator('[data-tier-card="5"]');
+  for (const card of [purchase, tier]) {
+    await expect(card).toHaveCSS('grid-column-start', 'span 2');
+    const width = await card.evaluate((el) => el.getBoundingClientRect().width);
+    const normalWidth = await card.evaluate((el) => el.parentElement!.firstElementChild!.getBoundingClientRect().width);
+    expect(width).toBeGreaterThan(normalWidth * 1.9);
+  }
+  await page.locator('[data-purchase-vessel="tiamat"]').click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-mm-deck="11"]')).toHaveClass(/active/);
+  await expect(page.locator('[data-widen-hull], [data-stamp-deck], [data-upgrade-vessel]')).toHaveCount(0);
+  await expect.poll(async () => (await saved(page)).sim.vesselClassId).toBe('tiamat');
+  expect((await saved(page)).sim.funds).toBe(800_000);
+  await page.keyboard.press('Escape');
+  const rendered = await page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe!.scene.getObjectByName('ship-renderer')!;
+    return { floors: ship.getObjectByName('ship-floors')!.children.length,
+      floorTiles: ship.getObjectByName('ship-floors')!.children.map(floor => (floor.children[0] as THREE.InstancedMesh).count),
+      elevations: ship.getObjectByName('ship-floors')!.children.map((floor) => floor.position.y),
+      hullColors: ship.getObjectByName('ship-hull')!.children.filter((obj) => (obj as THREE.Mesh).isMesh)
+        .map((obj) => ((obj as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()) };
+  });
+  expect(rendered.floors).toBe(12);
+  expect(rendered.floorTiles).toEqual([946, 946, 934, 818, 810, 806, 802, 798, 794, 792, 784, 784]);
+  expect(rendered.elevations).toEqual(Array.from({ length: 12 }, (_, i) => deckElevation(i)));
+  expect(rendered.hullColors).toContain(0x3588bc);
+  await page.screenshot({ path: 'test-results/tiamat-structure.png' });
+  // Actual pointer construction must reject a drag across the open stern.
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  const start = await projectActiveCell(page, 10, 2, 11), end = await projectActiveCell(page, 16, 9, 11);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('#hud-toast')).toContainText('Keep the stern canyon open');
+  expect((await saved(page)).sim.rooms).toHaveLength(0);
+  expect((await saved(page)).sim.funds).toBe(800_000);
+  await page.reload();
+  await expect(page.locator('[data-mm-deck="11"]')).toHaveClass(/active/);
+  await page.locator('#top-btn-shipyard').click();
+  await purchase.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/tiamat-purchase-cards.png' });
+  await tier.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'test-results/tiamat-tier-cards.png' });
+  for (let i = 3; i <= MAX_BERTHS; i++) {
+    await page.locator('[data-purchase-vessel="coastal_bucket"]').click();
+    await expect(shipButton(page, `ship-${i}`)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await expect(page.locator('[data-purchase-vessel]:enabled')).toHaveCount(0);
+  await expect(page.locator('#fleet-selector')).toContainText('All five berths occupied');
+  await expect(page.locator('#fleet-selector')).not.toContainText('Berth 6');
+  await page.locator('[data-upgrade-vessel="party_ferry"]').click();
+  await expect.poll(async () => (await saved(page)).sim.vesselClassId).toBe('party_ferry');
+  expect((await saved(page)).sim.inactiveShips).toHaveLength(4);
+  expect(errors).toEqual([]);
+});
+
+test('Tiamat cards fit the single-column phone drawer', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  try {
+    await seedBrowser(page, { funds: 1_000_000, voyageNumber: 8 });
+    await page.locator('#top-btn-shipyard').click();
+    for (const selector of ['[data-purchase-card="tiamat"]', '[data-tier-card="5"]']) {
+      const card = page.locator(selector);
+      await card.scrollIntoViewIfNeeded();
+      const fits = await card.evaluate((el) => {
+        const drawer = el.closest('.floating-drawer')!;
+        const bounds = el.getBoundingClientRect();
+        return drawer.scrollWidth <= drawer.clientWidth + 1 && bounds.left >= 0 && bounds.right <= window.innerWidth;
+      });
+      expect(fits).toBe(true);
+    }
+  } finally { await context.close(); }
+});
+
+test('Tiamat stern review shows the open canyon, twin wings and structural arch', async ({ page }) => {
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [], staff: [], voyageNumber: 8 });
+  await expect(page.locator('[data-mm-deck="11"]')).toHaveClass(/active/);
+  await page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
+    const ship = scene.getObjectByName('ship-renderer')!;
+    const centerZ = ship.position.z + 5.5;
+    camera.position.set(ship.position.x - 55, 19, centerZ + 3);
+    camera.lookAt(ship.position.x + 1, 5.5, centerZ);
+    (camera as THREE.OrthographicCamera).zoom = 3.2;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({ path: 'test-results/tiamat-stern.png' });
+});
+
+test('Tiamat twin stacks appear ahead of the stern split, follow cutaways and remain on the berthed flagship', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [], staff: [], voyageNumber: 8 });
+  const count = () => page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe?.scene.getObjectByName('ship-renderer');
+    if (!ship) return -1;
+    return ship.getObjectByName('tiamat-stacks')?.children.filter(child => child.name.startsWith('tiamat-stack-')).length ?? 0;
+  });
+  await expect.poll(count).toBe(2);
+  await page.screenshot({ path: 'test-results/tiamat-stacks-full.png' });
+  await page.locator('[data-mm-deck="10"]').click();
+  await expect.poll(count).toBe(0);
+  await page.locator('[data-mm-deck="11"]').click();
+  await expect.poll(count).toBe(2);
+  await page.reload();
+  await expect.poll(count).toBe(2);
+  await page.keyboard.press('v');
+  await page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
+    const funnels = scene.getObjectByName('ship-renderer')!.getObjectByName('tiamat-stacks')!;
+    const target = funnels.getWorldPosition(funnels.position.clone());
+    camera.position.set(target.x - 11, target.y + 9, target.z - 16);
+    camera.lookAt(target.x, target.y + 2.1, target.z);
+    (camera as THREE.OrthographicCamera).zoom = 7.5;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({ path: 'test-results/tiamat-stacks-close.png' });
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-purchase-vessel="coastal_bucket"]').click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(count).toBe(0);
+  expect(await page.evaluate(() => Boolean((window as ProbedWindow).__fleetProbe!.scene
+    .getObjectByName('berthed-ship-1')?.getObjectByName('tiamat-stacks')))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Tiamat reference bridge follows cutaways, reloads and fleet switching with working radar', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [], staff: [], voyageNumber: 8 });
+  const inspect = () => page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe?.scene.getObjectByName('ship-renderer');
+    const bridge = ship?.getObjectByName('tiamat-bridge');
+    return { visible: Boolean(bridge), radar: bridge?.getObjectByName('bridge-radar-rotor')?.rotation.y,
+      wings: Boolean(bridge?.getObjectByName('tiamat-bridge-port-wing') && bridge?.getObjectByName('tiamat-bridge-starboard-wing')),
+      stacks: Boolean(ship?.getObjectByName('tiamat-stacks')) };
+  });
+  await expect.poll(async () => (await inspect()).wings).toBe(true);
+  const initial = await inspect();
+  await expect.poll(async () => (await inspect()).radar).not.toBe(initial.radar);
+  await page.screenshot({ path: 'test-results/tiamat-bridge-full.png' });
+  await page.locator('[data-mm-deck="10"]').click();
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  await page.locator('[data-mm-deck="11"]').click();
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+  await page.reload();
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+  await page.keyboard.press('v');
+  await page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
+    const bridge = scene.getObjectByName('ship-renderer')!.getObjectByName('tiamat-bridge')!;
+    const target = bridge.getWorldPosition(bridge.position.clone());
+    camera.position.set(target.x + 14, target.y + 9, target.z - 17);
+    camera.lookAt(target.x, target.y + 0.6, target.z);
+    (camera as THREE.OrthographicCamera).zoom = 6.2;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({ path: 'test-results/tiamat-bridge-close.png' });
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-purchase-vessel="coastal_bucket"]').click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  expect(await page.evaluate(() => Boolean((window as ProbedWindow).__fleetProbe!.scene
+    .getObjectByName('berthed-ship-1')?.getObjectByName('tiamat-bridge')))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('an existing Tiamat extends on reload, preserves authored layout and supports building on the new middle deck', async ({ page }) => {
+  const oldSim: Record<string, unknown> = { ...simulation({ vesselClassId: 'tiamat', hullWidth: 50, hullHeight: 12, deckCount: 12,
+    rooms: [{ ...structuredClone(cabin), cleanliness: 100 }],
+    staff: [{ ...structuredClone(crew), activeRoomId: null }], voyageNumber: 8 }).exportSaveData(), hullWidth: 50 };
+  const walls: SavedWallSegment[] = [
+    { x: 49, y: 0, z: 0, edge: 1, style: 'slanted_tinted_glass', bowWindow: true },
+    { x: 34, y: 1, z: 11, edge: 0, style: 'glass' },
+  ];
+  await seedBrowser(page, oldSim, { sim: oldSim, walls,
+    shipLayouts: { 'ship-1': { walls, doors: [], stairs: [], activeDeck: 11 } } });
+  const extended = await saved(page);
+  expect(extended.sim.hullWidth).toBe(70);
+  expect(extended.sim.deckCount).toBe(12);
+  expect(extended.sim.rooms).toEqual(oldSim.rooms);
+  expect(extended.sim.staff).toEqual(oldSim.staff);
+  expect(extended.sim.funds).toBe(oldSim.funds);
+  expect(extended.walls).toEqual(expect.arrayContaining([{ ...walls[0], x: 69 }, walls[1]]));
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  const start = await projectActiveCell(page, 60, 1, 11), end = await projectActiveCell(page, 61, 2, 11);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await saved(page)).sim.rooms.length).toBe(2);
+  expect((await saved(page)).sim.rooms[1].cells).toEqual(expect.arrayContaining([
+    { x: 60, y: 1 }, { x: 60, y: 2 }, { x: 61, y: 1 }, { x: 61, y: 2 },
+  ]));
+  await page.keyboard.press('Escape');
+  await page.screenshot({ path: 'test-results/tiamat-longer.png' });
+  const beforeReload = await saved(page);
+  await page.reload();
+  await expect(page.locator('[data-mm-deck="11"]')).toHaveClass(/active/);
+  expect((await saved(page)).sim.rooms).toEqual(beforeReload.sim.rooms);
+  expect((await saved(page)).walls).toEqual(beforeReload.walls);
+  expect((await saved(page)).sim.hullWidth).toBe(70);
+});
 
 test('buying, building and selecting ships moves the camera and preserves layouts across reload', async ({ page }) => {
   const errors: string[] = [];
@@ -217,7 +568,7 @@ test('buying, building and selecting ships moves the camera and preserves layout
   const purchase = await saved(page);
   expect(purchase.walls.filter((wall) => wall.z === 1)).toEqual([]);
   expect(purchase.walls.filter((wall) => wall.z === 0 && wall.bowWindow)).toHaveLength(8);
-  expect(purchase.sim.funds).toBe(188_000);
+  expect(purchase.sim.funds).toBe(182_000);
   expect(purchase.sim.rooms).toEqual([]);
   expect(purchase.sim.inactiveShips[0].rooms).toEqual(original.sim.rooms);
   expect(purchase.sim.inactiveShips[0].staff).toEqual(original.sim.staff);
@@ -315,14 +666,14 @@ test('Starter Boats remain purchasable while owned and have separate icon select
   await page.locator('#top-btn-shipyard').click();
   const starter = page.locator('[data-purchase-vessel="coastal_bucket"]');
   await expect(starter).toBeEnabled();
-  await expect(starter).toContainText('$3,000');
+  await expect(starter).toContainText('$0');
   await starter.click();
   await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-select-ship]')).toHaveCount(2);
   await expect(starter).toBeEnabled();
   await starter.click();
   await expect(shipButton(page, 'ship-3')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(async () => (await saved(page)).sim.funds).toBe(194_000);
+  await expect.poll(async () => (await saved(page)).sim.funds).toBe(200_000);
   await expect(page.locator('[data-select-ship] svg use')).toHaveCount(3);
   await expect(shipButton(page, 'ship-3').locator('use')).toHaveAttribute('href', '/hud/icons.svg#boat-starter');
   await page.keyboard.press('Escape');
@@ -341,7 +692,7 @@ test('saved fleet boats remove factory top fronts while preserving lower glazing
   const lower = Array.from({ length: 8 }, (_, y) => ({
     x: 12, y, z: 0, edge: 1 as const, style: 'slanted_tinted_glass' as const, bowWindow: true,
   }));
-  const sharedLower = lower.map((wall) => ({ ...wall, x: 11 }));
+  const retainedLower = lower;
   const playerGlass = { x: 11, y: 0, z: 1, edge: 1 as const, style: 'tinted_glass' as const };
   const legacyWalls = [...lower, playerGlass, ...Array.from({ length: 7 }, (_, i) => ({
     x: 11, y: i + 1, z: 1, edge: 1 as const, style: 'tinted_glass' as const, bowWindow: true,
@@ -350,12 +701,12 @@ test('saved fleet boats remove factory top fronts while preserving lower glazing
     shipLayouts: { 'ship-1': { walls: legacyWalls, doors: [], stairs: [], activeDeck: 0 } },
   });
   const cleaned = await saved(page);
-  expect(cleaned.walls).toEqual([...sharedLower, playerGlass]);
-  expect((cleaned.shipLayouts['ship-1'] as { walls: SavedWallSegment[] }).walls).toEqual([...sharedLower, playerGlass]);
+  expect(cleaned.walls).toEqual([...retainedLower, playerGlass]);
+  expect((cleaned.shipLayouts['ship-1'] as { walls: SavedWallSegment[] }).walls).toEqual([...retainedLower, playerGlass]);
   await shipButton(page, 'ship-1').click();
   await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-1');
-  expect((await saved(page)).walls).toEqual([...sharedLower, playerGlass]);
+  expect((await saved(page)).walls).toEqual([...retainedLower, playerGlass]);
   await page.reload();
   await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
-  expect((await saved(page)).walls).toEqual([...sharedLower, playerGlass]);
+  expect((await saved(page)).walls).toEqual([...retainedLower, playerGlass]);
 });
