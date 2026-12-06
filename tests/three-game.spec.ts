@@ -733,6 +733,20 @@ test('voyages, crew, pause and return-to-dock remain playable', async ({ page })
   await expect(page.locator('#voyage-tracker')).toHaveCount(0);
 });
 
+test('F3 toggles the FPS perf overlay off by default', async ({ page }) => {
+  await seed(page, starterSave());
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  const overlay = page.locator('#perf-overlay');
+  await expect(overlay).toBeHidden();
+  await page.keyboard.press('F3');
+  await expect(overlay).toBeVisible();
+  await expect(overlay.locator('[data-perf="text"]')).toContainText('fps', { timeout: 2000 });
+  await expect(overlay.locator('[data-perf="text"]')).toContainText('draws');
+  await page.keyboard.press('F3');
+  await expect(overlay).toBeHidden();
+});
+
 test('hull expansion, upper decks, overlays, orbit, resize, and reset keep a single usable canvas', async ({ page }) => {
   await seed(page, starterSave());
   await page.goto('/');

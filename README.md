@@ -33,7 +33,7 @@
 - Tiamat's forward bridge has a curved wheelhouse with dark wraparound glazing, projecting wing cabins, a rounded white roof with inset panels, and animated radar and wind instruments. Its fixed footprint occupies the forward four top-deck columns; lower cutaways omit the bridge.
 - Responsive WebGL viewport: right-drag to pan, Alt + left-drag or middle-drag to orbit, scroll to zoom, and `V` to reset the view.
 - In drydock, room props face adjacent walls automatically (seeded per room/cell so layouts stay stable). Door-adjacent cells in multi-tile rooms stay clear; 1×1 rooms still decorate. `R` rotates fixed footprints (waterslide parks), dragged zone rectangles before release, and copied blueprints (including walls and doors) before pasting with `Ctrl+V` — it no longer spins freeform furniture.
-- Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, and `Esc` to cancel/select.
+- Keyboard shortcuts: `Q`/`E` or Page Down/Up for decks, `Space` to pause, `1`/`2` for speed, `O` for overlays, `F3` for the FPS/perf overlay, and `Esc` to cancel/select.
 - Hallway zones, drag-to-extend rooms, box-copy blueprints, branching upgrades, and the management HUD.
 - Decoupled pure-TypeScript game simulation (`src/sim/`):
   - **Build-the-boat-up progression:** start on a `10×6`, 1-deck *Coastal Bucket* and pay for Drydock hull stretches & upper decks
