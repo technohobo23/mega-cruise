@@ -165,10 +165,8 @@ test('show lounge stages one wall and seats fill the rest facing the stage', () 
   const seats = plan.filter((p) => p.variant === 'show_seats');
   expect(stages.length).toBeGreaterThanOrEqual(2);
   expect(seats.length).toBe(roomCells.length - stages.length);
-  // Chair mesh faces local +Z, so seat yaw is opposite the stage's wall-back yaw.
-  expect(new Set(seats.map((p) => p.rotation))).toEqual(
-    new Set(stages.map((p) => ((p.rotation + 2) % 4)))
-  );
+  // Seats share the stage wall-back yaw so local −Z (chair front) aims at the stage.
+  expect(new Set(seats.map((p) => p.rotation))).toEqual(new Set(stages.map((p) => p.rotation)));
 });
 
 test('show lounge wall-span prefers built walls and never the open side', () => {
@@ -187,9 +185,9 @@ test('show lounge wall-span prefers built walls and never the open side', () => 
   // Stage backs a real wall — never the open +Y edge (2).
   expect(stages.every((p) => p.rotation !== 2)).toBe(true);
   expect([0, 1, 3]).toContain(stages[0].rotation);
-  // Seats face the stage (chair +Z toward stage ⇒ yaw = stageWall + 2).
+  // Seats face the stage (local −Z toward stage wall / stage centroid).
   for (const seat of seats) {
-    expect(seat.rotation).toBe(((stages[0].rotation + 2) % 4));
+    expect(seat.rotation).toBe(stages[0].rotation);
   }
 });
 

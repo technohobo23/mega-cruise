@@ -450,12 +450,10 @@ function planShowLounge(
   for (const entry of indexRoom(roomCells, doorEdgesFor)) {
     if (!isDoorClear(entry, isSingle)) continue;
     if (taken.has(takenKey(entry.cell))) continue;
-    // Point seat cells at the stage. Same yaw as the stage wall would aim the chair
-    // mesh's open side at the open room edge (playtest), so invert by a half-turn.
-    const toward = stageTarget
+    // Chair mesh faces local −Z (same as directed backs). Aim −Z at the stage.
+    const rotation = stageTarget
       ? rotationFacingToward(entry.cell, stageTarget, stageWall)
       : stageWall as PlacementRotation;
-    const rotation = ((toward + 2) % 4) as PlacementRotation;
     placements.push({
       cell: entry.cell,
       cellIndex: entry.cellIndex,

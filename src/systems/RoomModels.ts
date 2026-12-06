@@ -181,9 +181,10 @@ export class RoomModels {
         cylinder(0, 0.51, 0, 0.07, 0.1, 0xcba45f, 0.4);
         a.sphere(g, 0, 0.61, 0, 0.09, 0xeec483);
         for (const px of [-0.17, 0.17]) cylinder(px, 0.48, 0, 0.13, 0.015, 0xffffff);
-        // Chairs face the table (backrests outward).
-        chair(0, -0.37, 0x3f7974);
-        chair(0, 0.37, 0x3f7974, Math.PI);
+        // Chair mesh: backrest at local +Z, sitter faces local −Z.
+        // −Z side of table → yaw π (face +Z); +Z side → yaw 0 (face −Z).
+        chair(0, -0.37, 0x3f7974, Math.PI);
+        chair(0, 0.37, 0x3f7974);
         plant(-0.36, -0.32);
         break;
       case 'blackjack':
