@@ -1,24 +1,30 @@
 import * as THREE from 'three';
 
-/** A long cruise-ship foredeck, measured forward from the rectangular build grid. */
-export const bowLength = (height: number): number => Math.max(7.4, height * 0.65);
+/** Tiamat's rounded foredeck, stepping back on the higher decks. */
+export const bowLength = (height: number, deck = 0): number =>
+  Math.max(7.4, height * 0.65) * (deck === 0 ? 1 : deck < 4 ? 0.72 : deck < 8 ? 0.4 : 0.16);
 export const HULL_WATERLINE_Y = -0.17;
 export const HULL_KEEL_Y = -1.05;
 export const HULL_BILGE_Y = -0.84;
 export const HULL_BILGE_BEAM = 0.76;
 
-/** Complete build grid inside an elongated, tapered foredeck and a rounded stern. Bow is +X. */
-export function shipOutline(width: number, height: number, pointedBow = true): THREE.Shape {
+/** The shared bow profile runs from the port side around the rounded stem to starboard. */
+export function appendBow(shape: THREE.Shape, width: number, height: number, deck = 0): void {
+  const top = -0.72, bottom = height - 0.28, center = (height - 1) / 2;
+  const foredeck = bowLength(height, deck);
+  shape.lineTo(width - 0.4, -top);
+  shape.bezierCurveTo(width + foredeck * 0.35, -top, width + foredeck, -center + height * 0.18, width + foredeck, -center);
+  shape.bezierCurveTo(width + foredeck, -center - height * 0.18, width + foredeck * 0.35, -bottom, width - 0.4, -bottom);
+}
+
+/** Smaller ships keep the rounded bow on Deck 0 and their original flat upper fronts. */
+export function shipOutline(width: number, height: number, deck = 0): THREE.Shape {
   const shape = new THREE.Shape();
   const top = -0.72, bottom = height - 0.28, center = (height - 1) / 2;
   shape.moveTo(-0.6, -top);
-  if (pointedBow) {
-    const length = bowLength(height);
-    shape.lineTo(width - 0.4, -top);
-    shape.bezierCurveTo(width + length * 0.12, -top, width + length * 0.66, -center + height * 0.12, width + length, -center);
-    shape.bezierCurveTo(width + length * 0.66, -center - height * 0.12, width + length * 0.12, -bottom, width - 0.4, -bottom);
+  if (deck === 0) {
+    appendBow(shape, width, height);
   } else {
-    // Keep the radius within the side overhang so every front build cell still fits.
     const front = width - 0.5, radius = 0.22;
     shape.lineTo(front - radius, -top);
     shape.quadraticCurveTo(front, -top, front, -top - radius);

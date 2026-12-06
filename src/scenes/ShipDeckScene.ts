@@ -809,7 +809,7 @@ export class ShipDeckScene {
       this.wallPreviewEnd.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y));
+    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
   }
 
   private readonly onPointerDown = (pointer: GridPointer): void => {
@@ -1245,7 +1245,8 @@ export class ShipDeckScene {
     const snap = this.sim.getSnapshot();
 
     // Preflight: don't spend money or place half a blueprint.
-    if ([...clip.walls, ...clip.doors].some(c => !this.deckManager.isBuildableCell(anchor.x + c.dx, anchor.y + c.dy, z))) {
+    if ([...clip.walls, ...clip.doors].some(c => !this.deckManager.isBuildableCell(anchor.x + c.dx, anchor.y + c.dy, z) ||
+      this.deckManager.isStructureCell(anchor.x + c.dx, anchor.y + c.dy, z))) {
       this.hud.showToast('The blueprint must stay on buildable deck. Keep the stern canyon open.', 'err');
       return;
     }
@@ -1360,7 +1361,7 @@ export class ShipDeckScene {
       end.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y));
+    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
     if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
       this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);
@@ -1392,7 +1393,7 @@ export class ShipDeckScene {
     const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
     const cell = GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
-    if (!cell || !this.deckManager.isBuildableCell(cell.x, cell.y)) {
+    if (!cell || !this.deckManager.isBuildableCell(cell.x, cell.y) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }

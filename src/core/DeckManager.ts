@@ -4,7 +4,7 @@
 
 import { RoomType, roomFloorColor } from '@/config/rooms';
 import type { VesselClassId } from '@/sim/types';
-import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckColumnOffsetX, deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
@@ -104,6 +104,10 @@ export class DeckManager {
 
   isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
     return isVesselDeckCell(this.vesselClassId, this.getWidth(z), this.getHeight(), this.getDeckCount(), x, y, z);
+  }
+
+  isStructureCell(x: number, y: number, z = this.activeDeck): boolean {
+    return isVesselStructureCell(this.vesselClassId, this.getDeckCount(), x, y, z, this.getWidth(z));
   }
 
   getDeckCount(): number {
@@ -469,7 +473,7 @@ export class DeckManager {
 
   validateRoomRect(rect: GridRect, z = this.activeDeck): RoomValidation {
     for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
-      if (!this.isBuildableCell(x, y, z)) return { ok: false, reason: 'footprint' };
+      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return { ok: false, reason: 'footprint' };
     }
     if (this.hasInteriorWallInRect(rect, z)) return { ok: false, reason: 'wall' };
     if (this.hasRoomOverlapInRect(rect, z)) return { ok: false, reason: 'overlap' };
@@ -559,7 +563,7 @@ export class DeckManager {
   ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
     if (!this.isBuildableCell(x, y, z)) return null;
     const plan = this.stairPlacementPlan(mode, x, y, z);
-    return plan?.every(c => this.isBuildableCell(c.x, c.y, c.z)) ? plan : null;
+    return plan?.every(c => this.isBuildableCell(c.x, c.y, c.z) && !this.isStructureCell(c.x, c.y, c.z)) ? plan : null;
   }
 
   private stairPlacementPlan(
@@ -639,7 +643,7 @@ export class DeckManager {
     const reachableHallwayKeys = new Set<string>();
     const queue: { x: number; y: number }[] = [];
     const seed = (x: number, y: number) => {
-      if (!this.isBuildableCell(x, y, z)) return;
+      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
       const key = `${x},${y}`;
       if (!isWalkable(key) || reachableHallwayKeys.has(key)) return;
       reachableHallwayKeys.add(key);
@@ -665,7 +669,7 @@ export class DeckManager {
       for (const d of dirs) {
         const nx = cur.x + d.dx;
         const ny = cur.y + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z)) continue;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
         if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
         const nk = `${nx},${ny}`;
         if (!isWalkable(nk) || reachableHallwayKeys.has(nk)) continue;
@@ -717,7 +721,8 @@ export class DeckManager {
     const startY = clamp(Math.round(sy), 0, height - 1);
     const goalX = clamp(Math.round(tx), 0, width - 1);
     const goalY = clamp(Math.round(ty), 0, height - 1);
-    if (!this.isBuildableCell(startX, startY, z) || !this.isBuildableCell(goalX, goalY, z)) return [];
+    if (!this.isBuildableCell(startX, startY, z) || !this.isBuildableCell(goalX, goalY, z) ||
+      this.isStructureCell(startX, startY, z) || this.isStructureCell(goalX, goalY, z)) return [];
     if (startX === goalX && startY === goalY) return [{ x: goalX, y: goalY }];
 
     const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
@@ -747,7 +752,7 @@ export class DeckManager {
       for (const d of dirs) {
         const nx = cx + d.dx;
         const ny = cy + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z)) continue;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
         if (this.hasWall(cx, cy, d.edge, z)) continue;
         if (blockedCells?.has(`${nx},${ny}`)) continue;
         const nIdx = ny * width + nx;

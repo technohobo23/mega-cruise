@@ -16,6 +16,8 @@ import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
 import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
 import { buildTiamatStern, tiamatDeckOutline } from '@/systems/TiamatStructure';
+import { buildTiamatStacks } from '@/systems/TiamatStacks';
+import { buildTiamatBridge } from '@/systems/TiamatBridge';
 import { isVesselDeckCell } from '@/sim/VesselDecks';
 
 export type EdgeCell = WallSegment;
@@ -251,7 +253,7 @@ export class ShipRenderer {
     const activeDeck = deckManager.getActiveDeck();
     const a = this.assets;
     a.clear(this.hull);
-    const outline = (z: number) => this.tiamat ? tiamatDeckOutline(width, height, z) : shipOutline(deckManager.getWidth(z), height, z === 0);
+    const outline = (z: number) => this.tiamat ? tiamatDeckOutline(width, height, z) : shipOutline(deckManager.getWidth(z), height, z);
     const shape = outline(0);
     const underwater = new THREE.Mesh(underwaterHullGeometry(width, height, shape, baseOffset), a.material(0xa54332, 0.08, 0.65));
     underwater.name = 'red-underwater-hull';
@@ -281,8 +283,10 @@ export class ShipRenderer {
     }
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
     const center = (height - 1) / 2;
-    if (!this.tiamat && activeDeck === deckManager.getDeckCount() - 1) {
-      if (hasForwardBridge(this.vesselClassId)) {
+    if (activeDeck === deckManager.getDeckCount() - 1) {
+      if (this.tiamat) {
+        buildTiamatBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
+      } else if (hasForwardBridge(this.vesselClassId)) {
         buildForwardBridge(this.hull, a, deckManager.getWidth(activeDeck), height, deckManager.getDeckCount());
       } else {
         buildSternBridge(this.hull, a, height, deckManager.getDeckCount());
@@ -303,6 +307,9 @@ export class ShipRenderer {
       glass.rotation.x = Math.PI / 2;
     }
     if (this.tiamat) buildTiamatStern(this.hull, a, height, activeDeck);
+    if (this.tiamat && activeDeck === deckManager.getDeckCount() - 1) {
+      buildTiamatStacks(this.hull, a, height, deckManager.getDeckCount());
+    }
     a.batch(this.hull);
     const name = a.label(this.tiamat ? 'TIAMAT' : 'MEGA CRUISE', '#fff3ce', this.tiamat ? 3.2 : 2.1, true);
     name.position.set(width * 0.44, 0.34, height - 0.05);

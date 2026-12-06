@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { bowLength } from '@/systems/ShipHull';
+import { appendBow, bowLength } from '@/systems/ShipHull';
 import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
 import { TIAMAT_STERN } from '@/sim/VesselDecks';
 import { tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
@@ -7,16 +7,13 @@ import { tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
 /** Structural envelope only. Attractions and the upper-deck landmarks are added separately. */
 export function tiamatDeckOutline(width: number, height: number, deck: number): THREE.Shape {
   const shape = new THREE.Shape();
-  const top = -0.72, bottom = height - 0.28, center = (height - 1) / 2;
+  const top = -0.72, bottom = height - 0.28;
   // Extend the grid across the existing apron without moving or reshaping the hull.
   const shift = tiamatSternRows(deck);
   width += shift;
   const { x: stern, radius } = tiamatSternProfile(height, deck);
-  const foredeck = bowLength(height) * (deck === 0 ? 1 : deck < 4 ? 0.72 : deck < 8 ? 0.4 : 0.16);
   shape.moveTo(stern + radius, -top);
-  shape.lineTo(width - 0.4, -top);
-  shape.bezierCurveTo(width + foredeck * 0.35, -top, width + foredeck, -center + height * 0.18, width + foredeck, -center);
-  shape.bezierCurveTo(width + foredeck, -center - height * 0.18, width + foredeck * 0.35, -bottom, width - 0.4, -bottom);
+  appendBow(shape, width, height, deck);
   shape.lineTo(stern + radius, -bottom);
   shape.quadraticCurveTo(stern, -bottom, stern, -bottom + radius);
   if (deck >= TIAMAT_STERN.canyonStartDeck) {

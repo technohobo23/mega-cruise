@@ -10,6 +10,10 @@ export const TIAMAT_STERN_VERSION = 1;
 /** Solid lower stern and the open canyon between the upper accommodation wings. */
 export const TIAMAT_STERN = { promenadeDeck: 2, canyonStartDeck: 3, canyonLength: 14, wingWidth: 4,
   depth: 7.4, setback: 0.08 };
+/** Fixed funnel island on the top deck, immediately forward of the canyon. */
+export const TIAMAT_STACKS = { centerX: TIAMAT_STERN.canyonLength + 4.2,
+  minX: 15, maxX: 21, minY: 1, maxY: 10 };
+export const TIAMAT_BRIDGE = { aftColumns: 4 };
 
 /** Whole columns fitting between the original grid and the existing stern fascia. */
 export const tiamatSternRows = (z: number): number =>

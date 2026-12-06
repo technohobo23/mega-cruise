@@ -16,6 +16,8 @@ import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { RoomModels } from '@/systems/RoomModels';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomTypeId } from '@/sim/types';
+import { tiamatDeckOutline } from '@/systems/TiamatStructure';
+import { tiamatSternRows } from '@/sim/DeckLayout';
 
 test('adding decks grows each lower deck by one stern row and preserves authored cells', () => {
   const deck = new DeckManager(10, 6, 1);
@@ -306,13 +308,13 @@ test('glass stops at the marked low height, preserves its slope, and has no inte
       expect(tip.x).toBeCloseTo(width + bowLength(vessel.maxHeight));
       expect(tip.y).toBeCloseTo(-(vessel.maxHeight - 1) / 2);
       const nearTip = points.filter((p) => p.x > tip.x - 0.2);
-      expect(Math.max(...nearTip.map(p => p.y)) - Math.min(...nearTip.map(p => p.y))).toBeLessThan(0.6);
+      expect(Math.max(...nearTip.map(p => p.y)) - Math.min(...nearTip.map(p => p.y))).toBeLessThan(vessel.maxHeight * 0.3);
       expect(tip.x).toBeLessThan(createDrydockLayout(width, vessel.maxHeight).right - 2);
     }
   } finally { panels.dispose(); assets.dispose(); }
 });
 
-test('the long bow retains a broad foredeck beyond the previous tip and tapers gradually to its stem', () => {
+test('the rounded bow retains a broad foredeck and narrows smoothly into its stem', () => {
   const width = 10, height = 6;
   const outline = shipOutline(width, height).getPoints(256);
   const breadth = (x: number) => {
@@ -328,7 +330,39 @@ test('the long bow retains a broad foredeck beyond the previous tip and tapers g
   expect(breadth(width + 3.15)).toBeGreaterThan(height * 0.5);
   expect(breadth(width + 2)).toBeGreaterThan(breadth(width + 4));
   expect(breadth(width + 4)).toBeGreaterThan(breadth(width + 6));
-  expect(breadth(width + 7.2)).toBeLessThan(0.3);
+  expect(breadth(width + 7.2)).toBeLessThan(height * 0.3);
+  expect(breadth(width + 7.2)).toBeGreaterThan(0.6); // Full rounded stem, as on Tiamat.
+});
+
+test('smaller ships share only Tiamat bottom bows and retain flat upper fronts at every hull size', () => {
+  for (const vessel of Object.values(VESSEL_CLASSES).filter(v => v.id !== 'tiamat')) {
+    for (const [width, height] of [[vessel.baseWidth, vessel.baseHeight], [vessel.maxWidth, vessel.maxHeight]]) {
+      for (let count = vessel.baseDecks; count <= vessel.maxDecks; count++) {
+        const deck = new DeckManager(width, height, count, vessel.id);
+        const baseTip = deck.getWidth(0) + bowLength(height);
+        for (let z = 0; z < count; z++) {
+          const shape = shipOutline(deck.getWidth(z), height, z);
+          const reference = tiamatDeckOutline(deck.getWidth(z), height, z);
+          if (z === 0) {
+            for (const index of [1, 2]) {
+              const bow = shape.curves[index].getPoints(64), expected = reference.curves[index].getPoints(64);
+              expect(bow).toHaveLength(expected.length);
+              bow.forEach((p, i) => {
+                expect(p.x).toBeCloseTo(expected[i].x - tiamatSternRows(z), 10);
+                expect(p.y).toBeCloseTo(expected[i].y, 10);
+              });
+            }
+          }
+          const points = shape.getPoints(64);
+          expect(Math.max(...points.map(p => p.x))).toBeCloseTo(deck.getWidth(z) + (z === 0 ? bowLength(height) : -0.5));
+          expect(Math.max(...reference.getPoints(64).map(p => p.x)) - tiamatSternRows(z))
+            .toBeCloseTo(deck.getWidth(z) + bowLength(height, z));
+          expect(Math.max(...points.map(p => p.x + deckOffsetX(z)))).toBeLessThanOrEqual(baseTip);
+          expect(Math.min(...points.map(p => p.x))).toBeCloseTo(-1.85);
+        }
+      }
+    }
+  }
 });
 
 test('slanted glass runs keep cropped transparent end pieces only at exposed ends', () => {
@@ -446,7 +480,7 @@ test('rounded upper front corners retain every usable front corner tile', () => 
   try {
     for (const vessel of Object.values(VESSEL_CLASSES)) {
       const width = vessel.baseWidth, height = vessel.baseHeight;
-      const geometry = new THREE.ShapeGeometry(shipOutline(width, height, false), 64);
+      const geometry = new THREE.ShapeGeometry(shipOutline(width, height, 1), 64);
       const mesh = new THREE.Mesh(geometry, material);
       const contains = (x: number, y: number) => new THREE.Raycaster(
         new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1), 0, 2).intersectObject(mesh).length > 0;

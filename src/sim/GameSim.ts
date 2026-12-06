@@ -1,6 +1,6 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
-import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
+import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -21,7 +21,7 @@ import { EVENT_CATALOG } from '@/sim/data/events';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
-import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -1123,6 +1123,12 @@ export class GameSim {
 
   /** Shared by construction, blueprint preflight and placement previews. */
   getRoomPlacementError(typeId: RoomTypeId, cells: readonly { x: number; y: number }[], z: number, rotation: PlacementRotation = 0): string | null {
+    if (cells.some(c => isVesselStructureCell(this.vesselClassId, this.deckCount, c.x, c.y, z, this.getDeckWidth(z)))) {
+      if (cells.some(c => c.x >= this.getDeckWidth(z) - TIAMAT_BRIDGE.aftColumns)) {
+        return 'The forward bridge is fixed ship structure. Build behind it or on a lower deck.';
+      }
+      return 'The twin funnel platform is fixed ship structure. Build around it or on a lower deck.';
+    }
     if (cells.some(c => !isVesselDeckCell(this.vesselClassId, this.getDeckWidth(z), this.hullHeight, this.deckCount, c.x, c.y, z))) {
       return this.vesselClassId === 'tiamat' ? 'Keep the stern canyon open. Build on the deck wings or the lower aft promenade.' : 'The room must fit entirely on the deck.';
     }

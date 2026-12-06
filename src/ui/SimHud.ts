@@ -38,7 +38,7 @@ import {
   VoyageSummary,
 } from '@/sim/types';
 import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction';
-import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
@@ -1085,6 +1085,7 @@ export class SimHud {
           fill = `#${st.color.toString(16).padStart(6, '0')}`;
         }
 
+        if (isVesselStructureCell(snap.vesselClassId, deck.deckCount, x, y, deck.activeDeck, deck.width)) fill = '#63b5d3';
         rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}" stroke="#073449" stroke-width="0.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
       }
     }

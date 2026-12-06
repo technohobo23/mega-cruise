@@ -431,6 +431,92 @@ test('Tiamat stern review shows the open canyon, twin wings and structural arch'
   await page.screenshot({ path: 'test-results/tiamat-stern.png' });
 });
 
+test('Tiamat twin stacks appear ahead of the stern split, follow cutaways and remain on the berthed flagship', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [], staff: [], voyageNumber: 8 });
+  const count = () => page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe?.scene.getObjectByName('ship-renderer');
+    if (!ship) return -1;
+    return ship.getObjectByName('tiamat-stacks')?.children.filter(child => child.name.startsWith('tiamat-stack-')).length ?? 0;
+  });
+  await expect.poll(count).toBe(2);
+  await page.screenshot({ path: 'test-results/tiamat-stacks-full.png' });
+  await page.locator('[data-mm-deck="10"]').click();
+  await expect.poll(count).toBe(0);
+  await page.locator('[data-mm-deck="11"]').click();
+  await expect.poll(count).toBe(2);
+  await page.reload();
+  await expect.poll(count).toBe(2);
+  await page.keyboard.press('v');
+  await page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
+    const funnels = scene.getObjectByName('ship-renderer')!.getObjectByName('tiamat-stacks')!;
+    const target = funnels.getWorldPosition(funnels.position.clone());
+    camera.position.set(target.x - 11, target.y + 9, target.z - 16);
+    camera.lookAt(target.x, target.y + 2.1, target.z);
+    (camera as THREE.OrthographicCamera).zoom = 7.5;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({ path: 'test-results/tiamat-stacks-close.png' });
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-purchase-vessel="coastal_bucket"]').click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(count).toBe(0);
+  expect(await page.evaluate(() => Boolean((window as ProbedWindow).__fleetProbe!.scene
+    .getObjectByName('berthed-ship-1')?.getObjectByName('tiamat-stacks')))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Tiamat reference bridge follows cutaways, reloads and fleet switching with working radar', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [], staff: [], voyageNumber: 8 });
+  const inspect = () => page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe?.scene.getObjectByName('ship-renderer');
+    const bridge = ship?.getObjectByName('tiamat-bridge');
+    return { visible: Boolean(bridge), radar: bridge?.getObjectByName('bridge-radar-rotor')?.rotation.y,
+      wings: Boolean(bridge?.getObjectByName('tiamat-bridge-port-wing') && bridge?.getObjectByName('tiamat-bridge-starboard-wing')),
+      stacks: Boolean(ship?.getObjectByName('tiamat-stacks')) };
+  });
+  await expect.poll(async () => (await inspect()).wings).toBe(true);
+  const initial = await inspect();
+  await expect.poll(async () => (await inspect()).radar).not.toBe(initial.radar);
+  await page.screenshot({ path: 'test-results/tiamat-bridge-full.png' });
+  await page.locator('[data-mm-deck="10"]').click();
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  await page.locator('[data-mm-deck="11"]').click();
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+  await page.reload();
+  await expect.poll(async () => (await inspect()).visible).toBe(true);
+  await page.keyboard.press('v');
+  await page.evaluate(() => {
+    const { scene, camera } = (window as ProbedWindow).__fleetProbe!;
+    const bridge = scene.getObjectByName('ship-renderer')!.getObjectByName('tiamat-bridge')!;
+    const target = bridge.getWorldPosition(bridge.position.clone());
+    camera.position.set(target.x + 14, target.y + 9, target.z - 17);
+    camera.lookAt(target.x, target.y + 0.6, target.z);
+    (camera as THREE.OrthographicCamera).zoom = 6.2;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+  });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.screenshot({ path: 'test-results/tiamat-bridge-close.png' });
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-purchase-vessel="coastal_bucket"]').click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await inspect()).visible).toBe(false);
+  expect(await page.evaluate(() => Boolean((window as ProbedWindow).__fleetProbe!.scene
+    .getObjectByName('berthed-ship-1')?.getObjectByName('tiamat-bridge')))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('an existing Tiamat extends on reload, preserves authored layout and supports building on the new middle deck', async ({ page }) => {
   const oldSim: Record<string, unknown> = { ...simulation({ vesselClassId: 'tiamat', hullWidth: 50, hullHeight: 12, deckCount: 12,
     rooms: [{ ...structuredClone(cabin), cleanliness: 100 }],

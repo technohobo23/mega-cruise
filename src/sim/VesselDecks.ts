@@ -1,7 +1,13 @@
 import type { VesselClassId } from '@/sim/types';
-import { TIAMAT_STERN, tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
+import { TIAMAT_BRIDGE, TIAMAT_STACKS, TIAMAT_STERN, tiamatSternProfile, tiamatSternRows } from '@/sim/DeckLayout';
 
 export { TIAMAT_STERN } from '@/sim/DeckLayout';
+
+export function isVesselStructureCell(vessel: VesselClassId, decks: number, x: number, y: number, z: number, width: number): boolean {
+  return vessel === 'tiamat' && z === decks - 1 && (
+    (x >= width - TIAMAT_BRIDGE.aftColumns && x < width) ||
+    (x >= TIAMAT_STACKS.minX && x <= TIAMAT_STACKS.maxX && y >= TIAMAT_STACKS.minY && y <= TIAMAT_STACKS.maxY));
+}
 
 export function isVesselDeckCell(vessel: VesselClassId, width: number, height: number, decks: number,
   x: number, y: number, z: number): boolean {
