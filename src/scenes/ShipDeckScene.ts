@@ -210,6 +210,11 @@ export class ShipDeckScene {
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
       onPasteRoom: () => this.pasteClipboard(),
+      getShowAllCeilings: () => this.renderer.getShowAllCeilings(),
+      onToggleShowAllCeilings: () => {
+        this.renderer.setShowAllCeilings(!this.renderer.getShowAllCeilings());
+        this.hud.forceRefresh();
+      },
     });
 
 
@@ -623,6 +628,8 @@ export class ShipDeckScene {
     const snap = this.sim.getSnapshot();
     this.syncDeckManagerRoomTypes(snap.rooms);
     this.renderer.redrawRooms(this.deckManager, snap);
+    // Walls/doors gate enclosure — refresh ceilings whenever room meshes rebuild.
+    this.renderer.redrawCeilings(this.deckManager, snap);
     this.refreshRoomLabelFocus();
   }
 

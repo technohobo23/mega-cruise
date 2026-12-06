@@ -6,7 +6,7 @@ import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot, 
 import { DeckMaterials } from '@/systems/DeckMaterials';
 import { RoomModels } from '@/systems/RoomModels';
 import { CABIN_PALETTES, isCabinType } from '@/systems/CabinMaterials';
-import { DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_CLEAR_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PanelEnds, slantedPanelEnds, WallPanels } from '@/systems/WallPanels';
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
@@ -47,6 +47,7 @@ export class ShipRenderer {
   private floors = new THREE.Group();
   private gangway = new THREE.Group();
   private rooms = new THREE.Group();
+  private ceilings = new THREE.Group();
   private walls = new THREE.Group();
   private overlays = new THREE.Group();
   private labels = new THREE.Group();
@@ -62,6 +63,7 @@ export class ShipRenderer {
   /** Bound memory while retaining the most recently visited hull cutaways. */
   private readonly hullViews = new Map<number, THREE.Group>();
   private roomSignature = '';
+  private ceilingSignature = '';
   private labelSignature = '';
   private floorGeometry = new THREE.PlaneGeometry(1, 1);
   private transparentMaterials = new Map<string, THREE.MeshBasicMaterial>();
@@ -71,6 +73,8 @@ export class ShipRenderer {
   private activeGlazing: EdgeCell[] = [];
   private activeRooms: RoomInstance[] = [];
   private activeDeck = 0;
+  /** When true, also roof enclosed rooms on the viewed deck (default: only lower decks). */
+  private showAllCeilings = false;
   private tiamat = false;
   private vesselClassId: VesselClassId = 'coastal_bucket';
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
@@ -87,13 +91,25 @@ export class ShipRenderer {
     this.hull.name = 'ship-hull';
     this.floors.name = 'ship-floors';
     this.rooms.name = 'ship-rooms';
+    this.ceilings.name = 'ship-ceilings';
     this.walls.name = 'ship-walls';
     // Furnishings and editor overlays are hidden beneath the deck from a water reflection.
-    for (const group of [this.rooms, this.labels, this.overlays, this.preview, this.selection, this.gangway]) {
+    for (const group of [this.rooms, this.ceilings, this.labels, this.overlays, this.preview, this.selection, this.gangway]) {
       group.userData.oceanCapture = false;
     }
-    this.root.add(this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway);
+    this.root.add(this.hull, this.floors, this.rooms, this.ceilings, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway);
     scene.add(this.root);
+  }
+
+  /** Settings toggle: roof enclosed rooms on the viewed deck as well as lower decks. */
+  setShowAllCeilings(show: boolean): void {
+    if (this.showAllCeilings === show) return;
+    this.showAllCeilings = show;
+    this.showCeilingDecks(this.activeDeck);
+  }
+
+  getShowAllCeilings(): boolean {
+    return this.showAllCeilings;
   }
 
   redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'>): void {
@@ -105,6 +121,7 @@ export class ShipRenderer {
     this.prepareHullView(deck);
     this.buildFloor(deck);
     this.redrawRooms(deck, snap);
+    this.redrawCeilings(deck, snap);
     this.redrawWalls(deck);
     this.gangway.visible = !this.exteriorOnly && deck.getActiveDeck() === 0 && snap.phase === 'drydock';
   }
@@ -112,7 +129,7 @@ export class ShipRenderer {
   private bindDeckQueries(deck: DeckManager): void {
     if (this.boundDeck !== deck) {
       this.boundDeck = deck;
-      this.structureSignature = this.floorSignature = this.wallsSignature = this.roomSignature = '';
+      this.structureSignature = this.floorSignature = this.wallsSignature = this.roomSignature = this.ceilingSignature = '';
     }
     this.hasDoor = (x, y, edge, z) => deck.hasDoor(x, y, edge, z);
     this.hasWall = (x, y, edge, z) => deck.hasWall(x, y, edge, z);
@@ -128,7 +145,7 @@ export class ShipRenderer {
     if (signature !== this.structureSignature) {
       this.clearHullViews();
       this.structureSignature = signature;
-      this.floorSignature = this.wallsSignature = this.roomSignature = this.labelSignature = '';
+      this.floorSignature = this.wallsSignature = this.roomSignature = this.ceilingSignature = this.labelSignature = '';
     }
     const level = deck.getActiveDeck();
     let view = this.hullViews.get(level);
@@ -152,6 +169,17 @@ export class ShipRenderer {
 
   private showDecks(group: THREE.Group, active: number): void {
     for (const child of group.children) child.visible = Number(child.userData.deck ?? 0) <= active;
+  }
+
+  /**
+   * Default: ceilings only on decks below the cutaway (hide rake gaps).
+   * Toggle: also roof enclosed rooms on the viewed deck.
+   */
+  private showCeilingDecks(active: number): void {
+    for (const child of this.ceilings.children) {
+      const z = Number(child.userData.deck ?? 0);
+      child.visible = this.showAllCeilings ? z <= active : z < active;
+    }
   }
 
   redrawRooms(deck: DeckManager, snap: Pick<SimSnapshot, 'rooms'>): void {
@@ -225,6 +253,53 @@ export class ShipRenderer {
     for (const parent of deckGroups.values()) this.assets.batch(parent);
     for (const { parent, type, cells } of tiles.values()) if (type !== 'swimming_pool') this.addTiles(parent, cells, this.materials.room(type), 0.018);
     this.showDecks(this.rooms, this.activeDeck);
+  }
+
+  /**
+   * Simple plaster plates over fully enclosed rooms. Open-air zones stay uncapped.
+   * Deck rake leaves half-cell cutouts on lower decks; ceilings fill those gaps.
+   */
+  redrawCeilings(deck: DeckManager, snap: Pick<SimSnapshot, 'rooms'>): void {
+    this.activeDeck = deck.getActiveDeck();
+    if (this.exteriorOnly) {
+      this.assets.clear(this.ceilings);
+      this.ceilingSignature = '';
+      return;
+    }
+    const rooms = snap.rooms;
+    const doorSig = deck.exportAllDoors()
+      .map((door) => `${door.z},${door.x},${door.y},${door.edge}`)
+      .sort()
+      .join(';');
+    const wallSig = deck.exportAllWalls()
+      .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge}`)
+      .sort()
+      .join(';');
+    const signature = `${doorSig}|${wallSig}|` + rooms.map((r) =>
+      `${r.id}:${r.z}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`
+    ).join(';');
+    if (signature === this.ceilingSignature) {
+      this.showCeilingDecks(this.activeDeck);
+      return;
+    }
+    this.ceilingSignature = signature;
+    this.assets.clear(this.ceilings);
+    const deckGroups = new Map<number, THREE.Group>();
+    const ceilingY = DECK_CLEAR_HEIGHT - 0.02;
+    for (const room of rooms) {
+      if (!deck.isRoomEnclosed(room.cells, room.z)) continue;
+      let parent = deckGroups.get(room.z);
+      if (!parent) {
+        parent = new THREE.Group();
+        parent.name = `deck-ceilings-${room.z}`;
+        parent.userData.deck = room.z;
+        parent.position.set(deckOffsetX(room.z, this.vesselClassId), deckElevation(room.z), 0);
+        this.ceilings.add(parent);
+        deckGroups.set(room.z, parent);
+      }
+      this.addTiles(parent, room.cells, this.materials.ceiling, ceilingY);
+    }
+    this.showCeilingDecks(this.activeDeck);
   }
 
   /**
@@ -692,7 +767,7 @@ export class ShipRenderer {
 
   dispose(): void {
     this.clearHullViews();
-    [this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway].forEach((group) => this.assets.clear(group));
+    [this.hull, this.floors, this.rooms, this.ceilings, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway].forEach((group) => this.assets.clear(group));
     this.root.removeFromParent();
     this.materials.dispose();
     this.panels.dispose();
