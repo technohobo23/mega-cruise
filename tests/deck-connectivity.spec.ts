@@ -42,27 +42,76 @@ test('walls, doors and room edits immediately update cached connectivity', () =>
   expect(deck.computeHallwayConnectivity(rooms).disconnectedRoomIds).toEqual(['cabin']);
 });
 
-test('stairs, footprint, vessel and layout import invalidate corridor graphs', () => {
+test('player stairs link decks from the gangway; empty mid-bow is not a stair shaft', () => {
   const deck = new DeckManager(10, 6, 2);
-  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(2, 2, edge, 1);
-  const reachable = () => deck.computeHallwayConnectivity([], 1).reachableHallwayKeys;
-  expect(reachable().has('2,2')).toBe(false);
-  deck.setStair(2, 2, 'column', 1);
-  expect(reachable().has('2,2')).toBe(true);
+  const reachable = (z: number) => deck.computeHallwayConnectivity([], z).reachableHallwayKeys;
+  const ship = () => deck.computeShipAccessConnectivity([]);
+
+  // Upper deck has no invisible gangway seed — unreachable until stairs link down.
+  expect(reachable(1).size).toBe(0);
+  expect(ship().stairsConnectAllDecks).toBe(false);
+  expect(ship().unreachableDeckZs).toEqual([1]);
+
+  // Stair only on the upper deck cannot climb from the gangway.
+  deck.setStair(2, 2, 'down', 1);
+  expect(ship().stairsConnectAllDecks).toBe(false);
+  expect(reachable(1).size).toBe(0);
+
+  // Paired up/down stairs open an unobstructed path from D0 → D1.
+  deck.setStair(2, 2, 'up', 0);
+  expect(ship().stairsConnectAllDecks).toBe(true);
+  expect(reachable(1).has('2,2')).toBe(true);
+  expect(reachable(0).has('2,2')).toBe(true);
+
+  // Walling off the stair from the gangway on D0 blocks vertical access.
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(2, 2, edge, 0);
+  expect(ship().stairsConnectAllDecks).toBe(false);
+  expect(reachable(1).size).toBe(0);
+
+  // Remove the bulkheads (clearAllWallsAndDoors also wipes stairs).
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(2, 2, edge, 0);
+  expect(ship().stairsConnectAllDecks).toBe(true);
+
+  deck.clearStair(2, 2, 0);
   deck.clearStair(2, 2, 1);
+  expect(ship().stairsConnectAllDecks).toBe(false);
+
+  // Column through both decks also links.
+  deck.setStair(4, 1, 'column', 0);
+  deck.setStair(4, 1, 'column', 1);
+  expect(ship().stairsConnectAllDecks).toBe(true);
+  expect(reachable(1).has('4,1')).toBe(true);
+});
+
+test('footprint, vessel and layout import invalidate corridor graphs', () => {
+  const deck = new DeckManager(10, 6, 2);
+  deck.setStair(2, 2, 'column', 0);
+  deck.setStair(2, 2, 'column', 1);
+  const reachable = () => deck.computeHallwayConnectivity([], 1).reachableHallwayKeys;
+  expect(reachable().has('2,2')).toBe(true);
+
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(2, 2, edge, 0);
   expect(reachable().has('2,2')).toBe(false);
-  deck.clearAllWallsAndDoors();
+
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(2, 2, edge, 0);
   expect(reachable().has('2,2')).toBe(true);
   expect(reachable().has('11,2')).toBe(false);
   deck.resizeFootprint(12, 6);
   expect(reachable().has('11,2')).toBe(true);
-  deck.importAllWalls(10, 6, 2, [0, 1, 2, 3].map(edge => ({ x: 2, y: 2, z: 1, edge: edge as WallEdge })));
-  expect(reachable().has('2,2')).toBe(false);
-  expect(reachable().has('11,2')).toBe(false);
+
+  deck.importAllWalls(10, 6, 2, []);
+  // Import wipes stairs — upper deck is unreachable again (no gangway-as-stairs).
+  expect(deck.computeShipAccessConnectivity([]).stairsConnectAllDecks).toBe(false);
+  expect(reachable().size).toBe(0);
+
   deck.importAllWalls(70, 12, 12, []);
-  expect(deck.computeHallwayConnectivity([], 11).reachableHallwayKeys.has('5,5')).toBe(true);
+  // D0 gangway still seeds deck 0 on a blank mega hull.
+  expect(deck.computeHallwayConnectivity([], 0).reachableHallwayKeys.size).toBeGreaterThan(0);
+  expect(deck.computeHallwayConnectivity([], 11).reachableHallwayKeys.size).toBe(0);
   deck.setVesselClass('tiamat');
   expect(deck.computeHallwayConnectivity([], 11).reachableHallwayKeys.has('5,5')).toBe(false);
   deck.addDeck();
-  expect(deck.computeHallwayConnectivity([], 12).reachableHallwayKeys.size).toBeGreaterThan(0);
+  // New top deck also starts unreachable until stairs are placed.
+  expect(deck.computeHallwayConnectivity([], 12).reachableHallwayKeys.size).toBe(0);
+  expect(deck.computeShipAccessConnectivity([]).unreachableDeckZs.length).toBeGreaterThan(0);
 });

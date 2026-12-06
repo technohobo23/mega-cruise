@@ -748,7 +748,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 0,
     requiredTier: 1,
     description:
-      'Free walkway zone. Paint visible corridors so passengers and crew have a clear route between rooms and the Gangway/Stairs.',
+      'Free walkway zone. Paint visible corridors so passengers and crew have a clear route between rooms, the Gangway, and player stairs.',
     chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
   },
 };

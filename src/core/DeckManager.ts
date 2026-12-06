@@ -70,16 +70,33 @@ export class DeckManager {
   private stairs: Map<string, StairGraphic>[] = [];
   private activeDeck = 0;
   private layoutRevision = 0;
-  private readonly connectivityCache = new Map<number, { signature: string; result: {
-    gangway: { x: number; y: number }; reachableHallwayKeys: Set<string>;
-    connectedRoomIds: string[]; disconnectedRoomIds: string[];
-  } }>();
+  private shipConnectivityCache: {
+    signature: string;
+    result: {
+      gangway: { x: number; y: number };
+      reachableByDeck: Map<number, Set<string>>;
+      connectedRoomIds: string[];
+      disconnectedRoomIds: string[];
+      stairsConnectAllDecks: boolean;
+      unreachableDeckZs: number[];
+    };
+  } | null = null;
 
   getLayoutRevision(): number { return this.layoutRevision; }
 
   private layoutChanged(): void {
     this.layoutRevision++;
-    this.connectivityCache.clear();
+    this.shipConnectivityCache = null;
+  }
+
+  /** Stair graphics that climb to the deck above. */
+  static stairGoesUp(graphic: StairGraphic): boolean {
+    return graphic === 'up' || graphic === 'up_down' || graphic === 'column';
+  }
+
+  /** Stair graphics that descend to the deck below. */
+  static stairGoesDown(graphic: StairGraphic): boolean {
+    return graphic === 'down' || graphic === 'up_down' || graphic === 'column';
   }
 
   constructor(width: number, height: number, deckCount: number, private vesselClassId: VesselClassId = 'coastal_bucket') {
@@ -648,58 +665,77 @@ export class DeckManager {
   }
 
   /**
-   * Unzoned empty tiles, painted Hallway zones, and stair cells form walkable corridors.
-   * BFS seeds from the boarding gangway (deck 0) and every player stair on the deck.
-   * Every non-hallway room must touch a reachable corridor tile across an open edge.
+   * Ship-wide access graph: empty tiles, Hallway zones, and stair cells are walkable.
+   * BFS starts at the boarding gangway on deck 0 and may climb/descend only through
+   * player-placed stairs with complementary up/down graphics (never gangway-as-stairs).
    */
-  computeHallwayConnectivity(
-    roomsOnDeck: { id: string; typeId?: string; cells: { x: number; y: number }[] }[],
-    z = this.activeDeck
+  computeShipAccessConnectivity(
+    rooms: { id: string; typeId?: string; cells: { x: number; y: number }[]; z?: number }[]
   ): {
     gangway: { x: number; y: number };
-    reachableHallwayKeys: Set<string>;
+    reachableByDeck: Map<number, Set<string>>;
     connectedRoomIds: string[];
     disconnectedRoomIds: string[];
+    stairsConnectAllDecks: boolean;
+    unreachableDeckZs: number[];
   } {
-    const { width, height } = this.getFootprint(z);
-    const signature = roomsOnDeck.map(r => `${r.id}:${r.typeId}:${r.cells.map(c => `${c.x},${c.y}`).join('/')}`).join(';');
-    const cached = this.connectivityCache.get(z);
-    if (cached?.signature === signature) {
-      const result = cached.result;
-      // Callers may inspect or mutate their report without corrupting future queries.
-      return { gangway: { ...result.gangway }, reachableHallwayKeys: new Set(result.reachableHallwayKeys),
-        connectedRoomIds: [...result.connectedRoomIds], disconnectedRoomIds: [...result.disconnectedRoomIds] };
+    const signature = rooms
+      .map((r) => `${r.z ?? 0}:${r.id}:${r.typeId}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`)
+      .join(';');
+    if (this.shipConnectivityCache?.signature === signature) {
+      const cached = this.shipConnectivityCache.result;
+      const reachableByDeck = new Map<number, Set<string>>();
+      for (const [z, keys] of cached.reachableByDeck) reachableByDeck.set(z, new Set(keys));
+      return {
+        gangway: { ...cached.gangway },
+        reachableByDeck,
+        connectedRoomIds: [...cached.connectedRoomIds],
+        disconnectedRoomIds: [...cached.disconnectedRoomIds],
+        stairsConnectAllDecks: cached.stairsConnectAllDecks,
+        unreachableDeckZs: [...cached.unreachableDeckZs],
+      };
     }
+
     const gangway = this.getGangwayCell();
-    const occupied = new Set<string>();
-    const hallwayCells = new Set<string>();
-    for (const r of roomsOnDeck) {
+    const deckCount = this.decks.length;
+    const occupiedByDeck: Set<string>[] = [];
+    const hallwayByDeck: Set<string>[] = [];
+    const stairKeysByDeck: Set<string>[] = [];
+    for (let z = 0; z < deckCount; z++) {
+      occupiedByDeck.push(new Set());
+      hallwayByDeck.push(new Set());
+      stairKeysByDeck.push(new Set(this.getStairsOnDeck(z).map((s) => `${s.x},${s.y}`)));
+    }
+    for (const r of rooms) {
+      const z = r.z ?? 0;
+      if (z < 0 || z >= deckCount) continue;
       for (const c of r.cells) {
         const key = `${c.x},${c.y}`;
-        occupied.add(key);
-        if (r.typeId === 'hallway') hallwayCells.add(key);
+        occupiedByDeck[z].add(key);
+        if (r.typeId === 'hallway') hallwayByDeck[z].add(key);
       }
     }
-    // Stairs stay walkable even if a stale room tag somehow overlapped.
-    const stairKeys = new Set(this.getStairsOnDeck(z).map((s) => `${s.x},${s.y}`));
-    const isWalkable = (key: string) =>
-      stairKeys.has(key) || hallwayCells.has(key) || !occupied.has(key);
 
-    const reachableHallwayKeys = new Set<string>();
-    const queue: { x: number; y: number }[] = [];
-    const seed = (x: number, y: number) => {
-      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
+    const isWalkable = (x: number, y: number, z: number) => {
       const key = `${x},${y}`;
-      if (!isWalkable(key) || reachableHallwayKeys.has(key)) return;
-      reachableHallwayKeys.add(key);
-      queue.push({ x, y });
+      return stairKeysByDeck[z].has(key) || hallwayByDeck[z].has(key) || !occupiedByDeck[z].has(key);
     };
 
-    // Deck 0 always seeds from the boarding gangway. Upper decks seed from stairs;
-    // keep mid-bow walkable as a legacy shaft seed when empty so older layouts still route.
-    if (z === 0) seed(gangway.x, gangway.y);
-    else if (isWalkable(`${gangway.x},${gangway.y}`)) seed(gangway.x, gangway.y);
-    for (const s of this.getStairsOnDeck(z)) seed(s.x, s.y);
+    const reachableByDeck = new Map<number, Set<string>>();
+    for (let z = 0; z < deckCount; z++) reachableByDeck.set(z, new Set());
+    const queue: { x: number; y: number; z: number }[] = [];
+    const enqueue = (x: number, y: number, z: number) => {
+      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
+      if (!isWalkable(x, y, z)) return;
+      const keys = reachableByDeck.get(z)!;
+      const key = `${x},${y}`;
+      if (keys.has(key)) return;
+      keys.add(key);
+      queue.push({ x, y, z });
+    };
+
+    // Only the boarding gangway seeds the graph — upper decks need player stairs.
+    enqueue(gangway.x, gangway.y, 0);
 
     const dirs: { dx: number; dy: number; edge: WallEdge }[] = [
       { dx: 0, dy: -1, edge: 0 },
@@ -711,23 +747,38 @@ export class DeckManager {
     let head = 0;
     while (head < queue.length) {
       const cur = queue[head++];
+      const { width, height } = this.getFootprint(cur.z);
       for (const d of dirs) {
         const nx = cur.x + d.dx;
         const ny = cur.y + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
-        if (this.hasWall(cur.x, cur.y, d.edge, z)) continue;
-        const nk = `${nx},${ny}`;
-        if (!isWalkable(nk) || reachableHallwayKeys.has(nk)) continue;
-        reachableHallwayKeys.add(nk);
-        queue.push({ x: nx, y: ny });
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        if (this.hasWall(cur.x, cur.y, d.edge, cur.z)) continue;
+        enqueue(nx, ny, cur.z);
+      }
+
+      const graphic = this.getStairGraphic(cur.x, cur.y, cur.z);
+      if (!graphic) continue;
+      if (cur.z + 1 < deckCount && DeckManager.stairGoesUp(graphic)) {
+        const above = this.getStairGraphic(cur.x, cur.y, cur.z + 1);
+        if (above && DeckManager.stairGoesDown(above)) enqueue(cur.x, cur.y, cur.z + 1);
+      }
+      if (cur.z - 1 >= 0 && DeckManager.stairGoesDown(graphic)) {
+        const below = this.getStairGraphic(cur.x, cur.y, cur.z - 1);
+        if (below && DeckManager.stairGoesUp(below)) enqueue(cur.x, cur.y, cur.z - 1);
       }
     }
 
     const connectedRoomIds: string[] = [];
     const disconnectedRoomIds: string[] = [];
-    for (const room of roomsOnDeck) {
-      // Hallway zones are corridors themselves — they are never "blocked from the Gangway".
+    for (const room of rooms) {
       if (room.typeId === 'hallway') continue;
+      const z = room.z ?? 0;
+      if (z < 0 || z >= deckCount) {
+        disconnectedRoomIds.push(room.id);
+        continue;
+      }
+      const reachable = reachableByDeck.get(z)!;
+      const { width, height } = this.getFootprint(z);
       let connected = false;
       for (const c of room.cells) {
         for (const d of dirs) {
@@ -735,7 +786,7 @@ export class DeckManager {
           const ny = c.y + d.dy;
           if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
           if (this.hasWall(c.x, c.y, d.edge, z)) continue;
-          if (reachableHallwayKeys.has(`${nx},${ny}`)) {
+          if (reachable.has(`${nx},${ny}`)) {
             connected = true;
             break;
           }
@@ -746,10 +797,68 @@ export class DeckManager {
       else disconnectedRoomIds.push(room.id);
     }
 
-    const result = { gangway, reachableHallwayKeys, connectedRoomIds, disconnectedRoomIds };
-    this.connectivityCache.set(z, { signature, result: { gangway: { ...gangway }, reachableHallwayKeys: new Set(reachableHallwayKeys),
-      connectedRoomIds: [...connectedRoomIds], disconnectedRoomIds: [...disconnectedRoomIds] } });
+    const unreachableDeckZs: number[] = [];
+    for (let z = 0; z < deckCount; z++) {
+      if ((reachableByDeck.get(z)?.size ?? 0) === 0) unreachableDeckZs.push(z);
+    }
+    const stairsConnectAllDecks = unreachableDeckZs.length === 0;
+
+    const result = {
+      gangway,
+      reachableByDeck,
+      connectedRoomIds,
+      disconnectedRoomIds,
+      stairsConnectAllDecks,
+      unreachableDeckZs,
+    };
+    const cachedReachable = new Map<number, Set<string>>();
+    for (const [z, keys] of reachableByDeck) cachedReachable.set(z, new Set(keys));
+    this.shipConnectivityCache = {
+      signature,
+      result: {
+        gangway: { ...gangway },
+        reachableByDeck: cachedReachable,
+        connectedRoomIds: [...connectedRoomIds],
+        disconnectedRoomIds: [...disconnectedRoomIds],
+        stairsConnectAllDecks,
+        unreachableDeckZs: [...unreachableDeckZs],
+      },
+    };
     return result;
+  }
+
+  /**
+   * Per-deck slice of {@link computeShipAccessConnectivity}.
+   * Rooms are assumed to live on `z` when they omit an explicit deck index.
+   */
+  computeHallwayConnectivity(
+    roomsOnDeck: { id: string; typeId?: string; cells: { x: number; y: number }[]; z?: number }[],
+    z = this.activeDeck
+  ): {
+    gangway: { x: number; y: number };
+    reachableHallwayKeys: Set<string>;
+    connectedRoomIds: string[];
+    disconnectedRoomIds: string[];
+    stairsConnectAllDecks: boolean;
+    unreachableDeckZs: number[];
+  } {
+    const tagged = roomsOnDeck.map((r) => ({ ...r, z: r.z ?? z }));
+    const ship = this.computeShipAccessConnectivity(tagged);
+    const reachableHallwayKeys = new Set(ship.reachableByDeck.get(z) ?? []);
+    const connectedRoomIds = ship.connectedRoomIds.filter((id) =>
+      tagged.some((r) => r.id === id && (r.z ?? z) === z)
+    );
+    const disconnectedRoomIds = ship.disconnectedRoomIds.filter((id) =>
+      tagged.some((r) => r.id === id && (r.z ?? z) === z)
+    );
+    return {
+      gangway: ship.gangway,
+      reachableHallwayKeys,
+      connectedRoomIds,
+      disconnectedRoomIds,
+      stairsConnectAllDecks: ship.stairsConnectAllDecks,
+      unreachableDeckZs: ship.unreachableDeckZs,
+    };
   }
 
   /**

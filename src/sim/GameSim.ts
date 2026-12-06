@@ -82,15 +82,28 @@ export interface DeckSyncCallbacks {
   hasWall?: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean;
   /** True when neighboring cells are separated by a wall (blocks room merge). */
   hasWallBetween?: (x: number, y: number, nx: number, ny: number, z: number) => boolean;
-  /** Wall-aware BFS from Boarding Gangway / player stairs across empty hallway tiles. */
+  /** Wall-aware BFS from Boarding Gangway across halls + player stairs (multi-deck). */
   evaluateHallwayConnectivity?: (
-    roomsOnDeck: { id: string; cells: { x: number; y: number }[] }[],
-    z: number
+    rooms: { id: string; typeId?: string; cells: { x: number; y: number }[]; z?: number }[],
+    z?: number
   ) => {
     gangway: { x: number; y: number };
     reachableHallwayKeys: Set<string>;
     connectedRoomIds: string[];
     disconnectedRoomIds: string[];
+    stairsConnectAllDecks?: boolean;
+    unreachableDeckZs?: number[];
+  };
+  /** Full-ship access graph (preferred over per-deck evaluateHallwayConnectivity). */
+  evaluateShipAccessConnectivity?: (
+    rooms: { id: string; typeId?: string; cells: { x: number; y: number }[]; z: number }[]
+  ) => {
+    gangway: { x: number; y: number };
+    reachableByDeck: Map<number, Set<string>>;
+    connectedRoomIds: string[];
+    disconnectedRoomIds: string[];
+    stairsConnectAllDecks: boolean;
+    unreachableDeckZs: number[];
   };
   /** Player stairs + boarding gangway reserved cells (rooms cannot occupy). */
   isReservedAccessCell?: (x: number, y: number, z: number) => boolean;
@@ -733,22 +746,39 @@ export class GameSim {
 
   getHallwayReport(): HallwayReport {
     const gangwayCell = this.getGangwayCell();
-    const connectedRoomIds: string[] = [];
-    const disconnectedRoomIds: string[] = [];
+    let connectedRoomIds: string[] = [];
+    let disconnectedRoomIds: string[] = [];
     let hallwayTileCount = 0;
+    let stairsConnectAllDecks = this.deckCount <= 1;
+    let unreachableDeckZs: number[] = this.deckCount <= 1 ? [] : Array.from({ length: this.deckCount }, (_, z) => z);
 
-    for (let z = 0; z < this.deckCount; z++) {
-      const roomsOnDeck = this.rooms.filter((r) => r.z === z);
-      if (this.deckCallbacks.evaluateHallwayConnectivity) {
+    if (this.deckCallbacks.evaluateShipAccessConnectivity) {
+      const res = this.deckCallbacks.evaluateShipAccessConnectivity(this.rooms);
+      connectedRoomIds = res.connectedRoomIds;
+      disconnectedRoomIds = res.disconnectedRoomIds;
+      stairsConnectAllDecks = res.stairsConnectAllDecks;
+      unreachableDeckZs = res.unreachableDeckZs;
+      for (const keys of res.reachableByDeck.values()) hallwayTileCount += keys.size;
+    } else if (this.deckCallbacks.evaluateHallwayConnectivity) {
+      // Legacy per-deck path: still aggregates rooms, then derives stair readiness.
+      for (let z = 0; z < this.deckCount; z++) {
+        const roomsOnDeck = this.rooms.filter((r) => r.z === z);
         const res = this.deckCallbacks.evaluateHallwayConnectivity(roomsOnDeck, z);
         connectedRoomIds.push(...res.connectedRoomIds);
         disconnectedRoomIds.push(...res.disconnectedRoomIds);
         hallwayTileCount += res.reachableHallwayKeys.size;
-      } else {
-        connectedRoomIds.push(...roomsOnDeck.map((r) => r.id));
+        if (res.stairsConnectAllDecks !== undefined) stairsConnectAllDecks = res.stairsConnectAllDecks;
+        if (res.unreachableDeckZs) unreachableDeckZs = res.unreachableDeckZs;
+      }
+    } else {
+      connectedRoomIds = this.rooms.map((r) => r.id);
+      for (let z = 0; z < this.deckCount; z++) {
+        const roomsOnDeck = this.rooms.filter((r) => r.z === z);
         const usedCells = roomsOnDeck.reduce((s, r) => s + r.cells.length, 0);
         hallwayTileCount += Math.max(0, this.getDeckWidth(z) * this.hullHeight - usedCells);
       }
+      stairsConnectAllDecks = true;
+      unreachableDeckZs = [];
     }
 
     const disconnectedRoomCodes = disconnectedRoomIds
@@ -761,6 +791,8 @@ export class GameSim {
       disconnectedRoomIds,
       disconnectedRoomCodes,
       hallwayTileCount,
+      stairsConnectAllDecks,
+      unreachableDeckZs,
     };
   }
 
@@ -776,13 +808,13 @@ export class GameSim {
   private accessBlockMessage(z: number, forHallway: boolean): string {
     if (forHallway) {
       return z === 0
-        ? 'Boarding Gangway / stairs already serve as entrance walkway — paint Hall beyond them.'
-        : 'Deck Stairs already serve as the entrance walkway — paint Hall beyond them.';
+        ? 'Boarding Gangway already serves as entrance walkway — paint Hall beyond it.'
+        : 'Player stairs already serve as the deck entrance — paint Hall beyond them.';
     }
     // Prefer #24 drydock wording for the reserved gangway tile.
     return z === 0
       ? 'The Gangway is reserved and cannot be built on.'
-      : 'Keep the Deck Stairs tile clear so passengers can reach this deck!';
+      : 'Keep stair cells clear so passengers can move between decks!';
   }
 
   /**
@@ -930,6 +962,14 @@ export class GameSim {
     if (hallway.disconnectedRoomCodes.length > 0) {
       blockers.push(
         `Room ${hallway.disconnectedRoomCodes.join(', ')} blocked from Gangway — leave an open Hallway or doorway gap!`
+      );
+    }
+    if (!hallway.stairsConnectAllDecks) {
+      const decks = hallway.unreachableDeckZs.map((z) => `D${z}`).join(', ');
+      blockers.push(
+        this.deckCount <= 1
+          ? 'Place stairs so every deck links to the Gangway.'
+          : `Decks ${decks || 'above D0'} need unobstructed player stairs linking down to the Gangway.`
       );
     }
     if (closedNotes.length > 0) warnings.push(closedNotes[0]);
@@ -1578,7 +1618,7 @@ export class GameSim {
       for (let y = minY; y <= maxY; y++) {
         if (this.isAccessReserved(x, y, z)) {
           // Hallways may brush reserved entrance/stairs — skip those tiles so corridors
-          // can connect continuously from the Gangway/Stairs for Set Sail pathing.
+          // can connect continuously from the Gangway for Set Sail pathing.
           if (isHallway) continue;
           return { ok: false, message: this.accessBlockMessage(z, false) };
         }
@@ -2546,6 +2586,13 @@ export class GameSim {
       return {
         ok: false,
         message: `Room ${hallway.disconnectedRoomCodes.join(', ')} has no Hallway path from the Gangway! Leave empty floor tiles or delete a blocking wall.`,
+      };
+    }
+    if (!hallway.stairsConnectAllDecks) {
+      const decks = hallway.unreachableDeckZs.map((z) => `D${z}`).join(', ');
+      return {
+        ok: false,
+        message: `Place unobstructed stairs connecting ${decks || 'every deck'} to the Gangway before setting sail.`,
       };
     }
     if (this.selectedRoute.length === 0) {

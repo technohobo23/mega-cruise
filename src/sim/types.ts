@@ -110,6 +110,13 @@ export interface HallwayReport {
   disconnectedRoomIds: string[];
   disconnectedRoomCodes: string[];
   hallwayTileCount: number;
+  /**
+   * True when every deck is reachable from the boarding gangway via empty halls
+   * and player-placed stairs (gangway never doubles as invisible upper-deck stairs).
+   */
+  stairsConnectAllDecks: boolean;
+  /** Deck indices with no path from the gangway through halls + stairs. */
+  unreachableDeckZs: number[];
 }
 
 export interface RoomStaffingInfo {

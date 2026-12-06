@@ -966,7 +966,7 @@ function dryWorkerPath(agent: CrewAgent, snap: SimSnapshot): boolean {
   return true;
 }
 
-/** Boarding gangway on deck 0; otherwise a player stair on that deck, else fall back to gangway/deck 0. */
+/** Boarding gangway on deck 0; otherwise a player stair on that deck (never invisible gangway-as-stairs). */
 function accessCellForDeck(
   snap: SimSnapshot,
   z: number
@@ -978,20 +978,17 @@ function accessCellForDeck(
     const pick = stairs[Math.floor(Math.random() * stairs.length)];
     return { x: pick.x, y: pick.y, z };
   }
-  // Empty upper deck mid-bow shaft (legacy walkable seed) before stairs are placed.
+  // No stairs on this deck yet — pick a clear tile near the park gate or bow mid-line.
   const parks = snap.rooms.filter(r => r.z === z && r.typeId === 'waterslide');
   const occupied = new Set(snap.rooms.filter(r => r.z === z && ['waterslide', 'swimming_pool', 'flowrider'].includes(r.typeId))
     .flatMap(r => r.cells.map(c => `${c.x},${c.y}`)));
-  if (occupied.has(`${gw.x},${gw.y}`)) {
-    const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
-    const gate = park ? parkEntryCell(park) : gw;
-    let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
-    for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
-      const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
-      if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
-        !occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
-    }
-    return best;
+  const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
+  const gate = park ? parkEntryCell(park) : gw;
+  let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
+  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
+    const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
+    if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
+      !occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
   }
-  return { x: gw.x, y: gw.y, z };
+  return best;
 }

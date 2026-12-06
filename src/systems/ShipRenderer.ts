@@ -363,9 +363,16 @@ export class ShipRenderer {
     floor.position.set(deckOffsetX(z, this.vesselClassId), deckElevation(z), 0);
     this.floors.add(floor);
     const width = deck.getWidth(z), height = deck.getHeight();
+    const deckCount = deck.getDeckCount();
+    const downCutaways = new Set<string>();
+    for (const stair of deck.getStairsOnDeck(z)) {
+      if (this.stairHasDownAccess(stair.graphic, z)) downCutaways.add(`${stair.x},${stair.y}`);
+    }
     const cells: { x: number; y: number }[] = [];
     for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) {
-      if (deck.isBuildableCell(x, y, z)) cells.push({ x, y });
+      if (!deck.isBuildableCell(x, y, z)) continue;
+      if (downCutaways.has(`${x},${y}`)) continue;
+      cells.push({ x, y });
     }
     this.addTiles(floor, cells, this.materials.teak, 0);
     if (this.exteriorOnly) return;
@@ -375,8 +382,12 @@ export class ShipRenderer {
       for (const { x, y } of cells) {
         vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
           x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
-        if (!deck.isBuildableCell(x + 1, y, z)) vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
-        if (!deck.isBuildableCell(x, y + 1, z)) vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+        if (!deck.isBuildableCell(x + 1, y, z) || downCutaways.has(`${x + 1},${y}`)) {
+          vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
+        }
+        if (!deck.isBuildableCell(x, y + 1, z) || downCutaways.has(`${x},${y + 1}`)) {
+          vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+        }
       }
     } else {
       for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
@@ -396,25 +407,71 @@ export class ShipRenderer {
       this.gangway.add(label);
       this.cell(floor, gangway.x, gangway.y, 0xd3ac58, 0.28, 0.023);
     }
-    // #25: player-placed stairs tint + mesh on every stair cell.
+    // Player stairs: cut away floor for down access; seat ascending treads in the cell.
     for (const stair of deck.getStairsOnDeck(z)) {
-      this.cell(floor, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
-      this.drawStairMesh(floor, stair.x, stair.y, stair.graphic);
-    }
-    // Legacy mid-bow shaft on upper decks (empty reserved walkway) until the player places stairs.
-    if (z > 0 && !deck.hasStair(gangway.x, gangway.y, z)) {
-      this.cell(floor, gangway.x, gangway.y, 0xd3ac58, 0.22, 0.02);
+      const hasDown = this.stairHasDownAccess(stair.graphic, z);
+      const drawUp = this.stairShowsAscending(stair.graphic, z, deckCount);
+      if (hasDown) this.drawStairCutaway(floor, stair.x, stair.y);
+      else this.cell(floor, stair.x, stair.y, 0xd3ac58, 0.28, 0.023);
+      if (drawUp) this.drawStairMesh(floor, stair.x, stair.y, stair.graphic);
     }
   }
 
-  private drawStairMesh(parent: THREE.Group, x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
-    const steps = graphic === 'down' ? 5 : 7;
-    const stepH = graphic === 'up' || graphic === 'up_down' || graphic === 'column' ? 0.105 : 0.08;
-    const startY = graphic === 'down' ? y - 0.2 : y - 0.35;
-    for (let i = 0; i < steps; i++) {
-      const rise = graphic === 'down' ? (steps - 1 - i) * 0.055 + 0.04 : i * 0.065 + 0.04;
-      this.assets.box(parent, x, rise, startY + i * stepH, 0.65, 0.08, 0.1, 0xd8d5c2);
+  /** Down access opens a shaft on this deck — do not imply a climb with floating treads. */
+  private stairHasDownAccess(graphic: 'column' | 'up_down' | 'up' | 'down', z: number): boolean {
+    if (z <= 0) return false;
+    return graphic === 'down' || graphic === 'up_down' || graphic === 'column';
+  }
+
+  private stairShowsAscending(
+    graphic: 'column' | 'up_down' | 'up' | 'down',
+    z: number,
+    deckCount: number
+  ): boolean {
+    if (graphic === 'down') return false;
+    if (graphic === 'up' || graphic === 'up_down') return true;
+    // Column: climb visual on every deck that still has a level above.
+    return z < deckCount - 1;
+  }
+
+  /** Floor opening + rim so down-access cells read as a shaft, not a solid deck plate. */
+  private drawStairCutaway(parent: THREE.Group, x: number, y: number): void {
+    const well = this.assets.box(parent, x, -0.045, y, 0.78, 0.09, 0.78, 0x1a2228, 0.35);
+    well.receiveShadow = true;
+    // Landing lip seats the opening in the surrounding teak.
+    this.assets.box(parent, x, 0.012, y - 0.38, 0.82, 0.03, 0.08, 0xb89a6a, 0.15);
+    this.assets.box(parent, x, 0.012, y + 0.38, 0.82, 0.03, 0.08, 0xb89a6a, 0.15);
+    this.assets.box(parent, x - 0.38, 0.012, y, 0.08, 0.03, 0.68, 0xb89a6a, 0.15);
+    this.assets.box(parent, x + 0.38, 0.012, y, 0.08, 0.03, 0.68, 0xb89a6a, 0.15);
+    // Short rail stubs on the long sides so the hole reads as intentional.
+    for (const dx of [-0.34, 0.34]) {
+      this.assets.box(parent, x + dx, 0.18, y - 0.22, 0.04, 0.32, 0.04, 0xcfc8b4, 0.25);
+      this.assets.box(parent, x + dx, 0.18, y + 0.22, 0.04, 0.32, 0.04, 0xcfc8b4, 0.25);
+      this.assets.box(parent, x + dx, 0.34, y, 0.035, 0.04, 0.52, 0xd8d2c0, 0.2);
     }
+  }
+
+  /** Ascending stair flight seated on the cell floor (not floating white logs). */
+  private drawStairMesh(parent: THREE.Group, x: number, y: number, graphic: 'column' | 'up_down' | 'up' | 'down'): void {
+    const steps = graphic === 'up_down' || graphic === 'column' ? 6 : 7;
+    const treadW = 0.72;
+    const treadD = 0.11;
+    const rise = 0.07;
+    const run = 0.095;
+    const baseZ = y - 0.36;
+    // Stringers / carriage under the flight so treads read as one solid stair unit.
+    this.assets.box(parent, x - 0.3, rise * (steps - 1) * 0.5 + 0.02, y - 0.02, 0.06, rise * (steps - 1) + 0.04, 0.72, 0x8a7a5c, 0.2);
+    this.assets.box(parent, x + 0.3, rise * (steps - 1) * 0.5 + 0.02, y - 0.02, 0.06, rise * (steps - 1) + 0.04, 0.72, 0x8a7a5c, 0.2);
+    for (let i = 0; i < steps; i++) {
+      const stepY = i * rise + 0.035;
+      const stepZ = baseZ + i * run;
+      this.assets.box(parent, x, stepY, stepZ, treadW, 0.045, treadD, 0xd4cbb3, 0.12);
+      // Thin nosing strip for depth.
+      this.assets.box(parent, x, stepY + 0.02, stepZ + treadD * 0.35, treadW * 0.92, 0.012, 0.03, 0xb7aa8e, 0.18);
+    }
+    // Top landing plate flush with the next riser height.
+    const topY = (steps - 1) * rise + 0.055;
+    this.assets.box(parent, x, topY, y + 0.28, 0.7, 0.04, 0.22, 0xcfc6ae, 0.15);
   }
 
   private shell(shape: THREE.Shape, base: number, height: number, color: number, bevel = true, offsetX = 0): void {
@@ -631,13 +688,7 @@ export class ShipRenderer {
         this.cell(this.labels, cell.x, cell.y, warning ? 0xe56c57 : 0xd9b45b, 0.16, this.elevation + 0.032);
       }
     }
-    // D0 boarding label lives on the #24 gangway marker group (drydock-only).
-    const gangway = deck.getGangwayCell(z);
-    if (z > 0 && !deck.hasStair(gangway.x, gangway.y)) {
-      const label = this.assets.label('STAIRS', '#ffe3a0', 0.95);
-      label.position.set(gangway.x, this.elevation + 0.4, gangway.y);
-      this.labels.add(label);
-    }
+    // Player stair labels only — gangway-aligned decks no longer fake a STAIRS shaft.
     for (const stair of deck.getStairsOnDeck(z)) {
       const text =
         stair.graphic === 'up'

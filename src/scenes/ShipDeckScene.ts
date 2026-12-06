@@ -112,6 +112,8 @@ export class ShipDeckScene {
       hasWallBetween: (x, y, nx, ny, z) => this.deckManager.hasWallBetween(x, y, nx, ny, z),
       evaluateHallwayConnectivity: (roomsOnDeck, z) =>
         this.deckManager.computeHallwayConnectivity(roomsOnDeck, z),
+      evaluateShipAccessConnectivity: (rooms) =>
+        this.deckManager.computeShipAccessConnectivity(rooms),
       isReservedAccessCell: (x, y, z) => this.deckManager.isReservedAccessCell(x, y, z),
       listStairCells: () =>
         this.deckManager.exportAllStairs().map(({ x, y, z }) => ({ x, y, z })),
@@ -651,8 +653,9 @@ export class ShipDeckScene {
     const snap = this.sim.getSnapshot();
     const z = this.deckManager.getActiveDeck();
     const rooms = snap.rooms.filter((room) => room.z === z);
-    this.renderer.overlay(this.overlayMode, this.computeActiveDeckOverlay(), rooms, snap,
-      this.deckManager.computeHallwayConnectivity(rooms, z).reachableHallwayKeys);
+    const reachable = this.deckManager.computeShipAccessConnectivity(snap.rooms).reachableByDeck.get(z)
+      ?? new Set<string>();
+    this.renderer.overlay(this.overlayMode, this.computeActiveDeckOverlay(), rooms, snap, reachable);
   }
 
   private redrawHover(): void {
@@ -1292,7 +1295,7 @@ export class ShipDeckScene {
         return;
       }
       if (isHallway && placeCells.length === 0) {
-        this.hud.showToast('Gangway/Stairs already serve as the entrance walkway.', 'err');
+        this.hud.showToast('Boarding Gangway already serves as the entrance walkway.', 'err');
         return;
       }
       totalCost += this.sim.getDrydockCost(
@@ -1301,8 +1304,8 @@ export class ShipDeckScene {
       for (const c of placeCells) {
         const x = anchor.x + c.dx;
         const y = anchor.y + c.dy;
-        if (x === gangway.x && y === gangway.y) {
-          this.hud.showToast('Keep the gangway and deck stairs clear.', 'err');
+        if (x === gangway.x && y === gangway.y && z === 0) {
+          this.hud.showToast('Keep the boarding gangway clear.', 'err');
           return;
         }
         if (this.sim.getRoomAt(x, y, z)) {
