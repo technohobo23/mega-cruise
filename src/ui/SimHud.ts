@@ -149,6 +149,9 @@ export interface HudBridge {
   onCopyRoom: () => void;
   onCancelCopy: () => void;
   onPasteRoom: () => void;
+  /** Roof enclosed rooms on the viewed deck as well as lower decks (default off). */
+  getShowAllCeilings: () => boolean;
+  onToggleShowAllCeilings: () => void;
 }
 
 export class SimHud {
@@ -1399,6 +1402,7 @@ export class SimHud {
 
   private renderTopMenuHtml(snap: SimSnapshot, menu: TopMenuId): string {
     if (menu === 'settings') {
+      const allCeilings = this.bridge.getShowAllCeilings();
       return `
         <div class="drawer-header">
           <h3>Settings</h3>
@@ -1406,6 +1410,7 @@ export class SimHud {
         </div>
         <div class="settings-options">
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
+          <div class="row space-between"><span>Show all deck ceilings</span><button type="button" data-toggle-ceilings aria-pressed="${allCeilings}" title="Default: ceilings only on lower decks to hide rake gaps. On: also roof enclosed rooms on the viewed deck.">${allCeilings ? 'On' : 'Off'}</button></div>
         </div>
         <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate footprints / parks in drydock (props face walls automatically)<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
@@ -2198,6 +2203,10 @@ export class SimHud {
       const muted = soundFx.toggleMute();
       const button = document.getElementById('btn-mute');
       if (button) this.renderSoundButton(button, muted);
+      this.forceRefresh();
+    });
+    container.querySelector('[data-toggle-ceilings]')?.addEventListener('click', () => {
+      this.bridge.onToggleShowAllCeilings();
       this.forceRefresh();
     });
     container.querySelectorAll<HTMLElement>('[data-open-bottom]').forEach((btn) => {

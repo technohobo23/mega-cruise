@@ -154,7 +154,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .live-ticker > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .floating-drawer { border-radius: 14px; }
 .top-drawer { top: var(--hud-top); }
-.top-drawer.align-right:has(.settings-options) { width: 310px; }
+.top-drawer.align-right:has(.settings-options) { width: 340px; }
 .settings-options { display: grid; gap: 12px; font-size: 14px; margin-bottom: 16px; }
 .settings-options button { min-width: 70px; }
 .bottom-drawer { bottom: 84px; }

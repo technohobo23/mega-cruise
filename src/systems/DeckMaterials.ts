@@ -25,9 +25,15 @@ export class DeckMaterials {
   private rooms = new Map<RoomTypeId, THREE.MeshStandardMaterial>();
   private readonly cabins: CabinMaterials;
 
+  /** Soft plaster underside / roof plate for enclosed rooms. */
+  readonly ceiling: THREE.MeshStandardMaterial;
+
   constructor(private readonly assets: ThreeAssets) {
     this.cabins = new CabinMaterials(assets);
     this.teak = assets.surface('deck/teak', () => this.createTeak());
+    this.ceiling = assets.surface('deck/ceiling', () => new THREE.MeshStandardMaterial({
+      color: 0xe4dfd4, roughness: 0.88, metalness: 0.02, side: THREE.DoubleSide,
+    }));
   }
 
   private createTeak(): THREE.MeshStandardMaterial {

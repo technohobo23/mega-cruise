@@ -300,6 +300,23 @@ export class DeckManager {
   }
 
   /**
+   * True when every exterior edge of the cell set is sealed by a wall or door.
+   * Open-air zones (pools, top-deck parks, incomplete cabins) fail this check.
+   */
+  isRoomEnclosed(cells: readonly { x: number; y: number }[], z = this.activeDeck): boolean {
+    if (cells.length === 0) return false;
+    const keys = new Set(cells.map((cell) => `${cell.x},${cell.y}`));
+    const dirs: [number, number, WallEdge][] = [[0, -1, 0], [1, 0, 1], [0, 1, 2], [-1, 0, 3]];
+    for (const cell of cells) {
+      for (const [dx, dy, edge] of dirs) {
+        if (keys.has(`${cell.x + dx},${cell.y + dy}`)) continue;
+        if (!this.hasBarrier(cell.x, cell.y, edge, z)) return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * True when an orthogonal neighboring cell pair is separated by a wall or door.
    * (dx,dy) must be a unit step: (±1,0) or (0,±1).
    */
