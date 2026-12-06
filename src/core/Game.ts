@@ -4,6 +4,7 @@ import { ShipDeckScene } from '@/scenes/ShipDeckScene';
 import { CameraController } from '@/systems/CameraController';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { EnvironmentLighting } from '@/systems/EnvironmentLighting';
+import { PerfOverlay } from '@/ui/PerfOverlay';
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -13,6 +14,7 @@ export class Game {
   private readonly gameScene: ShipDeckScene;
   private readonly lighting: EnvironmentLighting;
   private readonly environment: THREE.WebGLRenderTarget;
+  private readonly perfOverlay: PerfOverlay;
   private readonly resizeObserver: ResizeObserver;
   private readonly abort = new AbortController();
   private previousTime = 0;
@@ -48,6 +50,9 @@ export class Game {
 
     this.camera = new CameraController(canvas);
     this.gameScene = new ShipDeckScene(canvas, this.scene, this.camera, this.assets, this.lighting);
+    // Mount beside the canvas (under #viewport) so HUD z-index stacking stays consistent.
+    const hudHost = container.parentElement ?? container;
+    this.perfOverlay = new PerfOverlay(hudHost);
     const resize = () => {
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
@@ -63,11 +68,22 @@ export class Game {
       this.gameScene.resetOcean(); this.contextLost = false; this.previousTime = 0;
     }, options);
     document.addEventListener('visibilitychange', () => { this.previousTime = 0; }, options);
+    window.addEventListener('keydown', this.onKeyDown, options);
     this.gameScene.update(0);
     this.renderFrame();
     this.renderer.setAnimationLoop(this.frame);
     (window as unknown as { og?: { ready?: () => void } }).og?.ready?.();
   }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // F3 — toggle FPS / draw-call overlay (off by default). Avoid browser Find.
+    if (e.key === 'F3' || e.code === 'F3') {
+      e.preventDefault();
+      if (!e.repeat) this.perfOverlay.toggle();
+    }
+  };
 
   private readonly frame = (time: number): void => {
     if (this.destroyed || this.contextLost) return;
@@ -76,6 +92,7 @@ export class Game {
     this.assets.animate(dt);
     this.gameScene.update(dt);
     this.renderFrame();
+    this.perfOverlay.update(dt, this.renderer);
   };
 
   private renderFrame(): void {
@@ -96,6 +113,7 @@ export class Game {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.abort.abort();
+    this.perfOverlay.dispose();
     this.gameScene.dispose();
     this.lighting.dispose();
     this.camera.dispose();

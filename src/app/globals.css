@@ -1357,6 +1357,29 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .toast.ok { background: #19422e; border: 1px solid var(--ok); color: #eafff2; }
 .toast.err { background: #4a1c1c; border: 1px solid var(--err); color: #ffecec; }
 
+/* ── PERF OVERLAY (F3) ── */
+/* One-line strip above the live ticker / bottom-right HUD, clear of the dock & left rail. */
+.perf-overlay {
+  position: fixed;
+  right: 14px;
+  bottom: 118px;
+  left: auto;
+  z-index: 12;
+  pointer-events: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(11, 20, 30, 0.82);
+  border: 1px solid rgba(44, 65, 89, 0.85);
+  color: var(--text);
+  font-family: "Consolas", "Segoe UI Mono", "Courier New", monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.perf-overlay[hidden] { display: none !important; }
+
 /* ── STORY EVENT & DEBRIEF MODALS ── */
 .modal-overlay {
   position: fixed;

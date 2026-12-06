@@ -145,6 +145,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 .deck-readout { min-width: 65px; gap: 4px; }
 .deck-readout strong { font-size: 14px; }
 .deck-readout span { font-size: 14px; color: #fff; }
+.perf-overlay { right: 6px; bottom: 78px; left: auto; border-radius: 10px; font-size: 12px; }
 .hud-compass { position: fixed; bottom: 13px; left: 13px; width: 51px; height: 51px; z-index: 9; display: grid; place-items: center; border: 2px solid #9cecff; border-radius: 50%; background: radial-gradient(circle, #001722 50%, #00425a); box-shadow: inset 0 0 0 3px #0b3b4b, 0 0 0 2px #14546e, 0 0 5px #42c8e9; pointer-events: none; }
 .hud-compass::before { content: ''; position: absolute; top: -8px; left: 19px; width: 8px; height: 15px; background: linear-gradient(90deg, #d9a22a, #fff69c, #bb8d0c); clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); }
 .hud-compass span { color: #e2f4fc; font-size: 20px; }
@@ -228,6 +229,7 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .deck-readout { min-width: 59px; }
   .deck-readout strong, .deck-readout span { font-size: 12px; }
   .active-tool-pill { max-width: calc(100vw - 460px); }
+  .perf-overlay { right: 8px; bottom: 132px; left: auto; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis; }
   .hud-compass { width: 40px; height: 40px; left: 8px; bottom: 88px; }
   .hud-compass::before { left: 14px; }
 }
