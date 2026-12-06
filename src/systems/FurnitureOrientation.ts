@@ -52,6 +52,23 @@ const BACK_EDGE_OFFSET: Partial<Record<RoomTypeId, number>> = {
   changing_room: 2,
 };
 
+/**
+ * Mesh variant stamped into a cell. Room types that split into multiple
+ * silhouettes (crew bunk vs locker, toilet stall vs sink, …) pick one per cell.
+ */
+export type PropVariant =
+  | 'default'
+  | 'crew_bunk'
+  | 'locker'
+  | 'toilet_stall'
+  | 'sink'
+  | 'show_stage'
+  | 'show_seats'
+  | 'snack_counter'
+  | 'round_table'
+  | 'buffet_counter'
+  | 'slots';
+
 export type FurnitureKind = 'directed' | 'undirected' | 'none';
 
 export function furnitureKind(typeId: RoomTypeId): FurnitureKind {
@@ -81,6 +98,17 @@ export interface FurnitureQuery {
   seedKey: string;
   /** When true, ignore density/cabin-index filters (annex path). */
   annex?: boolean;
+}
+
+/** One planned stamp for {@link planRoomProps}. */
+export interface PropPlacement {
+  cell: { x: number; y: number };
+  cellIndex: number;
+  variant: PropVariant;
+  rotation: PlacementRotation;
+  doorEdges: WallEdge[];
+  /** Passenger-cabin annex index (1 = vanity, 2 = lounge). */
+  moduleIndex?: 0 | 1 | 2;
 }
 
 /** FNV-ish hash shared with people appearance — stable across sessions. */
@@ -124,6 +152,7 @@ export function doorEdgesForCell(
  * Density / cabin rules that previously lived in ShipRenderer.redrawRooms.
  * Directed props may still be skipped later when they have no wall to face.
  * Cabins should use {@link planCabinModules} instead of raw index checks.
+ * Wall-span room types ignore this (handled in {@link planRoomProps}).
  */
 export function cellEligibleForFurniture(
   typeId: RoomTypeId,
@@ -135,9 +164,20 @@ export function cellEligibleForFurniture(
   if (annex) return isCabinType(typeId) && cellIndex > 0 && cellIndex <= 2;
   if (isCabinType(typeId)) return cellIndex === 0;
   if (typeId === 'pool' || typeId === 'changing_room') return true;
+  if (USES_ROOM_PLAN.has(typeId)) return true;
   if (cellCount <= 2) return true;
   return cellIndex % 2 === 0;
 }
+
+/** Room types that use multi-variant {@link planRoomProps} instead of per-cell density. */
+const USES_ROOM_PLAN = new Set<RoomTypeId>([
+  'staff_cabin',
+  'toilet',
+  'show_lounge',
+  'snack',
+  'buffet',
+  'slots',
+]);
 
 export type CabinModule = 'bed' | 'vanity' | 'lounge';
 
@@ -177,6 +217,438 @@ export function planCabinModules(
     slots.push({ cell, cellIndex, module, moduleIndex, doorEdges });
   }
   return slots;
+}
+
+interface IndexedCell {
+  cell: { x: number; y: number };
+  cellIndex: number;
+  doorEdges: WallEdge[];
+}
+
+function indexRoom(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[]
+): IndexedCell[] {
+  return roomCells.map((cell, cellIndex) => ({
+    cell,
+    cellIndex,
+    doorEdges: [...doorEdgesFor(cell, cellIndex)],
+  }));
+}
+
+function isDoorClear(entry: IndexedCell, isSingle: boolean): boolean {
+  return entry.doorEdges.length === 0 || isSingle;
+}
+
+function solidWallsFor(entry: IndexedCell, roomCells: readonly { x: number; y: number }[]): WallEdge[] {
+  const walls = perimeterEdges(entry.cell, roomCells);
+  const doorSet = new Set(entry.doorEdges);
+  return walls.filter((edge) => !doorSet.has(edge));
+}
+
+/** Door-clear cells that expose a solid perimeter edge in `edge` direction. */
+export function cellsOnWall(
+  roomCells: readonly { x: number; y: number }[],
+  edge: WallEdge,
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[]
+): IndexedCell[] {
+  const isSingle = roomCells.length === 1;
+  return indexRoom(roomCells, doorEdgesFor).filter((entry) => {
+    if (!isDoorClear(entry, isSingle)) return false;
+    return solidWallsFor(entry, roomCells).includes(edge);
+  });
+}
+
+/** Ranked solid wall edges that have at least one placeable cell. */
+export function availableWalls(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  exclude: ReadonlySet<WallEdge> = new Set()
+): { edge: WallEdge; cells: IndexedCell[] }[] {
+  const walls: { edge: WallEdge; cells: IndexedCell[] }[] = [];
+  for (let edge = 0; edge < 4; edge++) {
+    if (exclude.has(edge as WallEdge)) continue;
+    const cells = cellsOnWall(roomCells, edge as WallEdge, doorEdgesFor);
+    if (cells.length > 0) walls.push({ edge: edge as WallEdge, cells });
+  }
+  walls.sort((a, b) => b.cells.length - a.cells.length || a.edge - b.edge);
+  return walls;
+}
+
+function pickWallEdge(
+  walls: { edge: WallEdge; cells: IndexedCell[] }[],
+  seedKey: string
+): { edge: WallEdge; cells: IndexedCell[] } | null {
+  if (walls.length === 0) return null;
+  // Prefer the longest wall; break ties with a stable seed so similar rooms vary.
+  const longest = walls[0].cells.length;
+  const top = walls.filter((w) => w.cells.length === longest);
+  return pickStable(top, `${seedKey}:wallpick`);
+}
+
+function rotationToWall(typeId: RoomTypeId, wall: WallEdge): PlacementRotation {
+  const offset = BACK_EDGE_OFFSET[typeId] ?? 0;
+  return ((wall + offset) % 4) as PlacementRotation;
+}
+
+/** Opposite edge (0↔2, 1↔3). */
+function oppositeEdge(edge: WallEdge): WallEdge {
+  return ((edge + 2) % 4) as WallEdge;
+}
+
+function takenKey(cell: { x: number; y: number }): string {
+  return `${cell.x},${cell.y}`;
+}
+
+/**
+ * Span one decoration along every door-clear cell of a chosen perimeter wall.
+ */
+function planWallSpan(
+  typeId: RoomTypeId,
+  variant: PropVariant,
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  exclude: ReadonlySet<WallEdge> = new Set(),
+  taken: Set<string> = new Set()
+): { placements: PropPlacement[]; wall: WallEdge | null } {
+  const walls = availableWalls(roomCells, doorEdgesFor, exclude);
+  const picked = pickWallEdge(walls, seedKey);
+  if (!picked) return { placements: [], wall: null };
+  const placements: PropPlacement[] = [];
+  const rotation = rotationToWall(typeId, picked.edge);
+  for (const entry of picked.cells) {
+    const key = takenKey(entry.cell);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    placements.push({
+      cell: entry.cell,
+      cellIndex: entry.cellIndex,
+      variant,
+      rotation,
+      doorEdges: entry.doorEdges,
+    });
+  }
+  return { placements, wall: picked.edge };
+}
+
+/**
+ * Dual wall-span: primary variant on one wall, secondary on a different wall.
+ * Used by crew bunks+lockers and toilet stalls+sinks.
+ */
+function planDualWallSpan(
+  typeId: RoomTypeId,
+  primary: PropVariant,
+  secondary: PropVariant,
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  const taken = new Set<string>();
+  const first = planWallSpan(typeId, primary, roomCells, doorEdgesFor, `${seedKey}:${primary}`, new Set(), taken);
+  const exclude = new Set<WallEdge>();
+  if (first.wall !== null) {
+    exclude.add(first.wall);
+    // Prefer the opposite wall when available so bunks and lockers face different sides.
+    const walls = availableWalls(roomCells, doorEdgesFor, exclude);
+    const opposite = walls.find((w) => w.edge === oppositeEdge(first.wall!));
+    // Prefer the opposite wall so bunks/lockers (or stalls/sinks) face different sides.
+    if (opposite && opposite.cells.some((c) => !taken.has(takenKey(c.cell)))) {
+      const rotation = rotationToWall(typeId, opposite.edge);
+      const placements = [...first.placements];
+      for (const entry of opposite.cells) {
+        const key = takenKey(entry.cell);
+        if (taken.has(key)) continue;
+        taken.add(key);
+        placements.push({
+          cell: entry.cell,
+          cellIndex: entry.cellIndex,
+          variant: secondary,
+          rotation,
+          doorEdges: entry.doorEdges,
+        });
+      }
+      return placements;
+    }
+  }
+  const second = planWallSpan(
+    typeId, secondary, roomCells, doorEdgesFor, `${seedKey}:${secondary}`, exclude, taken
+  );
+  return [...first.placements, ...second.placements];
+}
+
+/**
+ * Show lounge: stage spans one wall; seats fill every other door-clear cell
+ * facing toward the stage wall.
+ */
+function planShowLounge(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  const taken = new Set<string>();
+  const stage = planWallSpan('show_lounge', 'show_stage', roomCells, doorEdgesFor, `${seedKey}:stage`, new Set(), taken);
+  const stageWall = stage.wall ?? 0;
+  const seatRotation = stageWall as PlacementRotation; // chair front (−Z) toward stage wall
+  const isSingle = roomCells.length === 1;
+  const placements = [...stage.placements];
+  for (const entry of indexRoom(roomCells, doorEdgesFor)) {
+    if (!isDoorClear(entry, isSingle)) continue;
+    if (taken.has(takenKey(entry.cell))) continue;
+    // Seats need no wall of their own — fill the house facing the stage.
+    placements.push({
+      cell: entry.cell,
+      cellIndex: entry.cellIndex,
+      variant: 'show_seats',
+      rotation: seatRotation,
+      doorEdges: entry.doorEdges,
+    });
+  }
+  return placements;
+}
+
+/**
+ * Intermittent undirected fill (~half of remaining door-clear cells).
+ */
+function planIntermittentTables(
+  remaining: IndexedCell[],
+  seedKey: string,
+  variant: PropVariant = 'round_table'
+): PropPlacement[] {
+  const placements: PropPlacement[] = [];
+  for (const entry of remaining) {
+    const key = `${seedKey}:table:${entry.cell.x},${entry.cell.y}`;
+    if (hashSeed(key) % 2 !== 0) continue;
+    placements.push({
+      cell: entry.cell,
+      cellIndex: entry.cellIndex,
+      variant,
+      rotation: pickStable([0, 1, 2, 3], `${key}:spin`),
+      doorEdges: entry.doorEdges,
+    });
+  }
+  return placements;
+}
+
+/**
+ * Snack: hot-dog counter wall-spans; round tables intermittently fill the rest.
+ */
+function planSnack(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  const taken = new Set<string>();
+  const counters = planWallSpan('snack', 'snack_counter', roomCells, doorEdgesFor, `${seedKey}:counter`, new Set(), taken);
+  const isSingle = roomCells.length === 1;
+  const remaining = indexRoom(roomCells, doorEdgesFor).filter(
+    (entry) => isDoorClear(entry, isSingle) && !taken.has(takenKey(entry.cell))
+  );
+  return [...counters.placements, ...planIntermittentTables(remaining, seedKey)];
+}
+
+/**
+ * Longest axis-aligned chord of door-clear cells (a full row or column span).
+ */
+function longestSpanLines(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[]
+): { axis: 'x' | 'y'; coord: number; cells: IndexedCell[] }[] {
+  const isSingle = roomCells.length === 1;
+  const clear = indexRoom(roomCells, doorEdgesFor).filter((e) => isDoorClear(e, isSingle));
+  const byY = new Map<number, IndexedCell[]>();
+  const byX = new Map<number, IndexedCell[]>();
+  for (const entry of clear) {
+    (byY.get(entry.cell.y) ?? (byY.set(entry.cell.y, []), byY.get(entry.cell.y)!)).push(entry);
+    (byX.get(entry.cell.x) ?? (byX.set(entry.cell.x, []), byX.get(entry.cell.x)!)).push(entry);
+  }
+  const lines: { axis: 'x' | 'y'; coord: number; cells: IndexedCell[] }[] = [];
+  for (const [y, cells] of byY) {
+    cells.sort((a, b) => a.cell.x - b.cell.x);
+    lines.push({ axis: 'x', coord: y, cells });
+  }
+  for (const [x, cells] of byX) {
+    cells.sort((a, b) => a.cell.y - b.cell.y);
+    lines.push({ axis: 'y', coord: x, cells });
+  }
+  lines.sort((a, b) => b.cells.length - a.cells.length || a.coord - b.coord);
+  return lines;
+}
+
+/**
+ * Buffet counters: span a full row/column. Prefer a wall-backed line; otherwise
+ * place an interior span and orient backs against a parallel neighbor line when
+ * one exists (back-to-back), else a seeded cross-axis facing.
+ */
+function planBuffet(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  const taken = new Set<string>();
+  const isSingle = roomCells.length === 1;
+  const placements: PropPlacement[] = [];
+
+  // Prefer a true wall span when the room has perimeter cells.
+  const wallSpan = planWallSpan('buffet', 'buffet_counter', roomCells, doorEdgesFor, `${seedKey}:buffet-wall`, new Set(), taken);
+  if (wallSpan.placements.length > 0) {
+    placements.push(...wallSpan.placements);
+  } else {
+    // Interior (or wall-less) span across the longest chord.
+    const lines = longestSpanLines(roomCells, doorEdgesFor);
+    if (lines.length > 0) {
+      const primary = pickStable(
+        lines.filter((l) => l.cells.length === lines[0].cells.length),
+        `${seedKey}:buffet-line`
+      );
+      // Look for a parallel neighbor line one cell away for back-to-back pairing.
+      const neighbor = lines.find(
+        (l) =>
+          l.axis === primary.axis &&
+          Math.abs(l.coord - primary.coord) === 1 &&
+          l.cells.length > 0
+      );
+      let primaryRot: PlacementRotation;
+      let neighborRot: PlacementRotation | null = null;
+      if (neighbor) {
+        // Backs meet between the two lines.
+        if (primary.axis === 'x') {
+          // Lines run along X (constant y). Lower y faces +Y (rot 2); higher faces -Y (rot 0).
+          if (primary.coord < neighbor.coord) {
+            primaryRot = 2;
+            neighborRot = 0;
+          } else {
+            primaryRot = 0;
+            neighborRot = 2;
+          }
+        } else {
+          // Lines run along Y (constant x). Lower x faces +X (rot 1); higher faces -X (rot 3).
+          if (primary.coord < neighbor.coord) {
+            primaryRot = 1;
+            neighborRot = 3;
+          } else {
+            primaryRot = 3;
+            neighborRot = 1;
+          }
+        }
+      } else {
+        primaryRot = pickStable(
+          primary.axis === 'x' ? [0, 2] : [1, 3],
+          `${seedKey}:buffet-face`
+        ) as PlacementRotation;
+      }
+
+      for (const entry of primary.cells) {
+        taken.add(takenKey(entry.cell));
+        placements.push({
+          cell: entry.cell,
+          cellIndex: entry.cellIndex,
+          variant: 'buffet_counter',
+          rotation: primaryRot,
+          doorEdges: entry.doorEdges,
+        });
+      }
+      if (neighbor && neighborRot !== null) {
+        for (const entry of neighbor.cells) {
+          const key = takenKey(entry.cell);
+          if (taken.has(key)) continue;
+          taken.add(key);
+          placements.push({
+            cell: entry.cell,
+            cellIndex: entry.cellIndex,
+            variant: 'buffet_counter',
+            rotation: neighborRot,
+            doorEdges: entry.doorEdges,
+          });
+        }
+      }
+    }
+  }
+
+  const remaining = indexRoom(roomCells, doorEdgesFor).filter(
+    (entry) => isDoorClear(entry, isSingle) && !taken.has(takenKey(entry.cell))
+  );
+  return [...placements, ...planIntermittentTables(remaining, seedKey)];
+}
+
+/**
+ * Slots: wall-span cabinets along one perimeter wall.
+ */
+function planSlots(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  return planWallSpan('slots', 'slots', roomCells, doorEdgesFor, `${seedKey}:slots`).placements;
+}
+
+/**
+ * Room-wide prop planner. Handles wall-span, fill-other-cells, face-target,
+ * intermittent fill, back-to-back buffet, and passenger-cabin packing.
+ */
+export function planRoomProps(
+  typeId: RoomTypeId,
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string
+): PropPlacement[] {
+  if (furnitureKind(typeId) === 'none') return [];
+
+  // Passenger cabins keep bed → vanity → lounge packing.
+  if (typeId === 'bunk' || typeId === 'cabin' || typeId === 'deluxe_cabin') {
+    const plan = planCabinModules(roomCells, doorEdgesFor);
+    const placements: PropPlacement[] = [];
+    for (const slot of plan) {
+      const facing = orientFurniture(
+        typeId, slot.cell, roomCells, slot.doorEdges,
+        furnitureSeedKey(seedKey, slot.cell, slot.moduleIndex || undefined)
+      );
+      if (!facing.place) continue;
+      placements.push({
+        cell: slot.cell,
+        cellIndex: slot.cellIndex,
+        variant: 'default',
+        rotation: facing.rotation,
+        doorEdges: slot.doorEdges,
+        moduleIndex: slot.moduleIndex,
+      });
+    }
+    return placements;
+  }
+
+  if (typeId === 'staff_cabin') {
+    return planDualWallSpan('staff_cabin', 'crew_bunk', 'locker', roomCells, doorEdgesFor, seedKey);
+  }
+  if (typeId === 'toilet') {
+    return planDualWallSpan('toilet', 'toilet_stall', 'sink', roomCells, doorEdgesFor, seedKey);
+  }
+  if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, seedKey);
+  if (typeId === 'snack') return planSnack(roomCells, doorEdgesFor, seedKey);
+  if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey);
+  if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey);
+
+  // Legacy per-cell path for cocktail bar, theater, medbay, pool, etc.
+  const placements: PropPlacement[] = [];
+  roomCells.forEach((cell, cellIndex) => {
+    const doorEdges = [...doorEdgesFor(cell, cellIndex)];
+    const decision = resolveFurniture({
+      typeId,
+      cell,
+      cellIndex,
+      roomCells,
+      doorEdges,
+      seedKey: furnitureSeedKey(seedKey, cell),
+    });
+    if (!decision.place) return;
+    placements.push({
+      cell,
+      cellIndex,
+      variant: 'default',
+      rotation: decision.rotation,
+      doorEdges,
+    });
+  });
+  return placements;
 }
 
 /**

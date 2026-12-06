@@ -4,6 +4,7 @@ import {
   furnitureSeedKey,
   perimeterEdges,
   planCabinModules,
+  planRoomProps,
   resolveFurniture,
   WallEdge,
 } from '@/systems/FurnitureOrientation';
@@ -121,4 +122,82 @@ test('2×2 cabins pack bed/vanity/lounge onto door-clear cells regardless of doo
   const doorOnEmptyCorner = planCabinModules(roomCells, doorsOn({ x: 1, y: 1 }));
   expect(doorOnEmptyCorner.map((s) => s.module)).toEqual(['bed', 'vanity', 'lounge']);
   expect(doorOnEmptyCorner.map((s) => `${s.cell.x},${s.cell.y}`)).toEqual(['0,0', '0,1', '1,0']);
+});
+
+test('crew cabin wall-spans bunks on one wall and lockers on another', () => {
+  // 3×2 crew room — long walls on ±Y.
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+  ];
+  const plan = planRoomProps('staff_cabin', roomCells, () => [], 'crew-room');
+  const bunks = plan.filter((p) => p.variant === 'crew_bunk');
+  const lockers = plan.filter((p) => p.variant === 'locker');
+  expect(bunks.length).toBeGreaterThanOrEqual(2);
+  expect(lockers.length).toBeGreaterThanOrEqual(2);
+  // All bunks share one wall facing; lockers share a different wall.
+  expect(new Set(bunks.map((p) => p.rotation)).size).toBe(1);
+  expect(new Set(lockers.map((p) => p.rotation)).size).toBe(1);
+  expect(bunks[0].rotation).not.toBe(lockers[0].rotation);
+  // No cell gets both.
+  const keys = plan.map((p) => `${p.cell.x},${p.cell.y}`);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+test('toilet wall-spans stalls and sinks on separate walls', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+  ];
+  const plan = planRoomProps('toilet', roomCells, () => [], 'heads');
+  expect(plan.some((p) => p.variant === 'toilet_stall')).toBe(true);
+  expect(plan.some((p) => p.variant === 'sink')).toBe(true);
+});
+
+test('show lounge stages one wall and seats fill the rest facing the stage', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+    { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+  ];
+  const plan = planRoomProps('show_lounge', roomCells, () => [], 'cabaret');
+  const stages = plan.filter((p) => p.variant === 'show_stage');
+  const seats = plan.filter((p) => p.variant === 'show_seats');
+  expect(stages.length).toBeGreaterThanOrEqual(2);
+  expect(seats.length).toBe(roomCells.length - stages.length);
+  // Seats face the same wall the stage backs against.
+  expect(new Set(seats.map((p) => p.rotation))).toEqual(new Set(stages.map((p) => p.rotation)));
+});
+
+test('snack counters wall-span; round tables intermittently fill leftover cells', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+  ];
+  const plan = planRoomProps('snack', roomCells, () => [], 'snack-bar');
+  const counters = plan.filter((p) => p.variant === 'snack_counter');
+  const tables = plan.filter((p) => p.variant === 'round_table');
+  expect(counters.length).toBeGreaterThanOrEqual(2);
+  expect(tables.length).toBeGreaterThan(0);
+  expect(tables.length).toBeLessThan(roomCells.length - counters.length + 1);
+});
+
+test('buffet can wall-span or back-to-back span; tables fill leftovers', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+  ];
+  const plan = planRoomProps('buffet', roomCells, () => [], 'seafood');
+  expect(plan.some((p) => p.variant === 'buffet_counter')).toBe(true);
+});
+
+test('slots wall-span along one perimeter wall', () => {
+  const roomCells = [
+    { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+    { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
+  ];
+  const plan = planRoomProps('slots', roomCells, () => [], 'slot-floor');
+  expect(plan.length).toBeGreaterThanOrEqual(2);
+  expect(plan.every((p) => p.variant === 'slots')).toBe(true);
+  expect(new Set(plan.map((p) => p.rotation)).size).toBe(1);
 });

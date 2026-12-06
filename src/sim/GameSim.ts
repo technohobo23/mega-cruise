@@ -2932,7 +2932,7 @@ export class GameSim {
         this.stats.health = clamp(this.stats.health + 1.8 * efficiency * dt, 0, 100);
         target.cleanliness = clamp(target.cleanliness + 3.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'dealer') {
-        const dealerBonus = (target.typeId === 'blackjack' ? 14 : 7) * efficiency * portSpendMult * dt;
+        const dealerBonus = 14 * efficiency * portSpendMult * dt;
         this.funds += dealerBonus;
         this.voyageOnboardRev += dealerBonus;
         this.stats.boredom = clamp(this.stats.boredom + 0.9 * efficiency * dt, 0, 100);
@@ -3135,14 +3135,14 @@ export class GameSim {
       return this.pickStickyDirtTarget(eligible, stickyRoomId);
     }
     if (role === 'dealer') {
+      return eligible.find((r) => r.typeId === 'blackjack') ?? eligible[0];
+    }
+    if (role === 'chef' || role === 'waiter') {
       return (
-        eligible.find((r) => r.typeId === 'blackjack') ??
+        eligible.find((r) => r.typeId === 'restaurant') ??
         eligible.find((r) => r.typeId === 'slots') ??
         eligible[0]
       );
-    }
-    if (role === 'chef' || role === 'waiter') {
-      return eligible.find((r) => r.typeId === 'restaurant') ?? eligible[0];
     }
     if (role === 'medic') {
       return eligible.find((r) => r.typeId === 'medbay') ?? eligible[0];

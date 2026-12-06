@@ -17,10 +17,8 @@ import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
 import {
   doorEdgesForCell,
-  furnitureSeedKey,
-  orientFurniture,
-  planCabinModules,
-  resolveFurniture,
+  planRoomProps,
+  PropPlacement,
 } from '@/systems/FurnitureOrientation';
 
 export type EdgeCell = WallSegment;
@@ -164,32 +162,8 @@ export class ShipRenderer {
           }
         }
       });
-      if (cabinType) {
-        // Pack bed/vanity/lounge onto door-clear cells so door side does not drop a whole annex.
-        const plan = planCabinModules(room.cells, (cell) =>
-          doorEdgesForCell(cell.x, cell.y, room.z, this.hasDoor));
-        for (const slot of plan) {
-          const facing = orientFurniture(
-            room.typeId, slot.cell, room.cells, slot.doorEdges,
-            furnitureSeedKey(room.typeId, slot.cell, slot.moduleIndex || undefined));
-          if (!facing.place) continue;
-          if (slot.module === 'bed') this.models.build(room.typeId, parent!, slot.cell.x, slot.cell.y, facing.rotation);
-          else this.models.buildCabinAnnex(cabinType, parent!, slot.cell.x, slot.cell.y, facing.rotation, slot.moduleIndex);
-        }
-      } else {
-        room.cells.forEach((cell, index) => {
-          if (room.typeId === 'swimming_pool') return;
-          const doors = doorEdgesForCell(cell.x, cell.y, room.z, this.hasDoor);
-          const main = resolveFurniture({
-            typeId: room.typeId,
-            cell,
-            cellIndex: index,
-            roomCells: room.cells,
-            doorEdges: doors,
-            seedKey: furnitureSeedKey(room.typeId, cell),
-          });
-          if (main.place) this.models.build(room.typeId, parent!, cell.x, cell.y, main.rotation);
-        });
+      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide') {
+        this.stampRoomProps(parent!, room.typeId, room.cells, room.z, room.typeId);
       }
     }
     for (const [z, parent] of deckGroups) {
@@ -201,6 +175,35 @@ export class ShipRenderer {
     }
     this.assets.batch(this.rooms);
     for (const { parent, type, cells } of tiles.values()) if (type !== 'swimming_pool') this.addTiles(parent, cells, this.materials.room(type), 0.018);
+  }
+
+  /**
+   * Stamp planned props for a room (wall-span packs, cabin modules, legacy density).
+   * Optional `onlyCells` limits ghosts to the painted subset of an extend preview.
+   */
+  private stampRoomProps(
+    parent: THREE.Group,
+    typeId: RoomTypeId,
+    roomCells: readonly { x: number; y: number }[],
+    z: number,
+    seedKey: string,
+    onlyCells?: Set<string>
+  ): void {
+    const cabinType = isCabinType(typeId) ? typeId : null;
+    const plan: PropPlacement[] = planRoomProps(
+      typeId,
+      roomCells,
+      (cell) => doorEdgesForCell(cell.x, cell.y, z, this.hasDoor),
+      seedKey
+    );
+    for (const slot of plan) {
+      if (onlyCells && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
+      if (cabinType && slot.moduleIndex && slot.moduleIndex > 0) {
+        this.models.buildCabinAnnex(cabinType, parent, slot.cell.x, slot.cell.y, slot.rotation, slot.moduleIndex);
+      } else {
+        this.models.build(typeId, parent, slot.cell.x, slot.cell.y, slot.rotation, slot.variant);
+      }
+    }
   }
 
   private addTiles(parent: THREE.Group, cells: { x: number; y: number }[], material: THREE.Material, y: number): void {
@@ -540,34 +543,9 @@ export class ShipRenderer {
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
         else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
-        else if (isCabinType(type)) {
+        else {
           const preview = new Set(placement.cells.map((c) => `${c.x},${c.y}`));
-          const plan = planCabinModules(layoutCells, (cell) =>
-            doorEdgesForCell(cell.x, cell.y, this.activeDeck, this.hasDoor));
-          for (const slot of plan) {
-            if (!preview.has(`${slot.cell.x},${slot.cell.y}`)) continue;
-            const facing = orientFurniture(
-              type, slot.cell, layoutCells, slot.doorEdges,
-              furnitureSeedKey(seedBase, slot.cell, slot.moduleIndex || undefined));
-            if (!facing.place) continue;
-            if (slot.module === 'bed') this.models.build(type, furniture, slot.cell.x, slot.cell.y, facing.rotation);
-            else this.models.buildCabinAnnex(type, furniture, slot.cell.x, slot.cell.y, facing.rotation, slot.moduleIndex);
-          }
-        } else {
-          placement.cells.forEach((cell, index) => {
-            const layoutIndex = layoutCells.findIndex((c) => c.x === cell.x && c.y === cell.y);
-            const cellIndex = layoutIndex >= 0 ? layoutIndex : index;
-            const cellDoors = doorEdgesForCell(cell.x, cell.y, this.activeDeck, this.hasDoor);
-            const main = resolveFurniture({
-              typeId: type,
-              cell,
-              cellIndex,
-              roomCells: layoutCells,
-              doorEdges: cellDoors,
-              seedKey: furnitureSeedKey(seedBase, cell),
-            });
-            if (main.place) this.models.build(type, furniture, cell.x, cell.y, main.rotation);
-          });
+          this.stampRoomProps(furniture, type, layoutCells, this.activeDeck, seedBase, preview);
         }
       }
       furniture.traverse((object) => {
