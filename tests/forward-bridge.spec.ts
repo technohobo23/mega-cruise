@@ -118,7 +118,7 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
     const scene = (window as ProbedWindow).__bridgeScene!;
     return scene.children.filter(o => o.userData.shipId).map(ship => {
       const bridge = ship.getObjectByName('forward-bridge') ?? ship.getObjectByName('stern-bridge');
-      return { id: ship.userData.shipId as string, active: Boolean(ship.userData.active), name: bridge?.name,
+      return { id: ship.userData.shipId as string, active: Boolean(ship.userData.active), exteriorOnly: Boolean(ship.userData.exteriorOnly), name: bridge?.name,
         x: bridge?.position.x, y: bridge?.position.y, weather: Boolean(ship.getObjectByName('bridge-weather-apparatus')),
         instruments: ['bridge-radar-rotor', 'bridge-anemometer-rotor', 'bridge-wind-vane'].map(name => {
           const rotor = ship.getObjectByName(name);
@@ -129,12 +129,15 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
   await expect.poll(async () => (await inspect()).find(s => s.id === 'ship-4')?.name).toBe('forward-bridge');
   const fleet = await inspect();
   for (const id of ['ship-1', 'ship-2']) expect(fleet.find(s => s.id === id)).toMatchObject({ name: 'stern-bridge', weather: false });
-  for (const id of ['ship-3', 'ship-4']) expect(fleet.find(s => s.id === id)).toMatchObject({ name: 'forward-bridge', weather: true });
+  expect(fleet.find(s => s.id === 'ship-3')).toMatchObject({ name: 'forward-bridge', weather: true, exteriorOnly: true });
+  expect(fleet.find(s => s.id === 'ship-3')!.x).toBeCloseTo(deckOffsetX(2) + 16 + 0.35);
+  expect(fleet.find(s => s.id === 'ship-3')!.y).toBeCloseTo(deckElevation(3));
+  expect(fleet.find(s => s.id === 'ship-4')).toMatchObject({ name: 'forward-bridge', weather: true, exteriorOnly: false });
   const checkMotion = async () => {
     const before = await inspect();
-    for (const id of ['ship-3', 'ship-4']) {
-      const angles = before.find(ship => ship.id === id)!.instruments.map(rotor => rotor!.angle);
-      await expect.poll(async () => (await inspect()).find(ship => ship.id === id)!.instruments.every((rotor, i) =>
+    for (const ship of before.filter(current => current.name === 'forward-bridge')) {
+      const angles = ship.instruments.map(rotor => rotor!.angle);
+      await expect.poll(async () => (await inspect()).find(current => current.id === ship.id)!.instruments.every((rotor, i) =>
         rotor && rotor.meshes > 0 && Math.abs(rotor.angle - angles[i]) > 0.001)).toBe(true);
     }
   };
@@ -156,6 +159,11 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
   await page.locator('[data-mm-deck="2"]').click();
   await expect.poll(async () => (await inspect()).find(s => s.active)?.name).toBe('forward-bridge');
   expect((await inspect()).find(s => s.active)?.x).toBeCloseTo(deckOffsetX(2) + 16 + 0.35);
+  const switched = await inspect(), originalLiner = fleet.find(s => s.id === 'ship-3')!;
+  expect(switched.find(s => s.active)!.x).toBeCloseTo(originalLiner.x!);
+  expect(switched.find(s => s.active)!.y).toBeCloseTo(originalLiner.y!);
+  expect(switched.find(s => s.id === 'ship-4')!.x).toBeCloseTo(grown.x!);
+  expect(switched.find(s => s.id === 'ship-4')!.y).toBeCloseTo(grown.y!);
   await page.screenshot({ path: 'test-results/ocean-liner-forward-bridge.png' });
   await checkMotion();
   await page.evaluate(() => {

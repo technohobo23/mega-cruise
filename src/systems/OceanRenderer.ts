@@ -12,6 +12,7 @@ import { OceanOptics } from '@/systems/OceanOptics';
 import { OceanSpray } from '@/systems/OceanSpray';
 import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
 import { beachWaterMaterial, TIAMAT_POOL_WATER_Y } from '@/systems/TiamatBeachMaterials';
+import { tiamatHullBounds } from '@/systems/TiamatStructure';
 
 export class OceanRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -21,6 +22,8 @@ export class OceanRenderer {
   private readonly optics = new OceanOptics();
   private poolOptics: OceanOptics | null = null;
   private readonly poolMaterial: THREE.ShaderMaterial;
+  private readonly poolFrustum = new THREE.Frustum();
+  private readonly poolViewProjection = new THREE.Matrix4();
   private readonly spray = new OceanSpray();
   private timer: OceanGpuTimer | null = null;
   private pendingDt = 0;
@@ -53,6 +56,7 @@ export class OceanRenderer {
         uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 }, uDrydock: { value: 0 },
         uSize: { value: new THREE.Vector2(10, 6) },
         uBowLength: { value: bowLength(6) },
+        uSternX: { value: -1.85 },
         uBasinBounds: { value: this.drydock.waterCutout },
         uSecondBasinBounds: { value: this.drydock.secondaryWaterCutout },
       },
@@ -86,6 +90,7 @@ export class OceanRenderer {
     uniforms.uIntl.value += ((snap.inInternationalWaters ? 1 : 0) - uniforms.uIntl.value) * Math.min(1, dt);
     uniforms.uSize.value.set(width, height);
     uniforms.uBowLength.value = bowLength(height);
+    uniforms.uSternX.value = snap.vesselClassId === 'tiamat' ? tiamatHullBounds(width, height).minX : -1.85;
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
     this.pier.visible = snap.phase === 'docked';
     const entryX = boardingWorldX(snap.hullWidth, snap.deckCount, snap.vesselClassId);
@@ -115,7 +120,7 @@ export class OceanRenderer {
       this.timer.end();
       const uniforms = this.water.material.uniforms;
       this.timer.begin('wake');
-      this.wake.update(renderer,dt,this.time,this.speed,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.shipId);
+      this.wake.update(renderer,dt,this.time,this.speed,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.shipId,uniforms.uSternX.value);
       this.timer.end();
       for (let band=0; band<3; band++) {
         uniforms[`uDisplacement${band}`].value=this.simulation.displacement[band];
@@ -127,11 +132,12 @@ export class OceanRenderer {
       this.optics.capture(renderer,this.scene,camera,this.water,this.spray.root);
       this.capturePools(renderer, camera);
       this.timer.end();
-      this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y);
+      this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y,uniforms.uSternX.value);
       this.water.userData.ocean = {
         bands:3, resolution:256, persistentWake:true, gpuTimerSupported:this.timer.supported,
         gpuMilliseconds:this.timer.milliseconds, gpuSamples:this.timer.samples,
         reflectionSize:[this.optics.reflection.width,this.optics.reflection.height],
+        sternX: uniforms.uSternX.value,
       };
     } finally {
       this.timer.end();
@@ -149,9 +155,10 @@ export class OceanRenderer {
 
   /** Pools share the ocean's GPU spectrum and optics, with a mirror at their own elevation. */
   private capturePools(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    this.poolFrustum.setFromProjectionMatrix(this.poolViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let visible = false;
     this.scene.traverseVisible(object => {
-      if (object instanceof THREE.Mesh && object.material === this.poolMaterial) visible = true;
+      if (object instanceof THREE.Mesh && object.material === this.poolMaterial && this.poolFrustum.intersectsObject(object)) visible = true;
     });
     if (!visible) return;
     this.poolOptics ??= new OceanOptics(TIAMAT_POOL_WATER_Y);

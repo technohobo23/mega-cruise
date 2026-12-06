@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { DECK_HEIGHT, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
+import { bridgePlacement } from '@/systems/BridgeLayout';
 
 /** The bridge sits one level above the top deck, supported only by that deck's stern apron. */
 export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, height: number, deckCount: number): THREE.Group {
   const bridge = new THREE.Group();
   bridge.name = 'stern-bridge';
-  const topDeck = deckCount - 1;
-  bridge.position.set(deckOffsetX(topDeck) - 1.05, deckElevation(deckCount), (height - 1) / 2);
+  const anchor = bridgePlacement('coastal_bucket', 0, height, deckCount);
+  bridge.position.set(anchor.x, anchor.y, anchor.z);
   parent.add(bridge);
   const depth = Math.max(1.7, height * 0.45);
   const support = assets.box(bridge, 0, -DECK_HEIGHT / 2, 0, 0.82, DECK_HEIGHT, depth * 0.88, 0xe4e4d5);

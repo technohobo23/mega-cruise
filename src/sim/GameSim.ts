@@ -220,6 +220,7 @@ export class GameSim {
     const stairs = this.deckCallbacks.listStairCells?.() ?? [];
     for (let z = 0; z < this.deckCount; z++) {
       const roomsOnDeck = this.rooms.filter((r) => r.z === z);
+      if (!roomsOnDeck.length) continue;
       const accessCells = stairs.filter((s) => s.z === z).map((s) => ({ x: s.x, y: s.y }));
       if (z === 0) {
         const gw = this.getGangwayCell();

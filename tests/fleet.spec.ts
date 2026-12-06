@@ -356,7 +356,7 @@ test('Tiamat purchase and tier cards span two columns, all decks render and the 
         .map((obj) => ((obj as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex()) };
   });
   expect(rendered.floors).toBe(12);
-  expect(rendered.floorTiles).toEqual([946, 946, 934, 818, 810, 806, 802, 798, 794, 792, 784, 784]);
+  expect(rendered.floorTiles).toEqual([838, 838, 838, 778, 778, 782, 778, 782, 778, 784, 784, 784]);
   expect(rendered.elevations).toEqual(Array.from({ length: 12 }, (_, i) => deckElevation(i)));
   expect(rendered.hullColors).toContain(0x3588bc);
   await page.screenshot({ path: 'test-results/tiamat-structure.png' });
@@ -388,6 +388,51 @@ test('Tiamat purchase and tier cards span two columns, all decks render and the 
   await page.locator('[data-upgrade-vessel="party_ferry"]').click();
   await expect.poll(async () => (await saved(page)).sim.vesselClassId).toBe('party_ferry');
   expect((await saved(page)).sim.inactiveShips).toHaveLength(4);
+  expect(errors).toEqual([]);
+});
+
+test('Tiamat cutaways reuse decks, bound hull memory and invalidate after construction', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await seedBrowser(page, { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12,
+    rooms: [structuredClone(cabin), { ...structuredClone(cabin), id: 'room-2', z: 11, x: 42, y: 5,
+      cells: [{ x: 42, y: 5 }, { x: 43, y: 5 }, { x: 42, y: 6 }, { x: 43, y: 6 }] }],
+    staff: [], voyageNumber: 8 });
+  const inspect = () => page.evaluate(() => {
+    const ship = (window as ProbedWindow).__fleetProbe!.scene.getObjectByName('ship-renderer')!;
+    return { hull: ship.getObjectByName('ship-hull')!.uuid,
+      floor: ship.getObjectByName('deck-floor-0')!.uuid,
+      walls: ship.getObjectByName('deck-walls-0')!.uuid,
+      rooms: ship.getObjectByName('deck-rooms-0')!.uuid,
+      upperRoomsVisible: ship.getObjectByName('deck-rooms-11')!.visible,
+      upperFloorVisible: ship.getObjectByName('deck-floor-11')!.visible,
+      cachedHulls: ship.userData.cachedHullViews };
+  });
+  const initial = await inspect();
+  await page.locator('[data-mm-deck="0"]').click();
+  expect(await inspect()).toMatchObject({ floor: initial.floor, walls: initial.walls, rooms: initial.rooms,
+    upperRoomsVisible: false, upperFloorVisible: false, cachedHulls: 2 });
+  await page.locator('[data-mm-deck="11"]').click();
+  expect(await inspect()).toEqual({ ...initial, cachedHulls: 2 });
+  await page.locator('[data-mm-deck="8"]').click();
+  expect((await inspect()).cachedHulls).toBe(3);
+  await page.locator('[data-mm-deck="9"]').click();
+  expect((await inspect()).cachedHulls).toBe(3);
+  await page.locator('[data-mm-deck="11"]').click();
+  expect((await inspect()).hull).toBe(initial.hull);
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="solid"]').click();
+  const position = await projectActiveCell(page, 40, 7.48, 11);
+  await page.mouse.click(position.x, position.y);
+  await page.mouse.click(position.x, position.y);
+  await expect.poll(async () => (await saved(page)).walls.some(w => w.z === 11 && w.x === 40 && w.y >= 7)).toBe(true);
+  const edited = await inspect();
+  expect(edited.hull).not.toBe(initial.hull);
+  expect(edited.cachedHulls).toBe(1);
+  await page.locator('[data-mm-deck="8"]').click();
+  await page.locator('[data-mm-deck="11"]').click();
+  expect((await inspect()).hull).toBe(edited.hull);
   expect(errors).toEqual([]);
 });
 
@@ -572,6 +617,13 @@ test('buying, building and selecting ships moves the camera and preserves layout
   expect(purchase.sim.rooms).toEqual([]);
   expect(purchase.sim.inactiveShips[0].rooms).toEqual(original.sim.rooms);
   expect(purchase.sim.inactiveShips[0].staff).toEqual(original.sim.staff);
+  expect(await page.evaluate(() => {
+    const scene = (window as ProbedWindow).__fleetProbe!.scene;
+    const berthed = scene.getObjectByName('berthed-ship-1')!;
+    return { exteriorOnly: berthed.userData.exteriorOnly,
+      interior: Boolean(berthed.getObjectByName('ship-rooms')!.children.length),
+      detailedShips: scene.children.filter(object => object.name === 'ship-renderer').length };
+  })).toEqual({ exteriorOnly: true, interior: false, detailedShips: 1 });
   await expect.poll(() => page.evaluate(() => {
     const scene = (window as ProbedWindow).__fleetProbe!.scene;
     return scene.children.find((object) => object.name === 'pier-9-drydock')!.userData.berthCount;

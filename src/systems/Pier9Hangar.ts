@@ -44,6 +44,7 @@ class HangarBuilder {
     this.gantry();
     this.utilities();
     this.assets.batch(this.details);
+    this.assets.batch(this.lights);
     for (const mesh of this.details.children) {
       if (mesh instanceof THREE.Mesh && mesh.material === this.materials.glazing) mesh.castShadow = false;
     }

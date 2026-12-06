@@ -27,6 +27,10 @@ export class DeckMaterials {
 
   constructor(private readonly assets: ThreeAssets) {
     this.cabins = new CabinMaterials(assets);
+    this.teak = assets.surface('deck/teak', () => this.createTeak());
+  }
+
+  private createTeak(): THREE.MeshStandardMaterial {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
@@ -49,7 +53,7 @@ export class DeckMaterials {
       const joint = (plank * 89) % 230 + 12;
       ctx.fillRect(x, joint, 32, 1);
     }
-    this.teak = new THREE.MeshStandardMaterial({ map: assets.texture(canvas), roughness: 0.82, color: 0xffefd4 });
+    return new THREE.MeshStandardMaterial({ map: this.assets.texture(canvas), roughness: 0.82, color: 0xffefd4 });
   }
 
   room(type: RoomTypeId): THREE.MeshStandardMaterial {
@@ -57,6 +61,12 @@ export class DeckMaterials {
     if (isCabinType(type)) return this.cabins.floor(type);
     let material = this.rooms.get(type);
     if (material) return material;
+    material = this.assets.surface(`deck/room/${type}`, () => this.createRoom(type));
+    this.rooms.set(type, material);
+    return material;
+  }
+
+  private createRoom(type: RoomTypeId): THREE.MeshStandardMaterial {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;
     const ctx = canvas.getContext('2d')!;
@@ -80,15 +90,13 @@ export class DeckMaterials {
       ctx.strokeStyle = colors[1];
       ctx.strokeRect(10, 10, 108, 108);
     }
-    material = new THREE.MeshStandardMaterial({
+    return new THREE.MeshStandardMaterial({
       map: this.assets.texture(canvas), roughness: 0.78, metalness: 0,
     });
-    this.rooms.set(type, material);
-    return material;
   }
 
   dispose(): void {
-    this.teak.dispose();
-    this.rooms.forEach((material) => material.dispose());
+    // Shared floor finishes and textures are owned by ThreeAssets across ship selections.
+    this.rooms.clear();
   }
 }

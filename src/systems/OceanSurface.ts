@@ -19,7 +19,7 @@ export function createOceanGeometry(): THREE.PlaneGeometry {
 }
 
 const shared = `
-  uniform float uTime, uTravel, uSailing, uIntl, uDrydock, uBowLength;
+  uniform float uTime, uTravel, uSailing, uIntl, uDrydock, uBowLength, uSternX;
   uniform vec2 uSize;
   uniform sampler2D uDisplacement0, uDisplacement1, uDisplacement2;
   uniform sampler2D uSlope0, uSlope1, uSlope2;
@@ -29,9 +29,9 @@ const shared = `
   float hullDistance(vec2 p) {
     float beam = uSize.y*0.5+0.22;
     float bowT = clamp((p.x-uSize.x+0.4)/(uBowLength+0.4),0.0,1.0);
-    float sternT = clamp((-0.6-p.x)/1.25,0.0,1.0);
+    float sternT = clamp((uSternX+1.25-p.x)/1.25,0.0,1.0);
     beam *= (1.0-pow(bowT,1.6))*sqrt(max(0.0,1.0-sternT*sternT));
-    vec2 d = vec2(max(-1.85-p.x,p.x-uSize.x-uBowLength),abs(p.y-(uSize.y-1.0)*0.5)-beam);
+    vec2 d = vec2(max(uSternX-p.x,p.x-uSize.x-uBowLength),abs(p.y-(uSize.y-1.0)*0.5)-beam);
     return length(max(d,0.0))+min(max(d.x,d.y),0.0);
   }
   vec2 wakeUv(vec2 p) { return (p-uWakeBounds.xy)/(uWakeBounds.zw-uWakeBounds.xy); }

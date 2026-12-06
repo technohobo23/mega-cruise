@@ -12,17 +12,17 @@ export class OceanSpray {
     for (let i=0; i<seeds.length; i++) seeds[i] = ((Math.sin(i*127.1+311.7)*43758.5453)%1+1)%1;
     geometry.setAttribute('aSeed',new THREE.Float32BufferAttribute(seeds,4));
     this.material = new THREE.ShaderMaterial({
-      uniforms: { uTime:{value:0}, uStrength:{value:0}, uSize:{value:new THREE.Vector2(10,6)}, uBow:{value:7.4}, uHeight:{value:1000} },
+      uniforms: { uTime:{value:0}, uStrength:{value:0}, uSize:{value:new THREE.Vector2(10,6)}, uBow:{value:7.4}, uHeight:{value:1000}, uSternX:{value:-1.85} },
       vertexShader: `
         attribute vec4 aSeed;
-        uniform float uTime, uStrength, uBow, uHeight;
+        uniform float uTime, uStrength, uBow, uHeight, uSternX;
         uniform vec2 uSize;
         varying float vAlpha;
         void main() {
           float age = fract(uTime*1.5+aSeed.w);
           float side = aSeed.x>0.5 ? 1.0 : -1.0;
           bool bow = aSeed.z>0.65;
-          vec3 p = vec3(bow ? uSize.x+uBow-0.15 : -2.0, -0.15, (uSize.y-1.0)*0.5);
+          vec3 p = vec3(bow ? uSize.x+uBow-0.15 : uSternX-0.15, -0.15, (uSize.y-1.0)*0.5);
           p.x -= age*(bow ? 0.7 : 1.4);
           p.z += side*((bow ? 0.12 : uSize.y*0.18)+age*(0.15+aSeed.y*0.6));
           p.y += age*(0.55+aSeed.y*0.4)-age*age*0.9;
@@ -44,9 +44,10 @@ export class OceanSpray {
     this.root = new THREE.Points(geometry,this.material);
     this.root.name = 'ocean-hull-spray'; this.root.frustumCulled = false;
   }
-  update(time:number, strength:number, width:number, height:number, bow:number, bufferHeight:number):void {
+  update(time:number, strength:number, width:number, height:number, bow:number, bufferHeight:number, sternX = -1.85):void {
     const u = this.material.uniforms;
     u.uTime.value=time; u.uStrength.value=strength; u.uSize.value.set(width,height); u.uBow.value=bow; u.uHeight.value=bufferHeight;
+    u.uSternX.value = sternX;
     this.root.visible = strength>0.01;
   }
   dispose():void { this.root.geometry.dispose(); this.material.dispose(); this.root.removeFromParent(); }

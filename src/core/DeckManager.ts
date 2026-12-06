@@ -69,6 +69,18 @@ export class DeckManager {
   /** Per-deck player stairs keyed `"x,y"`. Walkable corridor seeds; block rooms. */
   private stairs: Map<string, StairGraphic>[] = [];
   private activeDeck = 0;
+  private layoutRevision = 0;
+  private readonly connectivityCache = new Map<number, { signature: string; result: {
+    gangway: { x: number; y: number }; reachableHallwayKeys: Set<string>;
+    connectedRoomIds: string[]; disconnectedRoomIds: string[];
+  } }>();
+
+  getLayoutRevision(): number { return this.layoutRevision; }
+
+  private layoutChanged(): void {
+    this.layoutRevision++;
+    this.connectivityCache.clear();
+  }
 
   constructor(width: number, height: number, deckCount: number, private vesselClassId: VesselClassId = 'coastal_bucket') {
     if (width < 1 || height < 1) {
@@ -104,7 +116,9 @@ export class DeckManager {
     return this.footprint.height;
   }
 
-  setVesselClass(id: VesselClassId): void { this.vesselClassId = id; }
+  setVesselClass(id: VesselClassId): void {
+    if (id !== this.vesselClassId) { this.vesselClassId = id; this.layoutChanged(); }
+  }
 
   isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
     return isVesselDeckCell(this.vesselClassId, this.footprint.width, this.getHeight(), this.getDeckCount(), x, y, z);
@@ -145,6 +159,7 @@ export class DeckManager {
    * New decks start empty (no factory bow glazing); lower decks keep their panels.
    */
   addDeck(): number {
+    this.layoutChanged();
     this.decks.push(new Map());
     this.walls.push(new Map());
     this.doors.push(new Map());
@@ -189,6 +204,7 @@ export class DeckManager {
       throw new Error(`Invalid footprint ${width}×${height}; must be positive integers`);
     }
     // Shared footprint rule: one size applies to every deck.
+    this.layoutChanged();
     const previousHeight = this.getHeight();
     this.footprint = { width, height };
     this.refreshBowWindows();
@@ -311,6 +327,7 @@ export class DeckManager {
 
   toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y, z);
+    this.layoutChanged();
     const map = this.walls[z];
     const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (existing) {
@@ -327,6 +344,7 @@ export class DeckManager {
   addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean): boolean {
     this.assertInBounds(x, y, z);
     if (this.getWallStyle(x, y, edge, z) === style) return false;
+    this.layoutChanged();
     const previous = this.allWallKeys(x, y, edge, z).map((key) => this.walls[z].get(key)).find((panel) => panel !== undefined);
     const followsBow = bowWindow ?? (Boolean(previous?.bowWindow) && isGlassWall(style));
     this.clearEdgeKeys(this.doors[z], x, y, edge, z);
@@ -341,6 +359,7 @@ export class DeckManager {
    */
   toggleDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y, z);
+    this.layoutChanged();
     const map = this.doors[z];
     const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (existing) {
@@ -358,6 +377,7 @@ export class DeckManager {
     const map = this.doors[z];
     const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
     if (!existing) return false;
+    this.layoutChanged();
     map.delete(existing);
     return true;
   }
@@ -546,11 +566,15 @@ export class DeckManager {
 
   setStair(x: number, y: number, graphic: StairGraphic, z = this.activeDeck): void {
     this.assertInBounds(x, y, z);
+    if (this.stairs[z].get(`${x},${y}`) === graphic) return;
+    this.layoutChanged();
     this.stairs[z].set(`${x},${y}`, graphic);
   }
 
   clearStair(x: number, y: number, z = this.activeDeck): boolean {
-    return this.stairs[z]?.delete(`${x},${y}`) ?? false;
+    const removed = this.stairs[z]?.delete(`${x},${y}`) ?? false;
+    if (removed) this.layoutChanged();
+    return removed;
   }
 
   /**
@@ -621,6 +645,14 @@ export class DeckManager {
     disconnectedRoomIds: string[];
   } {
     const { width, height } = this.getFootprint(z);
+    const signature = roomsOnDeck.map(r => `${r.id}:${r.typeId}:${r.cells.map(c => `${c.x},${c.y}`).join('/')}`).join(';');
+    const cached = this.connectivityCache.get(z);
+    if (cached?.signature === signature) {
+      const result = cached.result;
+      // Callers may inspect or mutate their report without corrupting future queries.
+      return { gangway: { ...result.gangway }, reachableHallwayKeys: new Set(result.reachableHallwayKeys),
+        connectedRoomIds: [...result.connectedRoomIds], disconnectedRoomIds: [...result.disconnectedRoomIds] };
+    }
     const gangway = this.getGangwayCell();
     const occupied = new Set<string>();
     const hallwayCells = new Set<string>();
@@ -697,7 +729,10 @@ export class DeckManager {
       else disconnectedRoomIds.push(room.id);
     }
 
-    return { gangway, reachableHallwayKeys, connectedRoomIds, disconnectedRoomIds };
+    const result = { gangway, reachableHallwayKeys, connectedRoomIds, disconnectedRoomIds };
+    this.connectivityCache.set(z, { signature, result: { gangway: { ...gangway }, reachableHallwayKeys: new Set(reachableHallwayKeys),
+      connectedRoomIds: [...connectedRoomIds], disconnectedRoomIds: [...disconnectedRoomIds] } });
+    return result;
   }
 
   /**
@@ -804,6 +839,7 @@ export class DeckManager {
 
   /** Wipe every wall, door, and stair on every deck (fresh redesign after buying a new vessel). */
   clearAllWallsAndDoors(withBowWindows = false): void {
+    this.layoutChanged();
     for (let z = 0; z < this.walls.length; z++) {
       this.walls[z].clear();
       this.doors[z].clear();
@@ -838,6 +874,7 @@ export class DeckManager {
   ): void {
     void _previousSternRows;
     void _previousTiamatSternVersion;
+    this.layoutChanged();
     this.footprint = { width, height };
     this.decks = [];
     this.walls = [];

@@ -118,7 +118,9 @@ export class ThreeAssets {
         if (owner.userData.staticBatch === false) return;
       }
       const keptAttributes = new Set(['position', 'normal', 'uv', ...(object.geometry.userData.batchAttributes ?? [])]);
-      let geometry = object.geometry.clone();
+      // Parametric geometry.clone() invokes its expensive constructor before copy().
+      // The batch needs buffer data, not a second rounded-box/tube generation.
+      let geometry = new THREE.BufferGeometry().copy(object.geometry);
       geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, object.matrixWorld));
       if (geometry.index) {
         const indexed = geometry;

@@ -10,6 +10,7 @@ import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId, VesselClassId } 
 import { CameraController } from '@/systems/CameraController';
 import { GridInteraction, GridPointer } from '@/systems/GridInteraction';
 import { ShipRenderer, HighlightCell, PlacementPreview } from '@/systems/ShipRenderer';
+import { BerthedShipRenderer } from '@/systems/BerthedShipRenderer';
 import { ShipAgents } from '@/systems/ShipAgents';
 import { parkPathBlockers } from '@/systems/WaterslideLayout';
 import { OceanRenderer } from '@/systems/OceanRenderer';
@@ -37,7 +38,7 @@ export class ShipDeckScene {
   private agents: ShipAgents;
   private ocean: OceanRenderer;
   private shipLayouts = new Map<string, ShipLayout>();
-  private inactiveRenderers = new Map<string, ShipRenderer>();
+  private inactiveRenderers = new Map<string, BerthedShipRenderer>();
   private overlayMode: OverlayMode = 'normal';
   private saveTimer: number | null = null;
   private isHydratingSave = false;
@@ -118,14 +119,10 @@ export class ShipDeckScene {
       onShipChanging: (shipId) => {
         this.shipLayouts.set(shipId, this.captureLayout());
         this.renderer.clearInteraction();
-        this.renderer.root.name = `berthed-${shipId}`;
-        this.renderer.root.userData.active = false;
-        this.inactiveRenderers.set(shipId, this.renderer);
       },
       onShipChanged: (ship) => {
-        this.renderer = this.inactiveRenderers.get(ship.id) ?? new ShipRenderer(this.scene, this.assets);
+        this.inactiveRenderers.get(ship.id)?.dispose();
         this.inactiveRenderers.delete(ship.id);
-        this.renderer.root.name = 'ship-renderer';
         const layout = this.shipLayouts.get(ship.id);
         this.deckManager = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
         if (layout) {
@@ -609,23 +606,16 @@ export class ShipDeckScene {
       if (ship.id === snap.activeShipId) continue;
       let renderer = this.inactiveRenderers.get(ship.id);
       if (!renderer) {
-        renderer = new ShipRenderer(this.scene, this.assets);
+        renderer = new BerthedShipRenderer(this.scene, this.assets);
         renderer.root.name = `berthed-${ship.id}`;
         renderer.root.userData.shipId = ship.id;
         renderer.root.userData.active = false;
         this.inactiveRenderers.set(ship.id, renderer);
       }
-      const deck = new DeckManager(ship.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
-      const saved = this.shipLayouts.get(ship.id);
-      if (saved) {
-        deck.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount, saved.walls, saved.doors, saved.stairs);
-        saved.walls = deck.exportAllWalls();
-      }
-      deck.setActiveDeck(ship.deckCount - 1);
       const position = layout.ships.find((entry) => entry.id === ship.id)!;
       renderer.root.position.set(position.x, 0, position.z);
       renderer.root.visible = snap.phase === 'drydock';
-      renderer.redraw(deck, { ...snap, ...ship });
+      renderer.redraw(ship, this.shipLayouts.get(ship.id));
     }
   }
 
