@@ -420,6 +420,7 @@ export class SimHud {
       tier: snap.progressionTier,
       voyage: snap.voyageNumber,
       hall: snap.hallwayReport.disconnectedRoomCodes.join(','),
+      stairs: `${snap.hallwayReport.stairsConnectAllDecks}:${snap.hallwayReport.unreachableDeckZs.join(',')}`,
       pl: `${snap.projectedPL.estNetProfit}:${snap.projectedPL.blockers.length}:${snap.projectedPL.warnings.length}`,
       ms: snap.milestones.filter((m) => m.completed).length,
       ach: snap.unlockedAchievements.length,
@@ -828,6 +829,8 @@ export class SimHud {
     const hall = snap.hallwayReport;
     const hasCabins = snap.capacity > 0;
     const hallOk = hall.disconnectedRoomCodes.length === 0;
+    const stairsOk = hall.stairsConnectAllDecks;
+    const multiDeck = snap.deckCount > 1;
 
     // 1. Voyage Forecast — Food/Toilet readiness lives on the center ops tips, not here.
     const plVerdictColor =
@@ -844,6 +847,9 @@ export class SimHud {
         <span class="ready-chip ${!hallOk ? 'bad' : snap.rooms.length > 0 ? 'ok' : ''}" title="Keep empty walkway tiles connecting every room to the Gangway">
           ${!hallOk ? '✕' : snap.rooms.length > 0 ? '✓' : '·'} Hallway
         </span>
+        <button type="button" class="ready-chip ${!stairsOk ? 'bad' : multiDeck ? 'ok' : ''}" data-open-bottom="stairs" title="Place unobstructed stairs so every deck links to the Gangway">
+          ${!stairsOk ? '✕' : multiDeck ? '✓' : '·'} Stairs
+        </button>
         <button type="button" class="ready-chip ${hasCabins ? 'ok' : ''}" data-open-bottom="cabins" title="Zone Passenger Cabins in Bottom Dock">
           ${hasCabins ? '✓' : '○'} Cabins ${snap.capacity > 0 ? `(${snap.capacity})` : ''}
         </button>
@@ -851,7 +857,9 @@ export class SimHud {
 
     const forecastNote = !hallOk
       ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
-      : !hasCabins
+      : !stairsOk
+        ? `<div class="guide-err">Place stairs linking ${hall.unreachableDeckZs.map((z) => `D${z}`).join(', ') || 'every deck'} to the Gangway — the boarding cell is not a stair shaft.</div>`
+        : !hasCabins
         ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click Set Sail!</div>`
         : pl.warnings.length > 0
           ? `<div class="guide-warn">⚠ ${pl.warnings[0]}</div>`
@@ -1689,7 +1697,7 @@ export class SimHud {
           <div>
             <h3>Stairs &amp; Deck Links</h3>
             <p class="drawer-sub">${inDrydock
-              ? 'Pick a stair type, then click a deck cell. Stair cells stay clear of rooms and seed Hallway / Set Sail access.'
+              ? 'Pick a stair type, then click a deck cell. Stairs must link every deck to the Gangway for Set Sail — the boarding cell is not a stair shaft.'
               : 'Return to Drydock to place or remodel stairs.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
