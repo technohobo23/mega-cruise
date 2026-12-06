@@ -55,8 +55,8 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   short_order_cook: ['snack', 'buffet'],
   bartender: ['cocktail_bar', 'pool'],
   chef: ['restaurant'],
-  waiter: ['restaurant'],
-  dealer: ['slots', 'blackjack'],
+  waiter: ['restaurant', 'slots'],
+  dealer: ['blackjack'],
   medic: ['medbay'],
   entertainer: ['show_lounge', 'theater', 'waterslide'],
   builder: [],
@@ -268,10 +268,11 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'builder':
         return `${label}: global Drydock role — no room station needed.`;
       case 'chef':
-      case 'waiter':
         return `${label}: zone a Michelin Restaurant to assign.`;
+      case 'waiter':
+        return `${label}: zone a Michelin Restaurant or Slot Floor to assign.`;
       case 'dealer':
-        return `${label}: zone Slots / Blackjack to assign.`;
+        return `${label}: zone Blackjack to assign.`;
       case 'medic':
         return `${label}: zone a Medical Bay to assign.`;
       default:

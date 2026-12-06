@@ -202,7 +202,7 @@ test('workers service pools from dry edges and never teleport or take shortcuts 
 type ChangingWindow = Window & { __THREE_DEVTOOLS__?: EventTarget;
   __changingProbe?: { scene: THREE.Object3D; camera: THREE.Camera } };
 
-test('players place, rotate and reload a standalone changing room beside a pool', async ({ page }) => {
+test('players place and reload a standalone changing room beside a pool', async ({ page }) => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({ ...sim.exportSaveData(), funds: 100000, reputation: 100, hullWidth: 14, hullHeight: 9,
     vesselClassId: 'party_ferry', rooms: [room('swimming_pool', 'pool', rectangle(1, 5, 5, 2))] });
@@ -244,11 +244,13 @@ test('players place, rotate and reload a standalone changing room beside a pool'
   await page.locator('#dock-tool-select').click();
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Changing Room');
+  await expect(page.locator('#room-inspector')).toContainText('Props face walls automatically');
+  const before = (await savedRooms()).find(r => r.typeId === 'changing_room')!;
   await page.keyboard.press('r');
-  await expect.poll(async () => (await savedRooms()).find(r => r.typeId === 'changing_room')!.rotation).toBe(1);
+  expect((await savedRooms()).find(r => r.typeId === 'changing_room')!.rotation ?? 0).toBe(before.rotation ?? 0);
   await page.reload();
   await page.waitForFunction(() => Boolean((window as ChangingWindow).__changingProbe));
-  expect((await savedRooms()).find(r => r.typeId === 'changing_room')!.rotation).toBe(1);
+  expect((await savedRooms()).filter(r => r.typeId === 'changing_room')).toHaveLength(1);
   expect(await page.evaluate(() => (window as ChangingWindow).__changingProbe!.scene.getObjectByName('ship-rooms')!
     .getObjectsByProperty('name', 'changing-room').length)).toBe(1);
   await page.screenshot({ path: 'test-results/changing-room-standalone.png' });

@@ -319,7 +319,10 @@ export interface RoomInstance {
   /** Human-readable SimTower-style code like "1A", "2B". */
   code: string;
   typeId: RoomTypeId;
-  /** Clockwise quarter turns for this room's furnishings; omitted means zero. */
+  /**
+   * Clockwise quarter turns for fixed-footprint templates (waterslide park).
+   * Freeform room props ignore this and use procedural wall-backed orientation.
+   */
   rotation?: PlacementRotation;
   /** Anchor cell (first tile placed). */
   x: number;

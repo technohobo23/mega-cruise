@@ -702,8 +702,8 @@ export class SimHud {
         this.setTextCached(
           'active-tool-text',
           def.fixedFootprint
-            ? `Place ${def.name} ($${minimumCost} · ${rule}) — click to place · R: rotate · Esc to finish`
-            : `Zoning: ${def.name} (${minimumCost > 0 ? `$${minimumCost} · ` : ''}${rule}) — ${def.minFootprint ? 'drag rectangle' : 'click or drag rectangle'} · R: rotate · drag from inside a zone to extend it · Esc to finish`
+            ? `Place ${def.name} ($${minimumCost} · ${rule}) — click to place · R: rotate footprint · Esc to finish`
+            : `Zoning: ${def.name} (${minimumCost > 0 ? `$${minimumCost} · ` : ''}${rule}) — ${def.minFootprint ? 'drag rectangle' : 'click or drag rectangle'} · R: rotate footprint while dragging · drag from inside a zone to extend it · Esc to finish`
         );
       } else if (this.toolMode === 'copy') {
         pill.className = 'active-tool-pill visible';
@@ -1303,7 +1303,11 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
-      ${snap.phase === 'drydock' ? `<div class="card-sub">R: rotate · ${(room.rotation ?? 0) * 90}°</div>` : ''}
+      ${snap.phase === 'drydock' && def.fixedFootprint
+        ? `<div class="card-sub">R: rotate footprint · ${(room.rotation ?? 0) * 90}°</div>`
+        : snap.phase === 'drydock'
+          ? `<div class="card-sub">Props face walls automatically</div>`
+          : ''}
       ${envChipsHtml}
       ${staffingBadgeHtml}
       ${sizeFitHtml}
@@ -1398,7 +1402,7 @@ export class SimHud {
         <div class="settings-options">
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
         </div>
-        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate rooms and furniture in drydock<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate footprints / parks in drydock (props face walls automatically)<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);
@@ -1723,7 +1727,7 @@ export class SimHud {
           const statLine = [
             typeId === 'swimming_pool' ? '1 tile minimum · Drag to resize' : null,
             def.topDeckOnly ? `Top deck only · ${def.fixedFootprint ? `Fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}` : `${def.minFootprint!.width} × ${def.minFootprint!.height} minimum`}${wrongDeck ? ` · Switch to Deck ${snap.deckCount}` : ''}` : null,
-            def.fixedFootprint ? 'Click to place · R rotates · cannot resize' : typeId === 'hallway'
+            def.fixedFootprint ? 'Click to place · R rotates footprint · cannot resize' : typeId === 'hallway'
               ? 'Free walkway · keeps rooms connected'
               : def.staffCapacity > 0
                 ? STAFF_BUNK_RULE_LABEL

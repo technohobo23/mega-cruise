@@ -1597,7 +1597,8 @@ export class GameSim {
         };
       }
       this.funds -= totalCost;
-      extendTarget.cells.push(...cells.map((cell) => rotation === (extendTarget.rotation ?? 0) ? cell : { ...cell, rotation }));
+      // Prop yaw is procedural from walls/doors; do not persist per-cell rotation.
+      extendTarget.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y })));
       const serveCap = extendTarget.cells.length * def.servePerCell;
       const bunks = staffBunksForRoom(typeId, extendTarget.cells.length);
       this.pushLog(
@@ -1635,7 +1636,7 @@ export class GameSim {
         return { ok: false, message: `Need $${totalCost.toLocaleString()} for ${cells.length} tiles (Loans always available!).` };
       }
       this.funds -= totalCost;
-      adjacentSame.cells.push(...cells.map((cell) => rotation === (adjacentSame!.rotation ?? 0) ? cell : { ...cell, rotation }));
+      adjacentSame.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y })));
       const serveCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         typeId === 'hallway'
@@ -1724,7 +1725,7 @@ export class GameSim {
         return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
       }
       this.funds -= tileCost;
-      adjacentSame.cells.push(rotation === (adjacentSame.rotation ?? 0) ? { x, y } : { x, y, rotation });
+      adjacentSame.cells.push({ x, y });
       const newCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         def.countMode === 'per_cell'
@@ -1837,7 +1838,8 @@ export class GameSim {
     this.funds -= totalCost;
     const anchor = placeCells[0];
     const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z, rotation);
-    room.cells = placeCells.map((c) => ({ ...c }));
+    // Strip legacy per-cell prop rotations; draw-time proc-gen owns furniture yaw.
+    room.cells = placeCells.map((c) => ({ x: c.x, y: c.y }));
     this.pushLog(
       typeId === 'hallway'
         ? `Pasted ${def.name} (${room.code}) on Deck ${z + 1} — ${room.cells.length} cells of free walkway.`
@@ -1852,28 +1854,29 @@ export class GameSim {
     return { ok: true, roomId: room.id };
   }
 
-  /** Turn the furnishings in an existing zone without rebuilding or charging for it. */
+  /**
+   * Rotate a fixed-footprint attraction (waterslide park). Freeform room props use
+   * procedural wall-backed orientation, so R no longer spins their furnishings.
+   */
   rotateRoom(roomId: string): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate rooms.' };
     const room = this.rooms.find((candidate) => candidate.id === roomId);
     if (!room) return { ok: false, message: 'Room not found.' };
     const fixed = ROOM_CATALOG[room.typeId].fixedFootprint;
-    if (fixed) {
-      const rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
-      const width = rotation % 2 ? fixed.height : fixed.width, height = rotation % 2 ? fixed.width : fixed.height;
-      const x = Math.min(...room.cells.map(c => c.x)), y = Math.min(...room.cells.map(c => c.y));
-      if (x + width > this.getDeckWidth(room.z) || y + height > this.hullHeight) return { ok: false, message: 'The rotated park must fit entirely on the deck.' };
-      const cells = Array.from({ length: width * height }, (_, i) => ({ x: x + i % width, y: y + Math.floor(i / width) }));
-      if (cells.some(c => this.isAccessReserved(c.x, c.y, room.z) || (this.getRoomAt(c.x, c.y, room.z)?.id ?? room.id) !== room.id))
-        return { ok: false, message: `Clear the full ${width} × ${height} footprint before rotating the park.` };
-      if (this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + width - 1, y + height - 1, room.z))
-        return { ok: false, message: 'The rotated park cannot contain interior walls.' };
-      room.cells = cells; room.x = x; room.y = y;
+    if (!fixed) {
+      return { ok: false, message: 'Furniture faces walls automatically.' };
     }
-    room.rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
-    for (const cell of room.cells) {
-      if (cell.rotation !== undefined) cell.rotation = ((cell.rotation + 1) % 4) as PlacementRotation;
-    }
+    const rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
+    const width = rotation % 2 ? fixed.height : fixed.width, height = rotation % 2 ? fixed.width : fixed.height;
+    const x = Math.min(...room.cells.map(c => c.x)), y = Math.min(...room.cells.map(c => c.y));
+    if (x + width > this.getDeckWidth(room.z) || y + height > this.hullHeight) return { ok: false, message: 'The rotated park must fit entirely on the deck.' };
+    const cells = Array.from({ length: width * height }, (_, i) => ({ x: x + i % width, y: y + Math.floor(i / width) }));
+    if (cells.some(c => this.isAccessReserved(c.x, c.y, room.z) || (this.getRoomAt(c.x, c.y, room.z)?.id ?? room.id) !== room.id))
+      return { ok: false, message: `Clear the full ${width} × ${height} footprint before rotating the park.` };
+    if (this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + width - 1, y + height - 1, room.z))
+      return { ok: false, message: 'The rotated park cannot contain interior walls.' };
+    room.cells = cells; room.x = x; room.y = y;
+    room.rotation = rotation;
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
@@ -2929,7 +2932,7 @@ export class GameSim {
         this.stats.health = clamp(this.stats.health + 1.8 * efficiency * dt, 0, 100);
         target.cleanliness = clamp(target.cleanliness + 3.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'dealer') {
-        const dealerBonus = (target.typeId === 'blackjack' ? 14 : 7) * efficiency * portSpendMult * dt;
+        const dealerBonus = 14 * efficiency * portSpendMult * dt;
         this.funds += dealerBonus;
         this.voyageOnboardRev += dealerBonus;
         this.stats.boredom = clamp(this.stats.boredom + 0.9 * efficiency * dt, 0, 100);
@@ -3132,14 +3135,14 @@ export class GameSim {
       return this.pickStickyDirtTarget(eligible, stickyRoomId);
     }
     if (role === 'dealer') {
+      return eligible.find((r) => r.typeId === 'blackjack') ?? eligible[0];
+    }
+    if (role === 'chef' || role === 'waiter') {
       return (
-        eligible.find((r) => r.typeId === 'blackjack') ??
+        eligible.find((r) => r.typeId === 'restaurant') ??
         eligible.find((r) => r.typeId === 'slots') ??
         eligible[0]
       );
-    }
-    if (role === 'chef' || role === 'waiter') {
-      return eligible.find((r) => r.typeId === 'restaurant') ?? eligible[0];
     }
     if (role === 'medic') {
       return eligible.find((r) => r.typeId === 'medbay') ?? eligible[0];

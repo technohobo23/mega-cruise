@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { RoomInstance } from '@/sim/types';
+import {
+  doorEdgesForCell,
+  furnitureSeedKey,
+  resolveFurniture,
+  WallEdge,
+} from '@/systems/FurnitureOrientation';
 import { PARK_CHANGING_ROOMS, PARK_DECK_Y, PARK_ENTRY, parkPoint } from '@/systems/WaterslideLayout';
+
+export type DoorQuery = (x: number, y: number, edge: WallEdge, z: number) => boolean;
 
 export interface ChangingBooth {
   index: number;
@@ -13,22 +21,35 @@ export function isChangingFacility(room: RoomInstance): boolean {
   return !room.broken && room.cells.length > 0 && (room.typeId === 'waterslide' || room.typeId === 'changing_room');
 }
 
-export function changingBooths(room: RoomInstance): ChangingBooth[] {
+export function changingBooths(room: RoomInstance, hasDoor: DoorQuery = () => false): ChangingBooth[] {
   if (room.typeId === 'waterslide') return PARK_CHANGING_ROOMS.map((p, index) => ({ index,
     inside: parkPoint(room, [p.x, PARK_DECK_Y, p.z]),
     doorway: parkPoint(room, [p.x, PARK_DECK_Y, -1.52]),
     approach: parkPoint(room, [p.x, PARK_DECK_Y, -1.61]),
   }));
-  return room.cells.map((cell, index) => {
-    const angle = -(cell.rotation ?? room.rotation ?? 0) * Math.PI / 2;
+  const booths: ChangingBooth[] = [];
+  room.cells.forEach((cell, index) => {
+    const decision = resolveFurniture({
+      typeId: room.typeId,
+      cell,
+      cellIndex: index,
+      roomCells: room.cells,
+      doorEdges: doorEdgesForCell(cell.x, cell.y, room.z, hasDoor),
+      seedKey: furnitureSeedKey(room.typeId, cell),
+    });
+    if (!decision.place) return;
+    const angle = -decision.rotation * Math.PI / 2;
     const point = (z: number) => new THREE.Vector3(0, 0.025, z)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), angle).add(new THREE.Vector3(cell.x, 0, cell.y));
-    return { index, inside: point(0), doorway: point(-0.37), approach: point(-0.44) };
+    booths.push({ index: booths.length, inside: point(0), doorway: point(-0.37), approach: point(-0.44) });
   });
+  return booths;
 }
 
-export function changingEntry(room: RoomInstance): THREE.Vector3 {
-  return room.typeId === 'waterslide' ? parkPoint(room, PARK_ENTRY) : changingBooths(room)[0].approach;
+export function changingEntry(room: RoomInstance, hasDoor: DoorQuery = () => false): THREE.Vector3 {
+  if (room.typeId === 'waterslide') return parkPoint(room, PARK_ENTRY);
+  const booths = changingBooths(room, hasDoor);
+  return booths[0]?.approach ?? new THREE.Vector3(room.cells[0].x, 0.025, room.cells[0].y);
 }
 
 export type ChangingPhase = 'queue' | 'enter' | 'changing' | 'exit' | 'done';
@@ -54,16 +75,18 @@ export interface ChangingVisit {
 export class ChangingRoomVisits {
   private readonly visits = new Map<number, ChangingVisit>();
   private ticket = 0;
+  private hasDoor: DoorQuery = () => false;
   completed = 0;
 
   get(id: number): ChangingVisit | undefined { return this.visits.get(id); }
   remove(id: number): void { this.visits.delete(id); }
   reset(): void { this.visits.clear(); this.ticket = 0; this.completed = 0; }
+  setDoorQuery(hasDoor: DoorQuery): void { this.hasDoor = hasDoor; }
 
   join(id: number, room: RoomInstance, swimwear: boolean, desiredSwimwear: boolean): boolean {
     if (!isChangingFacility(room) || !room.cells.length || this.visits.has(id)) return false;
     this.visits.set(id, { id, facilityId: room.id, booth: -1, phase: 'queue', swimwear, desiredSwimwear,
-      hidden: false, position: changingEntry(room), direction: new THREE.Vector3(1, 0, 0),
+      hidden: false, position: changingEntry(room, this.hasDoor), direction: new THREE.Vector3(1, 0, 0),
       elapsed: 0, ticket: this.ticket++, walking: false, stepDistance: 0, route: [], nextPoint: 0 });
     return true;
   }
@@ -73,7 +96,8 @@ export class ChangingRoomVisits {
     for (const [id, visit] of this.visits) if (!facilities.has(visit.facilityId)) this.visits.delete(id);
     if (dt <= 0) return;
     for (const room of facilities.values()) {
-      const booths = changingBooths(room);
+      const booths = changingBooths(room, this.hasDoor);
+      if (!booths.length) continue;
       const guests = [...this.visits.values()].filter(v => v.facilityId === room.id);
       const busy = new Set(guests.filter(v => v.phase !== 'queue' && v.phase !== 'done').map(v => v.booth));
       const queue = guests.filter(v => v.phase === 'queue').sort((a, b) => a.ticket - b.ticket);
@@ -81,7 +105,7 @@ export class ChangingRoomVisits {
         const booth = booths.find(b => !busy.has(b.index));
         if (!booth) {
           const before = visit.position.clone();
-          const entry = changingEntry(room);
+          const entry = changingEntry(room, this.hasDoor);
           if (room.typeId === 'waterslide') entry.copy(parkPoint(room, [0.65 + Math.min(slot, 6) * 0.20, PARK_DECK_Y, -1.52]));
           this.move(visit, entry, dt * 1.1);
           visit.stepDistance = before.distanceTo(visit.position); visit.walking = visit.stepDistance > 1e-6;
@@ -103,8 +127,8 @@ export class ChangingRoomVisits {
         visit.elapsed += dt;
         if (visit.elapsed >= 1.8) {
           visit.swimwear = visit.desiredSwimwear; visit.hidden = false; visit.phase = 'exit';
-          const room = facilities.get(visit.facilityId)!, booth = changingBooths(room)[visit.booth];
-          visit.route = [booth.doorway, booth.approach, changingEntry(room)]; visit.nextPoint = 0;
+          const room = facilities.get(visit.facilityId)!, booth = changingBooths(room, this.hasDoor)[visit.booth];
+          visit.route = [booth.doorway, booth.approach, changingEntry(room, this.hasDoor)]; visit.nextPoint = 0;
         }
       }
       visit.stepDistance = before.distanceTo(visit.position);
