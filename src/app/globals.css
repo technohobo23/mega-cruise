@@ -53,6 +53,7 @@ html, body {
   text-align: center;
   z-index: 5;
 }
+.viewport-error p { overflow-wrap: anywhere; }
 button {
   appearance: none;
   border: 1px solid var(--border);

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type * as THREE from 'three';
 import { GameSim } from '@/sim/GameSim';
+import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import type { RoomInstance } from '@/sim/types';
 
 type OceanWindow = Window & {
@@ -20,7 +21,7 @@ async function state(page: Page) {
   });
 }
 
-async function start(page: Page): Promise<string[]> {
+async function start(page: Page, tiamat = false): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -31,6 +32,7 @@ async function start(page: Page): Promise<string[]> {
     cleanliness: 100, broken: false,
   });
   const initial = { sim: { ...sim.exportSaveData(), funds: 100_000, nextRoomSeq: 10,
+    ...(tiamat ? { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12, selectedCruiseLength: 'perpetual' } : {}),
     rooms: [room(1, 'bunk', 0, 1), room(2, 'staff_cabin', 3, 4), room(3, 'snack', 4, 1), room(4, 'toilet', 8, 1, 1, 2)] },
     walls: [], doors: [], stairs: [], bowGlazingVersion: 1 };
   await page.addInitScript(data => {
@@ -138,6 +140,47 @@ test('three independent GPU wave bands evolve and scene reflections retain trans
     const scene = (window as OceanWindow).__oceanProbe!.scene;
     return ['ship-rooms', 'ship-floors', 'ship-walls', 'ship-agents'].every(name => scene.getObjectByName(name)?.visible);
   })).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('Tiamat emits foam and spray behind its extended stern', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = await start(page, true);
+  const sternX = tiamatHullBounds(70, 12).minX;
+  await expect.poll(async () => (await state(page)).metrics.sternX).toBe(sternX);
+  expect(await page.evaluate(() => {
+    const spray = (window as OceanWindow).__oceanProbe!.scene.getObjectByName('ocean-hull-spray') as THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    return spray.material.uniforms.uSternX.value;
+  })).toBe(sternX);
+  const center = { x: sternX - 4.6, z: 5.5, size: 8 };
+  expect((await field(page, 'ocean-wake-water', 1, center)).mean[0]).toBe(0);
+  await page.locator('#btn-sail').click();
+  await expect.poll(async () => (await field(page, 'ocean-wake-water', 1, center)).mean[0]).toBeGreaterThan(0.12);
+  expect((await field(page, 'ocean-wake-water', 1, { x: -3, z: 5.5, size: 8 })).mean[0]).toBeLessThan(0.01);
+  await page.evaluate(() => {
+    const { scene, renderer } = (window as OceanWindow).__oceanProbe!;
+    const counts = { main: 0, reflection: 0, refraction: 0 };
+    (window as Window & { captureCounts?: typeof counts }).captureCounts = counts;
+    scene.getObjectByName('ship-hull')!.traverse(object => {
+      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.material.color?.getHex() !== 0x3588bc) return;
+      const before = mesh.onBeforeRender;
+      mesh.onBeforeRender = function(...args) {
+        const target = renderer.getRenderTarget()?.textures[0].name;
+        if (!target) counts.main++;
+        if (target === 'ocean-planar-reflection') counts.reflection++;
+        if (target === 'ocean-scene-color') counts.refraction++;
+        before.apply(this, args);
+      };
+    });
+  });
+  const counts = () => page.evaluate(() => (window as Window & { captureCounts?: { main: number; reflection: number; refraction: number } }).captureCounts!);
+  await expect.poll(async () => (await counts()).main).toBeGreaterThan(2);
+  expect((await counts()).reflection).toBeGreaterThan(0);
+  expect((await counts()).refraction).toBe(0);
+  await page.keyboard.press('Space');
+  await expect.poll(async () => (await state(page)).sailing).toBeLessThan(0.1);
+  expect((await field(page, 'ocean-wake-water', 1, center)).mean[0]).toBeGreaterThan(0.02);
   expect(errors).toEqual([]);
 });
 

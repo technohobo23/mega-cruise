@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomInstance } from '@/sim/types';
+import { flowEntryCell } from '@/systems/FlowRiderLayout';
 
 export type SlideId = 'magenta' | 'green' | 'blue' | 'yellow';
 export type ParkPoint = [number, number, number];
@@ -92,10 +93,10 @@ export function parkEntryCell(room: Pick<RoomInstance, 'cells' | 'rotation'>): {
 export function parkPathBlockers(rooms: readonly RoomInstance[], includePools = false): Map<number, Set<string>> {
   const blocked = new Map<number, Set<string>>();
   for (const room of rooms) {
-    if (room.typeId !== 'waterslide' && !(includePools && room.typeId === 'swimming_pool')) continue;
+    if (room.typeId !== 'waterslide' && room.typeId !== 'flowrider' && !(includePools && room.typeId === 'swimming_pool')) continue;
     let cells = blocked.get(room.z);
     if (!cells) blocked.set(room.z, cells = new Set());
-    const gate = room.typeId === 'waterslide' ? parkEntryCell(room) : null;
+    const gate = room.typeId === 'flowrider' ? flowEntryCell(room) : room.typeId === 'waterslide' ? parkEntryCell(room) : null;
     for (const cell of room.cells) if (!gate || cell.x !== gate.x || cell.y !== gate.y) cells.add(`${cell.x},${cell.y}`);
   }
   return blocked;

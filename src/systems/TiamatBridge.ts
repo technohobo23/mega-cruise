@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
-import { DECK_HEIGHT, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
+import { bridgePlacement } from '@/systems/BridgeLayout';
 
 /** Rounded forward wheelhouse, swept bridge wings and the reference's broad white roof. */
 export function buildTiamatBridge(parent: THREE.Group, assets: ThreeAssets,
   width: number, height: number, deckCount: number): THREE.Group {
   const bridge = new THREE.Group();
   bridge.name = 'tiamat-bridge';
-  bridge.position.set(width - 1.55 + deckOffsetX(deckCount - 1, 'tiamat'),
-    deckElevation(deckCount), (height - 1) / 2);
+  const anchor = bridgePlacement('tiamat', width, height, deckCount);
+  bridge.position.set(anchor.x, anchor.y, anchor.z);
   parent.add(bridge);
   const radius = height * 0.48;
   // Share the actual hull-fascia material so the bridge has the same paint and sheen.

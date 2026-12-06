@@ -397,9 +397,11 @@ test('deck additions extend stern balconies while retaining the lower layout, ce
     const ship = scene.getObjectByName('ship-renderer')!;
     const geometryInfo = (mesh: THREE.Mesh) => {
       mesh.geometry.computeBoundingBox();
+      const bounds = mesh.geometry.boundingBox!.clone().applyMatrix4(
+        ship.matrixWorld.clone().invert().multiply(mesh.matrixWorld));
       return { color: (mesh.material as THREE.MeshStandardMaterial).color.getHex(),
         vertices: mesh.geometry.getAttribute('position').count,
-        min: mesh.geometry.boundingBox!.min.toArray(), max: mesh.geometry.boundingBox!.max.toArray() };
+        min: bounds.min.toArray(), max: bounds.max.toArray() };
     };
     const floors = scene.getObjectByName('ship-floors')!.children.map((floor) => {
       const tiles = floor.children.find((node) => (node as THREE.InstancedMesh).isInstancedMesh) as THREE.InstancedMesh;
@@ -409,7 +411,10 @@ test('deck additions extend stern balconies while retaining the lower layout, ce
         scale: [Math.hypot(matrix[0], matrix[1], matrix[2]), Math.hypot(matrix[4], matrix[5], matrix[6]), Math.hypot(matrix[8], matrix[9], matrix[10])],
         tileSize: tiles.geometry.boundingBox!.max.toArray().map((max, i) => max - tiles.geometry.boundingBox!.min.toArray()[i]) };
     });
-    const rooms = ship.getObjectByName('ship-rooms')!.children.filter((node) => (node as THREE.Mesh).isMesh).map((node) => geometryInfo(node as THREE.Mesh));
+    const rooms: ReturnType<typeof geometryInfo>[] = [];
+    ship.getObjectByName('ship-rooms')!.traverseVisible(node => {
+      if ((node as THREE.Mesh).isMesh && !(node as THREE.InstancedMesh).isInstancedMesh) rooms.push(geometryInfo(node as THREE.Mesh));
+    });
     const lowerWalls: ReturnType<typeof geometryInfo>[] = [];
     ship.getObjectByName('deck-walls-0')!.traverse((node) => {
       const mesh = node as THREE.Mesh;

@@ -233,6 +233,8 @@ export class DrydockRenderer {
     }
 
     a.batch(this.solids);
+    // All spill decals use additive blending, so they can share a draw without sorting.
+    a.batch(this.lights);
     for (const ship of ships) {
       const basin = layout.basins[ship.berth];
       const ramp = buildBoardingRamp(this.solids, a, ship.x + (fleetLayout ? gangwayXForShip(ship.hullWidth, ship.deckCount, ship.vesselClassId) : gangwayX),

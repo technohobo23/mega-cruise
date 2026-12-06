@@ -9,6 +9,7 @@ const fragmentShader = `
   uniform vec4 uBounds;
   uniform vec2 uSize;
   uniform float uBow;
+  uniform float uSternX;
   uniform float uDt;
   uniform float uSpeed;
   uniform float uEmission;
@@ -27,9 +28,9 @@ const fragmentShader = `
     vec2 p = mix(uBounds.xy, uBounds.zw, uv);
     float center = (uSize.y - 1.0) * 0.5;
     float side = p.y - center;
-    float behind = max(0.0, -p.x - 1.85);
+    float behind = max(0.0, uSternX - p.x);
     // The vessel stays framed by the camera; its measured voyage motion moves the sea past it.
-    float trail = exp(-pow(side / (uSize.y * 0.27 + behind * 0.09), 2.0)) * step(p.x, -1.65);
+    float trail = exp(-pow(side / (uSize.y * 0.27 + behind * 0.09), 2.0)) * step(p.x, uSternX + 0.2);
     vec2 eddy = vec2(noise(p * 0.7 + vec2(uTime * 0.11, 0.0)), noise(p.yx * 0.65 - uTime * 0.09)) - 0.5;
     vec2 flow = vec2(-uSpeed, 0.0) + eddy * (0.08 + trail * 0.3);
     flow += vec2(-sin(side*2.0)*cos(behind*0.9),sin(behind*0.9)*cos(side*2.0))*trail*0.32;
@@ -48,11 +49,11 @@ const fragmentShader = `
     float height = previous.r + velocity * uDt;
     float bow = gaussian(vec2(p.x - uSize.x - uBow + 0.25, side), vec2(0.4, 0.45));
     float shoulder = gaussian(vec2(p.x - uSize.x + 0.25, abs(side) - uSize.y * 0.5 - 0.18), vec2(0.45, 0.25));
-    float stern = gaussian(vec2(p.x + 1.7, abs(side) - uSize.y * 0.32), vec2(0.38, 0.36));
+    float stern = gaussian(vec2(p.x - uSternX - 0.15, abs(side) - uSize.y * 0.32), vec2(0.38, 0.36));
     float source = (bow * 0.035 + shoulder * 0.024 + stern * 0.025) * uEmission;
     height += (source - height * max(bow, max(shoulder, stern))) * min(1.0, uDt * 8.0);
-    float propellers = gaussian(vec2(p.x + 2.05, abs(side) - uSize.y * 0.16), vec2(0.65, uSize.y * 0.15));
-    float sternWash = gaussian(vec2(p.x + 2.4, side), vec2(0.7, uSize.y * 0.29));
+    float propellers = gaussian(vec2(p.x - uSternX + 0.2, abs(side) - uSize.y * 0.16), vec2(0.65, uSize.y * 0.15));
+    float sternWash = gaussian(vec2(p.x - uSternX + 0.55, side), vec2(0.7, uSize.y * 0.29));
     float fresh = (propellers * 1.5 + sternWash * 0.65 + shoulder * 0.4 + bow * 0.3) * uEmission;
     float breakup = 0.65 + 0.35 * noise(p * 12.0 + vec2(uTime * 0.4, -uTime * 0.3));
     float foamDensity = foam.r * exp(-uDt * (0.14 + noise(p * 0.8) * 0.1));
@@ -87,6 +88,7 @@ export class OceanWake {
     this.material = oceanPassMaterial(fragmentShader, {
       uPreviousWater: { value: null }, uPreviousFoam: { value: null }, uTexel: { value: new THREE.Vector2(1/512, 1/384) },
       uBounds: { value: this.bounds }, uSize: { value: new THREE.Vector2(10,6) }, uBow: { value: 7.4 },
+      uSternX: { value: -1.85 },
       uDt: { value: 1/60 }, uSpeed: { value: 0 }, uEmission: { value: 0 }, uTime: { value: 0 },
     });
   }
@@ -94,11 +96,12 @@ export class OceanWake {
   get water(): THREE.Texture { return this.targets[this.parity].textures[0]; }
   get foam(): THREE.Texture { return this.targets[this.parity].textures[1]; }
 
-  update(renderer: THREE.WebGLRenderer, dt: number, time: number, speed: number, emission: number, width: number, height: number, bow: number, shipId: string): void {
-    const signature = `${shipId}:${width}:${height}`;
+  update(renderer: THREE.WebGLRenderer, dt: number, time: number, speed: number, emission: number, width: number, height: number, bow: number, shipId: string, sternX = -1.85): void {
+    const signature = `${shipId}:${width}:${height}:${sternX}`;
     if (!this.initialized || signature !== this.signature) {
       this.signature = signature;
-      this.bounds.set(-Math.max(96, width*4), -Math.max(38, height*3), Math.max(32, width+bow+6), Math.max(42, height*4));
+      // Keep sub-unit emitters resolved on long ships instead of stretching a 512px field indefinitely.
+      this.bounds.set(-Math.max(96, Math.min(width*4,160)) + sternX + 1.85, -Math.max(38, height*3), Math.max(32, width+bow+6), Math.max(42, height*4));
       const color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
       renderer.setClearColor(0,0);
       for (const target of this.targets) { renderer.setRenderTarget(target); renderer.clear(); }
@@ -107,6 +110,7 @@ export class OceanWake {
     }
     const u = this.material.uniforms;
     u.uSize.value.set(width,height); u.uBow.value = bow; u.uSpeed.value = speed;
+    u.uSternX.value = sternX;
     u.uEmission.value = emission; u.uTime.value = time;
     this.accumulator = Math.min(0.1, this.accumulator + dt);
     while (this.accumulator >= 1/60) {

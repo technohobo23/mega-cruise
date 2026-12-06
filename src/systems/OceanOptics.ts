@@ -20,6 +20,8 @@ export class OceanOptics {
   private readonly skyScene = new THREE.Scene();
   private readonly skyDome = new Sky();
   private readonly cubeCamera = new THREE.CubeCamera(0.1,2000,this.sky);
+  private readonly clipBounds = new THREE.Box3();
+  private readonly clipSupport = new THREE.Vector3();
   private readonly reflectionPlane: THREE.Plane;
   private readonly refractionPlane: THREE.Plane;
   private readonly direction = new THREE.Vector3();
@@ -86,14 +88,17 @@ export class OceanOptics {
     });
     water.visible = spray.visible = false;
     renderer.shadowMap.autoUpdate = false;
+    let clipped: THREE.Object3D[] = [];
     try {
       // Capture geometry over transparency. The shader samples the sky in its actual
       // reflected normal direction, rather than distorting a second flat sky image.
       scene.background = null;
       renderer.setClearColor(0,0);
       renderer.clippingPlanes = [this.reflectionPlane];
+      clipped = this.hideClippedMeshes(scene, this.reflectionPlane);
       renderer.setRenderTarget(this.reflection);
       renderer.clear(); renderer.render(scene,mirror);
+      clipped.forEach(object => { object.visible = true; }); clipped = [];
       // Only submerged geometry contributes to refraction. Deck interiors, walls,
       // and passengers are wholly above the water plane.
       scene.traverse(object => {
@@ -102,11 +107,13 @@ export class OceanOptics {
         }
       });
       renderer.clippingPlanes = [this.refractionPlane];
+      clipped = this.hideClippedMeshes(scene, this.refractionPlane);
       scene.background = background;
       renderer.setClearColor(clearColor,clearAlpha);
       renderer.setRenderTarget(this.refraction);
       renderer.clear(); renderer.render(scene,camera);
     } finally {
+      clipped.forEach(object => { object.visible = true; });
       renderer.clippingPlanes = previousClipping;
       scene.background = background;
       renderer.setClearColor(clearColor,clearAlpha);
@@ -114,6 +121,30 @@ export class OceanOptics {
       water.visible = waterVisible; spray.visible = sprayVisible;
       hidden.forEach(object => { object.visible = true; });
     }
+  }
+
+  /** Skip whole meshes the clipping shader would discard, especially upper hulls in refraction. */
+  private hideClippedMeshes(scene: THREE.Scene, plane: THREE.Plane): THREE.Object3D[] {
+    const hidden: THREE.Object3D[] = [];
+    scene.traverseVisible(object => {
+      if (!(object instanceof THREE.Mesh) || object instanceof THREE.InstancedMesh ||
+        object instanceof THREE.SkinnedMesh || object.children.length) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      if (materials.some(material => material instanceof THREE.ShaderMaterial && !material.clipping)) return;
+      const geometry = object.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      this.clipBounds.copy(geometry.boundingBox!).applyMatrix4(object.matrixWorld);
+      const displacement = Math.max(...materials.map(material => {
+        const surface = material as THREE.MeshStandardMaterial;
+        return (material.userData.maxVertexDisplacement ?? 0) +
+          (surface.displacementMap ? Math.abs(surface.displacementScale) + Math.abs(surface.displacementBias) : 0);
+      }));
+      if (displacement) this.clipBounds.expandByScalar(displacement * object.matrixWorld.getMaxScaleOnAxis());
+      const { min, max } = this.clipBounds, normal = plane.normal;
+      this.clipSupport.set(normal.x >= 0 ? max.x : min.x, normal.y >= 0 ? max.y : min.y, normal.z >= 0 ? max.z : min.z);
+      if (plane.distanceToPoint(this.clipSupport) < -0.001) { hidden.push(object); object.visible = false; }
+    });
+    return hidden;
   }
 
   reset(): void { this.skySignature = ''; }

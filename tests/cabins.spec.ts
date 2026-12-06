@@ -78,6 +78,30 @@ test('cabin surface color is sRGB while relief and roughness stay linear and sha
   } finally { assets.dispose(); }
 });
 
+test('static batching preserves transformed geometry and skips parametric reconstruction', () => {
+  const assets = new ThreeAssets(), group = new THREE.Group(), nested = new THREE.Group();
+  group.position.set(10, 3, -4); group.rotation.y = 0.4;
+  nested.position.set(2, 1, 3); nested.rotation.y = -0.7; group.add(nested);
+  assets.box(nested, 1, 0.5, 2, 2, 1, 3, 0xaabbcc);
+  assets.box(nested, -1, 1, -2, 1, 2, 0.5, 0xaabbcc);
+  const expectedBounds = new THREE.Box3().setFromObject(group, true);
+  const expectedVertices = assets.boxGeometry.getAttribute('position').count * 2;
+  const clone = assets.boxGeometry.clone;
+  assets.boxGeometry.clone = () => { throw new Error('Regenerated parametric geometry'); };
+  try {
+    assets.batch(group);
+    const result = meshes(group);
+    expect(result).toHaveLength(1);
+    expect(result[0].geometry.getAttribute('position').count).toBe(expectedVertices);
+    expect(result[0].material).toBe(assets.material(0xaabbcc));
+    const actual = new THREE.Box3().setFromObject(group, true);
+    for (const bound of ['min', 'max'] as const) actual[bound].toArray().forEach((value, i) =>
+      expect(value).toBeCloseTo(expectedBounds[bound].toArray()[i], 5));
+  } finally {
+    assets.boxGeometry.clone = clone; assets.clear(group); assets.dispose();
+  }
+});
+
 test('a hundred detailed cabins batch into a fixed material budget and release only owned geometry on rebuild', () => {
   const assets = new ThreeAssets(), models = new RoomModels(assets), group = new THREE.Group();
   const materials = new Set<THREE.Material>(), geometry = new Set<THREE.BufferGeometry>(), textures = new Set<THREE.Texture>();

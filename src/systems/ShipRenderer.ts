@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DeckManager, isGlassWall, isSlantedWall, WallSegment } from '@/core/DeckManager';
+import { DeckManager, isSlantedWall, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot, VesselClassId } from '@/sim/types';
@@ -55,8 +55,12 @@ export class ShipRenderer {
   private materials: DeckMaterials;
   private models: RoomModels;
   private panels: WallPanels;
-  private hullSignature = '';
-  private railSignature = '';
+  private structureSignature = '';
+  private floorSignature = '';
+  private wallsSignature = '';
+  private boundDeck: DeckManager | null = null;
+  /** Bound memory while retaining the most recently visited hull cutaways. */
+  private readonly hullViews = new Map<number, THREE.Group>();
   private roomSignature = '';
   private labelSignature = '';
   private floorGeometry = new THREE.PlaneGeometry(1, 1);
@@ -72,13 +76,14 @@ export class ShipRenderer {
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private hasWall: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
 
-  constructor(scene: THREE.Scene, private readonly assets: ThreeAssets) {
+  constructor(scene: THREE.Scene, private readonly assets: ThreeAssets, private readonly exteriorOnly = false) {
     this.materials = new DeckMaterials(assets);
     this.models = new RoomModels(assets);
     this.panels = new WallPanels(assets);
     this.floorGeometry.rotateX(-Math.PI / 2);
     this.gangway.name = 'gangway-marker';
     this.root.name = 'ship-renderer';
+    this.root.userData.exteriorOnly = exteriorOnly;
     this.hull.name = 'ship-hull';
     this.floors.name = 'ship-floors';
     this.rooms.name = 'ship-rooms';
@@ -91,56 +96,83 @@ export class ShipRenderer {
     scene.add(this.root);
   }
 
-  redraw(deck: DeckManager, snap: SimSnapshot): void {
+  redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'>): void {
     this.tiamat = snap.vesselClassId === 'tiamat';
     this.vesselClassId = snap.vesselClassId;
     this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck(), this.vesselClassId);
-    const stairsSig = deck
-      .getStairsOnDeck(deck.getActiveDeck())
-      .map((s) => `${s.x},${s.y},${s.graphic}`)
-      .sort()
-      .join(';');
-    const signature = `${snap.vesselClassId}|${deck.getWidth()},${deck.getHeight()},${deck.getActiveDeck()},${deck.getDeckCount()}|${stairsSig}`;
-    if (signature !== this.hullSignature) {
-      this.hullSignature = signature;
-      this.buildHull(deck);
-      this.buildFloor(deck);
-      this.roomSignature = '';
-      this.labelSignature = '';
-    }
+    this.prepareHullView(deck);
+    this.buildFloor(deck);
     this.redrawRooms(deck, snap);
     this.redrawWalls(deck);
-    this.gangway.visible = deck.getActiveDeck() === 0 && snap.phase === 'drydock';
+    this.gangway.visible = !this.exteriorOnly && deck.getActiveDeck() === 0 && snap.phase === 'drydock';
   }
 
   private bindDeckQueries(deck: DeckManager): void {
+    if (this.boundDeck !== deck) {
+      this.boundDeck = deck;
+      this.structureSignature = this.floorSignature = this.wallsSignature = this.roomSignature = '';
+    }
     this.hasDoor = (x, y, edge, z) => deck.hasDoor(x, y, edge, z);
     this.hasWall = (x, y, edge, z) => deck.hasWall(x, y, edge, z);
   }
 
-  redrawRooms(deck: DeckManager, snap: SimSnapshot): void {
+  private clearHullViews(): void {
+    for (const group of this.hullViews.values()) { group.removeFromParent(); this.assets.clear(group); }
+    this.hullViews.clear();
+  }
+
+  private prepareHullView(deck: DeckManager): void {
+    const signature = `${this.vesselClassId}:${deck.getCoreWidth()}:${deck.getHeight()}:${deck.getDeckCount()}:${deck.getLayoutRevision()}`;
+    if (signature !== this.structureSignature) {
+      this.clearHullViews();
+      this.structureSignature = signature;
+      this.floorSignature = this.wallsSignature = this.roomSignature = this.labelSignature = '';
+    }
+    const level = deck.getActiveDeck();
+    let view = this.hullViews.get(level);
+    if (!view) {
+      this.hull.removeFromParent();
+      view = new THREE.Group(); view.name = 'ship-hull';
+      this.hull = view; this.root.add(view);
+      this.buildHull(deck);
+      this.hullViews.set(level, view);
+      if (this.hullViews.size > 3) {
+        const oldest = this.hullViews.keys().next().value!;
+        const evicted = this.hullViews.get(oldest)!;
+        this.hullViews.delete(oldest); evicted.removeFromParent(); this.assets.clear(evicted);
+      }
+    } else {
+      if (view !== this.hull) { this.hull.removeFromParent(); this.hull = view; this.root.add(view); }
+      this.hullViews.delete(level); this.hullViews.set(level, view);
+    }
+    this.root.userData.cachedHullViews = this.hullViews.size;
+  }
+
+  private showDecks(group: THREE.Group, active: number): void {
+    for (const child of group.children) child.visible = Number(child.userData.deck ?? 0) <= active;
+  }
+
+  redrawRooms(deck: DeckManager, snap: Pick<SimSnapshot, 'rooms'>): void {
     this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
     this.activeRooms = snap.rooms;
     this.activeDeck = deck.getActiveDeck();
-    const rooms = snap.rooms.filter((room) => room.z <= deck.getActiveDeck());
+    const rooms = snap.rooms;
     // Doors and built walls affect prop placement/orientation — rebuild when either changes.
     const doorSig = deck.exportAllDoors()
-      .filter((door) => door.z <= deck.getActiveDeck())
       .map((door) => `${door.z},${door.x},${door.y},${door.edge}`)
       .sort()
       .join(';');
     const wallSig = deck.exportAllWalls()
-      .filter((wall) => wall.z <= deck.getActiveDeck())
       .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge}`)
       .sort()
       .join(';');
-    const signature = `${this.elevation}|${doorSig}|${wallSig}|` + rooms.map((r) =>
+    const signature = `${doorSig}|${wallSig}|` + rooms.map((r) =>
       `${r.id}:${r.z}:${r.typeId}:${r.rotation ?? 0}:${r.cells.map((c) => `${c.x},${c.y}`).join('/')}`
     ).join(';');
-    if (signature === this.roomSignature) return;
+    if (signature === this.roomSignature) { this.showDecks(this.rooms, this.activeDeck); return; }
     this.roomSignature = signature;
     this.assets.clear(this.rooms);
     this.rooms.position.y = 0;
@@ -151,6 +183,7 @@ export class ShipRenderer {
       if (!parent) {
         parent = new THREE.Group();
         parent.name = `deck-rooms-${room.z}`;
+        parent.userData.deck = room.z;
         parent.position.set(deckOffsetX(room.z, this.vesselClassId), deckElevation(room.z), 0);
         this.rooms.add(parent);
         deckGroups.set(room.z, parent);
@@ -161,6 +194,7 @@ export class ShipRenderer {
       floor.cells.push(...room.cells);
       const cells = new Set(room.cells.map((cell) => `${cell.x},${cell.y}`));
       if (room.typeId === 'waterslide') this.models.buildWaterslide(parent, room.cells, room.rotation ?? 0, Boolean(parkPoolConnection(room, rooms)));
+      if (room.typeId === 'flowrider') this.models.buildFlowRider(parent, room.cells, room.rotation ?? 0);
       const cabinType = isCabinType(room.typeId) ? room.typeId : null;
       room.cells.forEach((cell) => {
         if (room.typeId === 'swimming_pool') return;
@@ -177,7 +211,7 @@ export class ShipRenderer {
           }
         }
       });
-      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide') {
+      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide' && room.typeId !== 'flowrider') {
         this.stampRoomProps(parent!, room.typeId, room.cells, room.z, room.typeId);
       }
     }
@@ -188,8 +222,9 @@ export class ShipRenderer {
         .flatMap(r => { const connection = parkPoolConnection(r, rooms); return connection ? [connection] : []; });
       this.models.buildPool(parent, poolCells, connections);
     }
-    this.assets.batch(this.rooms);
+    for (const parent of deckGroups.values()) this.assets.batch(parent);
     for (const { parent, type, cells } of tiles.values()) if (type !== 'swimming_pool') this.addTiles(parent, cells, this.materials.room(type), 0.018);
+    this.showDecks(this.rooms, this.activeDeck);
   }
 
   /**
@@ -235,17 +270,21 @@ export class ShipRenderer {
   }
 
   private buildFloor(deck: DeckManager): void {
-    this.assets.clear(this.floors);
-    this.assets.clear(this.gangway);
+    if (this.floorSignature !== this.structureSignature) {
+      this.assets.clear(this.floors); this.assets.clear(this.gangway);
+      this.floorSignature = this.structureSignature;
+    }
     this.floors.position.y = 0;
     this.gangway.position.x = this.forwardOffset;
     this.gangway.position.y = this.elevation;
-    for (let z = 0; z <= deck.getActiveDeck(); z++) this.buildDeckFloor(deck, z);
+    for (let z = 0; z <= deck.getActiveDeck(); z++) if (!this.floors.getObjectByName(`deck-floor-${z}`)) this.buildDeckFloor(deck, z);
+    this.showDecks(this.floors, deck.getActiveDeck());
   }
 
   private buildDeckFloor(deck: DeckManager, z: number): void {
     const floor = new THREE.Group();
     floor.name = `deck-floor-${z}`;
+    floor.userData.deck = z;
     floor.position.set(deckOffsetX(z, this.vesselClassId), deckElevation(z), 0);
     this.floors.add(floor);
     const width = deck.getWidth(z), height = deck.getHeight();
@@ -254,6 +293,7 @@ export class ShipRenderer {
       if (deck.isBuildableCell(x, y, z)) cells.push({ x, y });
     }
     this.addTiles(floor, cells, this.materials.teak, 0);
+    if (this.exteriorOnly) return;
     // Thin grid seams keep construction readable without dominating the deck artwork.
     const vertices: number[] = [];
     if (this.tiamat) {
@@ -274,7 +314,7 @@ export class ShipRenderer {
     floor.add(lines);
     const gangway = deck.getGangwayCell(z);
     // #24: orange drydock-only gangway marker on D0 (separate group, toggled by phase).
-    if (z === 0 && deck.getActiveDeck() === 0) {
+    if (z === 0) {
       this.cell(this.gangway, gangway.x, gangway.y, 0xff8c24, 0.65, 0.08).renderOrder = 6;
       const label = this.assets.label('GANGWAY', '#ffad5c', 1.15);
       label.position.set(gangway.x, 0.4, gangway.y);
@@ -380,12 +420,6 @@ export class ShipRenderer {
     const name = a.label(this.tiamat ? 'TIAMAT' : 'MEGA CRUISE', '#fff3ce', this.tiamat ? 3.2 : 2.1, true);
     name.position.set(width * 0.44, 0.34, height - 0.05);
     this.hull.add(name);
-    this.railSignature = this.glazingSignature(deckManager);
-  }
-
-  private glazingSignature(deck: DeckManager): string {
-    return deck.exportAllWalls().filter((wall) => wall.z <= deck.getActiveDeck() && isGlassWall(wall.style))
-      .map((wall) => `${wall.z},${wall.x},${wall.y},${wall.edge},${wall.style}`).sort().join(';');
   }
 
   private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0, height = 0): void {
@@ -435,20 +469,27 @@ export class ShipRenderer {
   }
 
   redrawWalls(deck: DeckManager): void {
-    if (this.glazingSignature(deck) !== this.railSignature) this.buildHull(deck);
+    this.bindDeckQueries(deck);
+    this.prepareHullView(deck);
     this.activeGlazing = deck.getWallSegments().filter((segment) => isSlantedWall(segment.style));
-    this.assets.clear(this.walls);
+    if (this.wallsSignature !== this.structureSignature) {
+      this.assets.clear(this.walls); this.wallsSignature = this.structureSignature;
+    }
     this.walls.position.y = 0;
     for (let z = 0; z <= deck.getActiveDeck(); z++) {
+      if (this.walls.getObjectByName(`deck-walls-${z}`)) continue;
       const level = new THREE.Group();
       level.name = `deck-walls-${z}`;
+      level.userData.deck = z;
       level.position.set(deckOffsetX(z, this.vesselClassId), deckElevation(z), 0);
       this.walls.add(level);
+      // Retain the authored wall/window shell, including facades inset from the grid edge.
       const segments = deck.getWallSegments(z);
       this.wallRun(level, segments);
       for (const segment of deck.getDoorSegments(z)) this.wall(level, segment, true, false, undefined, undefined, segments);
       this.assets.batch(level);
     }
+    this.showDecks(this.walls, deck.getActiveDeck());
   }
 
   private wallRun(parent: THREE.Group, segments: EdgeCell[], door = false, ghost = false, color = 0x70d5c5): void {
@@ -592,6 +633,7 @@ export class ShipRenderer {
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
         else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
+        else if (type === 'flowrider') this.models.buildFlowRider(furniture, placement.cells, placement.rotation);
         else {
           const preview = new Set(placement.cells.map((c) => `${c.x},${c.y}`));
           this.stampRoomProps(furniture, type, layoutCells, this.activeDeck, seedBase, preview);
@@ -649,6 +691,7 @@ export class ShipRenderer {
   }
 
   dispose(): void {
+    this.clearHullViews();
     [this.hull, this.floors, this.rooms, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway].forEach((group) => this.assets.clear(group));
     this.root.removeFromParent();
     this.materials.dispose();

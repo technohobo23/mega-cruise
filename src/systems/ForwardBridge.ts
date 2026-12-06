@@ -1,17 +1,17 @@
 import * as THREE from 'three';
-import { VesselClassId } from '@/sim/types';
-import { DECK_HEIGHT, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
+import { bridgePlacement } from '@/systems/BridgeLayout';
 
-export const hasForwardBridge = (vessel: VesselClassId): boolean =>
-  vessel === 'resort_liner' || vessel === 'mega_leviathan';
+export { hasForwardBridge } from '@/systems/BridgeLayout';
 
 /** A faceted, full-beam wheelhouse with projecting wings, facing the +X bow. */
 export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
   width: number, height: number, deckCount: number): THREE.Group {
   const bridge = new THREE.Group();
   bridge.name = 'forward-bridge';
-  bridge.position.set(deckOffsetX(deckCount - 1) + width + 0.35, deckElevation(deckCount), (height - 1) / 2);
+  const anchor = bridgePlacement('resort_liner', width, height, deckCount);
+  bridge.position.set(anchor.x, anchor.y, anchor.z);
   parent.add(bridge);
   const beam = height + 1.05;
   const hull = 0xe4e4d5, deck = 0xd6c39d, frame = 0xd0b47c, rail = 0xe2e4d7;

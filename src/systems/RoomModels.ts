@@ -8,6 +8,7 @@ import { PoolModels } from '@/systems/PoolModels';
 import { ParkPoolConnection } from '@/systems/WaterslideLayout';
 import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 import { PropVariant } from '@/systems/FurnitureOrientation';
+import { FlowRiderModels } from '@/systems/FlowRiderModels';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
@@ -27,6 +28,10 @@ export class RoomModels {
 
   buildPool(parent: THREE.Group, cells: readonly { x: number; y: number }[], connections: readonly ParkPoolConnection[] = []): void {
     this.pools.buildZone(parent, cells, connections);
+  }
+
+  buildFlowRider(parent: THREE.Group, cells: readonly { x: number; y: number }[], rotation: PlacementRotation): void {
+    new FlowRiderModels(this.a).buildZone(parent, cells, rotation);
   }
 
   buildCabinAnnex(type: CabinType, parent: THREE.Group, x: number, z: number, rotation: PlacementRotation, index: number): void {
@@ -215,6 +220,9 @@ export class RoomModels {
       case 'waterslide':
         this.waterslides.build(g);
         break;
+      case 'flowrider':
+        new FlowRiderModels(a).build(g);
+        return;
       case 'swimming_pool':
         this.pools.buildZone(g, [{ x: 0, y: 0 }]);
         break;
