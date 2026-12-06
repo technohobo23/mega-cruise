@@ -159,8 +159,8 @@ export class CabinModels {
       this.box(g, 0, y + 0.13, -0.12, 0.78, 0.2, 0.42, this.m.finish('wood', 0x5b4434));
       this.box(g, 0, y + 0.25, -0.12, 0.74, 0.1, 0.38, this.m.finish('linen', 0xf7efe0));
       this.box(g, 0, y + 0.31, -0.08, 0.72, 0.05, 0.28, fabric);
-      this.box(g, -0.22, y + 0.32, -0.22, 0.22, 0.07, 0.16, this.m.finish('linen', 0xfff9ef));
-      this.box(g, 0.22, y + 0.32, -0.22, 0.22, 0.07, 0.16, this.m.finish('linen', 0xfff9ef));
+      // One pillow at the head (−X short end), not a pair along the long wall edge.
+      this.pillow(g, -0.28, y + 0.34, -0.12, 0.16, 0.28, this.m.finish('linen', 0xfff9ef), -0.08);
     }
     // Corner posts + rails.
     for (const x of [-0.37, 0.37]) for (const z of [-0.3, 0.08]) {
