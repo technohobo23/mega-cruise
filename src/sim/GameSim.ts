@@ -21,7 +21,12 @@ import { EVENT_CATALOG } from '@/sim/data/events';
 import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
-import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
+import {
+  computeOpsSatisfaction,
+  opsFoodDiagnosisLine,
+  opsForecastWarning,
+  type OpsSatisfactionReport,
+} from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
 import {
@@ -953,8 +958,10 @@ export class GameSim {
   /**
    * Live Drydock Projected Profit & Loss + Readiness Check:
    * Uses the exact voyage revenue/expense formulas so players see Sink-or-Float math BEFORE sailing!
+   * Food / Entertainment / Hygiene forecast tips share opsSatisfaction tiers with the center HUD
+   * (no exact guest headcounts in those lines).
    */
-  getProjectedVoyagePL(): ProjectedVoyagePL {
+  getProjectedVoyagePL(opsSatisfaction?: OpsSatisfactionReport): ProjectedVoyagePL {
     const cap = this.getCapacity();
     const estPassengers = this.computePassengerDemand(cap);
     const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
@@ -1093,7 +1100,25 @@ export class GameSim {
     const blockers: string[] = [];
     const warnings: string[] = [];
     const hallway = this.getHallwayReport();
-    const sc = this.getServiceCapacity();
+    const ops =
+      opsSatisfaction ??
+      (() => {
+        const demandPassengers = this.phase === 'sailing' ? this.passengers : cap;
+        const routeChaos = this.selectedRoute.reduce((max, id) => {
+          const port = getPortById(id);
+          return port ? Math.max(max, port.chaosRating) : max;
+        }, 1);
+        return computeOpsSatisfaction({
+          rooms: this.rooms,
+          staffing,
+          roomEnv: this.computeAllRoomEnv(),
+          staff: this.staff,
+          smartManagerEnabled: this.smartManagerEnabled,
+          demandPassengers,
+          chaosRating: routeChaos,
+          cruiseLengthId: this.selectedCruiseLength,
+        });
+      })();
 
     if (cap <= 0) blockers.push('Zone at least 1 Passenger Cabin so guests can board.');
     if (hallway.disconnectedRoomCodes.length > 0) {
@@ -1110,25 +1135,16 @@ export class GameSim {
       );
     }
     if (closedNotes.length > 0) warnings.push(closedNotes[0]);
-    if (cap > 0 && sc.food < estPassengers) {
-      warnings.push(
-        sc.food === 0
-          ? 'No open Food Area — zone or crew Food so guests don’t starve!'
-          : `Food handles ${sc.food} of ${estPassengers} guests — expand zone or hire Short Order Cook/Chef.`
-      );
-    }
-    if (cap > 0 && sc.utility < estPassengers) {
-      warnings.push(
-        sc.utility === 0
-          ? 'No Ship Head (Toilet) built — high risk of Poop Cruise meltdown!'
-          : `Heads serve ${sc.utility} of ${estPassengers} guests — add toilet tiles.`
-      );
+    if (cap > 0) {
+      const foodWarn = opsForecastWarning('food', ops.food.tier);
+      if (foodWarn) warnings.push(foodWarn);
+      const hygieneWarn = opsForecastWarning('hygiene', ops.hygiene.tier);
+      if (hygieneWarn) warnings.push(hygieneWarn);
+      const funWarn = opsForecastWarning('entertainment', ops.entertainment.tier);
+      if (funWarn && warnings.length < 3) warnings.push(funWarn);
     }
     if (understaffedNotes.length > 0 && warnings.length < 3) warnings.push(understaffedNotes[0]);
     if (softFitNotes.length > 0 && warnings.length < 3) warnings.push(softFitNotes[0]);
-    if (cap > 0 && sc.fun === 0) {
-      warnings.push('No Entertainment yet — add a Slot Floor for extra onboard spend!');
-    }
     if (cap > 0 && estNetProfit < 0) {
       warnings.push(
         `Projected to lose $${Math.abs(estNetProfit)} — add more Cabins so fares cover $${estPortFees} port fee + upkeep!`
@@ -1655,7 +1671,7 @@ export class GameSim {
       hallwayReport: this.getHallwayReport(),
       roomStaffing,
       roomEnv,
-      projectedPL: this.getProjectedVoyagePL(),
+      projectedPL: this.getProjectedVoyagePL(opsSatisfaction),
       vesselClassId: this.vesselClassId,
       shipClassName: vessel.name,
       hullWidth: this.hullWidth,
@@ -3738,7 +3754,6 @@ export class GameSim {
 
     // Captain's Diagnostics — explain WHY the ship floated or sank (including Staffing bottlenecks!)
     const diagnosis: string[] = [];
-    const sc = this.getServiceCapacity();
     const staffing = this.computeRoomStaffingMap();
     const closedRooms = this.rooms.filter((r) => staffing[r.id]?.status === 'closed');
     const understaffedRooms = this.rooms.filter((r) => staffing[r.id]?.status === 'understaffed');
@@ -3759,20 +3774,31 @@ export class GameSim {
       const roleName = STAFF_ROLE_INFO[st.primaryRole ?? 'short_order_cook'].label;
       diagnosis.push(`⚠ Room ${r0.code} (${ROOM_CATALOG[r0.typeId].shortLabel}) ran at ${Math.round(st.multiplier * 100)}% without full crew — hire a ${roleName} for full capacity & spend!`);
     }
-    if (sc.food === 0) {
-      diagnosis.push('⚠ No open Food Area onboard — zone & crew Food to feed guests & boost onboard spend.');
-    } else if (sc.food < this.passengers) {
-      diagnosis.push(`⚠ Crewed Food capacity (${sc.food}) fell short of ${this.passengers} guests — expand zone or hire Short Order Cook/Chef.`);
-    } else {
-      diagnosis.push(`✅ Crewed Food capacity (${sc.food}) comfortably served all ${this.passengers} guests.`);
-    }
-    if (sc.utility === 0) {
-      diagnosis.push('⚠ No Ship Head (Toilet) — health dropped! Zone a Restroom before your next voyage.');
+    const voyageOps = computeOpsSatisfaction({
+      rooms: this.rooms,
+      staffing,
+      roomEnv: this.computeAllRoomEnv(),
+      staff: this.staff,
+      smartManagerEnabled: this.smartManagerEnabled,
+      demandPassengers: Math.max(1, this.passengers),
+      chaosRating: this.selectedRoute.reduce((max, id) => {
+        const port = getPortById(id);
+        return port ? Math.max(max, port.chaosRating) : max;
+      }, 1),
+      cruiseLengthId: this.selectedCruiseLength,
+    });
+    diagnosis.push(opsFoodDiagnosisLine(voyageOps.food.tier));
+    if (voyageOps.hygiene.tier === 'nonexistent') {
+      diagnosis.push('⚠ Hygiene was nonexistent — zone a Restroom before your next voyage.');
     } else if (this.voyageClogsCount > 0) {
       diagnosis.push(`⚠ ${this.voyageClogsCount} room clog(s) occurred — zone a Crew Cabin & hire a Janitor!`);
+    } else if (voyageOps.hygiene.tier === 'lacking') {
+      diagnosis.push('⚠ Hygiene looked thin this cruise — add toilet tiles or keep Heads clean and crewed.');
     }
-    if (sc.fun === 0) {
-      diagnosis.push('💡 Tip: Add an Entertainment zone (Slot Floor) for high-margin onboard gambling spend.');
+    if (voyageOps.entertainment.tier === 'nonexistent') {
+      diagnosis.push('💡 Tip: Add an Entertainment zone (Slot Floor) for Fun and high-margin onboard spend.');
+    } else if (voyageOps.entertainment.tier === 'lacking') {
+      diagnosis.push('💡 Tip: Entertainment looked thin — expand Fun zones or hire dealers/entertainers.');
     }
     const envMap = this.computeAllRoomEnv();
     const noisyCabin = this.rooms.find((r) => envMap[r.id]?.isNoisy);

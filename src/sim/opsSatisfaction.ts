@@ -48,6 +48,48 @@ export const OPS_TIER_LABEL: Record<OpsSatisfactionTier, string> = {
   abundant: 'Abundant',
 };
 
+export type OpsForecastKind = 'food' | 'entertainment' | 'hygiene';
+
+/**
+ * Soft Voyage Forecast copy aligned to center ops tip tiers.
+ * Sufficient / Abundant → no warn. Never uses exact guest headcounts.
+ */
+export function opsForecastWarning(
+  kind: OpsForecastKind,
+  tier: OpsSatisfactionTier
+): string | null {
+  if (tier === 'sufficient' || tier === 'abundant') return null;
+
+  switch (kind) {
+    case 'food':
+      return tier === 'nonexistent'
+        ? 'No open Food Service yet — zone a Food Area before sailing.'
+        : 'Food Service looks thin for this cruise — expand the zone or hire a Short Order Cook/Chef.';
+    case 'entertainment':
+      return tier === 'nonexistent'
+        ? 'No Entertainment yet — add a Slot Floor or lounge for Fun and onboard spend.'
+        : 'Entertainment looks thin for this cruise — expand Fun zones or hire dealers/entertainers.';
+    case 'hygiene':
+      return tier === 'nonexistent'
+        ? 'No Ship Head (Toilet) yet — zone a Restroom before sailing.'
+        : 'Hygiene looks thin for this cruise — add toilet tiles or keep Heads clean and crewed.';
+  }
+}
+
+/** End-of-voyage food line using the same qualitative basis as the tip / forecast. */
+export function opsFoodDiagnosisLine(tier: OpsSatisfactionTier): string {
+  switch (tier) {
+    case 'nonexistent':
+      return '⚠ Food Service was nonexistent — zone & crew Food next voyage to feed guests & boost spend.';
+    case 'lacking':
+      return '⚠ Food Service looked thin this cruise — expand the zone or hire a Short Order Cook/Chef.';
+    case 'sufficient':
+      return '✅ Food Service was sufficient for the voyage.';
+    case 'abundant':
+      return '✅ Food Service was abundant — guests stayed well fed.';
+  }
+}
+
 /** Full voyage length in sim seconds; perpetual uses one cruise-day window. */
 export function opsProjectionHorizonSec(cruiseLengthId: CruiseLengthId): number {
   const def = CRUISE_LENGTHS[cruiseLengthId];
