@@ -5,7 +5,7 @@ import { evaluateStairPlacement } from '@/core/StairPlacement';
 import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { savedSternBalconyRows, STERN_BALCONY_VERSION, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
+import { deckEdgeRemainder, savedSternBalconyRows, STERN_BALCONY_VERSION, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId, VesselClassId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
@@ -1578,19 +1578,24 @@ export class ShipDeckScene {
       ? this.renderer.pickFurniture(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas),
         this.deckManager.getActiveDeck())
       : null;
-    const cell = furniture ?? GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
+    let cell = furniture ?? GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
+    const edgeTool = this.toolMode === 'wall' || this.toolMode === 'door' || this.toolMode === 'demolish';
+    const endOffset = deckEdgeRemainder(this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
+    const worldPoint = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation);
+    const localPoint = worldPoint?.clone();
+    if (localPoint) { localPoint.x -= originX; localPoint.z -= this.shipOffsetZ; }
+    const perimeter = edgeTool && endOffset && localPoint
+      ? GridInteraction.perimeterEdge(localPoint, this.deckManager.getWidth(), this.deckManager.getHeight(), endOffset) : null;
+    if (perimeter) cell = { x: perimeter.x, y: perimeter.y };
     if (!cell || !(this.toolMode === 'balcony' || this.toolMode === 'demolish' ? this.deckManager.isDeckCell(cell.x, cell.y)
       : this.deckManager.isWalkableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }
     let nextEdge: { x: number; y: number; edge: WallEdge } | null = null;
-    if (this.toolMode === 'wall' || this.toolMode === 'door' || this.toolMode === 'demolish') {
-      const point = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation)!;
-      point.x -= originX;
-      point.z -= this.shipOffsetZ;
-      const nearest = GridInteraction.nearestEdge(cell, point);
+    if (edgeTool && localPoint) {
+      const nearest = perimeter ?? GridInteraction.nearestEdge(cell, localPoint);
       const hasWall = this.deckManager.hasWall(cell.x, cell.y, nearest.edge) || this.deckManager.hasDoor(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
       // Clear tool: allow wall targeting near shared edges between adjacent rooms (looser than 0.2).

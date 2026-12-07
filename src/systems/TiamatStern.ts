@@ -143,7 +143,19 @@ function poolTerrace(parent: THREE.Group, assets: ThreeAssets, height: number, d
   const center = (height - 1) / 2, half = height / 2 - TIAMAT_STERN.wingWidth;
   const z0 = center - half, z1 = center + half, elevation = deckElevation(TIAMAT_CROSSWAY.deck);
   // Straight landings extend all the way to both wing edges; there is no rounded gap at either joint.
-  const footprint = roundedRect(TIAMAT_CROSSWAY.minX, TIAMAT_CROSSWAY.maxX, z0, z1, 0);
+  // Full-square landings bridge the rounded wing returns on the shared grid.
+  const { minX, maxX, walkColumn } = TIAMAT_CROSSWAY;
+  const landing = walkColumn - 0.5;
+  const footprint = new THREE.Shape();
+  footprint.moveTo(minX, -z0);
+  footprint.lineTo(landing, -z0);
+  footprint.lineTo(landing, -(z0 - 1));
+  footprint.lineTo(maxX, -(z0 - 1));
+  footprint.lineTo(maxX, -(z1 + 1));
+  footprint.lineTo(landing, -(z1 + 1));
+  footprint.lineTo(landing, -z1);
+  footprint.lineTo(minX, -z1);
+  footprint.closePath();
   const pool = beachPoolShape(center, half);
   // Cut the basin out of both the deck finish and its supporting slab.
   footprint.holes.push(new THREE.Path(pool.getPoints(20).reverse()));

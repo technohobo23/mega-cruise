@@ -15,6 +15,8 @@ export function isVesselDeckCell(vessel: VesselClassId, width: number, height: n
   if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) ||
     x < 0 || y < 0 || z < 0 || x >= width || y >= height || z >= decks) return false;
   if (vessel !== 'tiamat') return true;
+  if (z === TIAMAT_CROSSWAY.deck && x === TIAMAT_CROSSWAY.walkColumn &&
+    y >= TIAMAT_STERN.wingWidth - 1 && y <= height - TIAMAT_STERN.wingWidth) return true;
   // Canyon uses shared-grid columns (no per-level stern-row growth).
   if (z >= TIAMAT_STERN.canyonStartDeck && x < TIAMAT_STERN.canyonLength &&
     y >= TIAMAT_STERN.wingWidth && y < height - TIAMAT_STERN.wingWidth &&

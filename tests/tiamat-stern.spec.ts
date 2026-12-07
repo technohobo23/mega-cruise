@@ -39,7 +39,7 @@ test('reclaimed tiles fit the extended lower stern and unchanged upper wing prof
   for (let z = 0; z < 12; z++) {
     const shape = tiamatDeckOutline(70, 12, z);
     const world = shape.getPoints(32).map(p => p.x + deckOffsetX(z, 'tiamat'));
-    expect(Math.min(...world)).toBeCloseTo((z < 3 ? -10.4 : -7.4) + z * 0.08, 10);
+    expect(Math.min(...world)).toBeCloseTo((z < 3 ? -10.4 : -7.4) + z * (0.08 + SLANTED_WINDOW_RAKE), 10);
     expect(shape.getPoints(32)).toHaveLength(z < 3 ? 132 : 200);
     const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape, 64), new THREE.MeshBasicMaterial());
     let count = 0;
@@ -84,8 +84,8 @@ test('old active and berthed stern layouts load on the shared footprint without 
   expect(deck.exportAllStairs()).toEqual(stairs);
   for (let z = 0; z < 12; z++) {
     expect(deck.getWidth(z)).toBe(70);
-    expect(3 + deckOffsetX(z, 'tiamat')).toBeCloseTo(3 - z * SLANTED_WINDOW_RAKE);
-    expect(deck.getGangwayCell(z).x + deckOffsetX(z, 'tiamat')).toBeCloseTo(35 - z * SLANTED_WINDOW_RAKE);
+    expect(3 + deckOffsetX(z, 'tiamat')).toBe(3);
+    expect(deck.getGangwayCell(z).x + deckOffsetX(z, 'tiamat')).toBe(35);
   }
 });
 

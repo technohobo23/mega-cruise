@@ -1,7 +1,7 @@
 import type { RoomInstance, VesselClassId } from '@/sim/types';
 
 export const STERN_BALCONY_ROWS = 1;
-export const STERN_BALCONY_VERSION = 3;
+export const STERN_BALCONY_VERSION = 4;
 export const DECK_CLEAR_HEIGHT = 0.7;
 export const DECK_PLATE_THICKNESS = 0.14;
 export const DECK_HEIGHT = DECK_CLEAR_HEIGHT + DECK_PLATE_THICKNESS;
@@ -10,8 +10,8 @@ export const TIAMAT_STERN_VERSION = 2;
 /** Solid lower stern and the open canyon between the upper accommodation wings. */
 export const TIAMAT_STERN = { promenadeDeck: 2, canyonStartDeck: 3, canyonLength: 14, wingWidth: 4,
   depth: 7.4, setback: 0.08, lowerApronRows: 3 };
-/** Crossway slab in shared-grid world X (rake-only deckOffsetX); covers walkColumn 4. */
-export const TIAMAT_CROSSWAY = { deck: 9, minX: -6.35, maxX: 0.05, walkColumn: 4 };
+/** Crossway slab in shared-grid world X; its full-square landing is column 0. */
+export const TIAMAT_CROSSWAY = { deck: 9, minX: -6.35, maxX: 0.65, walkColumn: 0 };
 /** Fixed funnel island on the top deck, immediately forward of the canyon. */
 export const TIAMAT_STACKS = { centerX: TIAMAT_STERN.canyonLength + 4.2,
   minX: 15, maxX: 21, minY: 1, maxY: 10 };
@@ -34,10 +34,19 @@ export const sternExtension = (decks: number, z: number, rows = STERN_BALCONY_RO
   vessel === 'tiamat' ? 0 : rows * Math.max(0, decks - 1 - z);
 export const deckWidth = (width: number, decks = 1, z = 0, vessel?: VesselClassId): number =>
   width + sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
-/** Align original core columns across the inserted stern rows, independently of window rake. */
-export const deckColumnOffsetX = (z: number, vessel?: VesselClassId): number => vessel === 'tiamat' ? 0 : z * STERN_BALCONY_ROWS;
+/** Whole-square construction grid; the fractional remainder is confined to the two ends. */
+export const deckColumnOffsetX = (z: number, vessel?: VesselClassId): number =>
+  vessel === 'tiamat' ? 0 : Math.floor(z * STERN_BALCONY_ROWS / 2);
+/** Each one-square reduction steps the exterior inward by half a square at each end. */
+export const deckShellOffsetX = (z: number, vessel?: VesselClassId): number =>
+  vessel === 'tiamat' ? 0 : z * STERN_BALCONY_ROWS / 2;
+export const deckEdgeRemainder = (z: number, vessel?: VesselClassId): number =>
+  deckShellOffsetX(z, vessel) - deckColumnOffsetX(z, vessel);
+/** Half squares at the ends are floor finish, rather than full construction sites. */
+export const isPartialDeckCell = (x: number, z: number, vessel?: VesselClassId, y?: number, height?: number): boolean =>
+  deckEdgeRemainder(z, vessel) > 0 && (x === 0 || x === 1 && (y === 0 || y === (height ?? 0) - 1));
 export const gangwayX = (width: number, decks = 1, z = 0, vessel?: VesselClassId): number =>
-  Math.floor(width / 2) + sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
+  Math.floor(width / 2) + sternExtension(decks, 0, STERN_BALCONY_ROWS, vessel) - deckColumnOffsetX(z, vessel);
 export const boardingWorldX = (width: number, decks: number, vessel?: VesselClassId): number =>
   gangwayX(width, decks, 0, vessel) + deckColumnOffsetX(0, vessel);
 
@@ -47,7 +56,7 @@ export function savedSternBalconyRows(save: Record<string, unknown>): number {
 
 /** Version 2 also wrote sternBalconyRows=1 while using a shared grid; distinguish it by version. */
 export function savedDeckShift(save: Record<string, unknown>, vessel: VesselClassId, decks: number, z: number): number {
-  return Number(save.sternBalconyVersion ?? 0) >= STERN_BALCONY_VERSION ? 0
+  return Number(save.sternBalconyVersion ?? 0) >= 3 ? 0
     : sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
 }
 

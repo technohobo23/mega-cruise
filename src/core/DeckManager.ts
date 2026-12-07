@@ -6,7 +6,7 @@ import { RoomType, roomFloorColor } from '@/config/rooms';
 import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
-import { deckColumnOffsetX, deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 export type WallStyle = 'solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
@@ -141,7 +141,7 @@ export class DeckManager {
   }
 
   isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
-    return this.isWalkableCell(x, y, z) && !this.isCornerCell(x, y, z);
+    return this.isWalkableCell(x, y, z) && !this.isCornerCell(x, y, z) && !isPartialDeckCell(x, z, this.vesselClassId, y, this.getHeight());
   }
 
   /** Rounded corners retain passenger floor and accept hallway carpet. */
@@ -1220,8 +1220,22 @@ export class DeckManager {
         this.toggleDoor(x, d.y, d.edge, d.z);
       }
     }
+    const legacyStairs = previousSternVersion < 4 && this.vesselClassId !== 'tiamat';
+    const stairColumns = new Map<string, number>();
+    if (legacyStairs) for (const s of stairs) {
+      const worldX = s.x + shift(s.z) + s.z * STERN_BALCONY_ROWS;
+      const key = `${worldX},${s.y}`;
+      // A former last-column shaft must move as one assembly if its upper
+      // landing would otherwise fall into the new half-width bow strip.
+      const limit = this.getWidth(s.z) - 1 + deckColumnOffsetX(s.z, this.vesselClassId);
+      stairColumns.set(key, Math.min(stairColumns.get(key) ?? worldX, limit));
+    }
     for (const s of stairs) {
-      const x = s.x + shift(s.z);
+      // Older stairs used an entire stern row per level to identify matching
+      // landings. Reconnect those pairs on the shared grid without moving rooms.
+      const oldWorldX = s.x + shift(s.z) + s.z * STERN_BALCONY_ROWS;
+      const x = legacyStairs ? stairColumns.get(`${oldWorldX},${s.y}`)! - deckColumnOffsetX(s.z, this.vesselClassId)
+        : s.x + shift(s.z);
       if (
         s.z >= 0 &&
         s.z < deckCount &&

@@ -25,7 +25,7 @@ export class WallPanels {
   });
   readonly tintedGlass = new THREE.MeshStandardMaterial({
     color: 0x294d60, metalness: 0.18, roughness: 0.12,
-    transparent: true, opacity: 0.64, depthWrite: false, side: THREE.DoubleSide,
+    transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide,
   });
 
   constructor(private readonly assets: ThreeAssets) {}

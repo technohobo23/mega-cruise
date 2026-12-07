@@ -4,7 +4,8 @@ import { GameSim } from '@/sim/GameSim';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
-import { DECK_CLEAR_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
+import { DECK_CLEAR_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { deckShellOffsetX } from '@/sim/DeckLayout';
 
 type ProbedWindow = Window & { __THREE_DEVTOOLS__?: EventTarget; __bridgeScene?: THREE.Scene;
   __bridgeCamera?: THREE.Camera; __bridgeRenderer?: THREE.WebGLRenderer };
@@ -21,7 +22,7 @@ test('forward wheelhouses fit both liners at every supported deck count and hull
           const parent = new THREE.Group();
           const bridge = buildForwardBridge(parent, assets, width, height, count);
           parent.updateMatrixWorld(true);
-          const frontEdge = deckOffsetX(count - 1) + width - 0.5;
+          const frontEdge = deckShellOffsetX(count - 1) + width - 0.5;
           const cabin = new THREE.Box3().setFromObject(bridge.getObjectByName('forward-bridge-cabin')!);
           const support = new THREE.Box3().setFromObject(bridge.getObjectByName('forward-bridge-support')!);
           const bulkhead = new THREE.Box3().setFromObject(bridge.getObjectByName('bridge-bulkhead')!);
@@ -130,7 +131,7 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
   const fleet = await inspect();
   for (const id of ['ship-1', 'ship-2']) expect(fleet.find(s => s.id === id)).toMatchObject({ name: 'stern-bridge', weather: true });
   expect(fleet.find(s => s.id === 'ship-3')).toMatchObject({ name: 'forward-bridge', weather: true, exteriorOnly: true });
-  expect(fleet.find(s => s.id === 'ship-3')!.x).toBeCloseTo(deckOffsetX(2) + 16 + 0.35);
+  expect(fleet.find(s => s.id === 'ship-3')!.x).toBeCloseTo(deckShellOffsetX(2) + 16 + 0.35);
   expect(fleet.find(s => s.id === 'ship-3')!.y).toBeCloseTo(deckElevation(3));
   expect(fleet.find(s => s.id === 'ship-4')).toMatchObject({ name: 'forward-bridge', weather: true, exteriorOnly: false });
   const checkMotion = async () => {
@@ -152,13 +153,13 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
   await page.keyboard.press('Escape');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 5/5');
   const grown = (await inspect()).find(s => s.id === 'ship-4')!;
-  expect(grown.x).toBeCloseTo(deckOffsetX(4) + 33 + 0.35);
+  expect(grown.x).toBeCloseTo(deckShellOffsetX(4) + 33 + 0.35);
   expect(grown.y).toBeCloseTo(deckElevation(5));
   expect(grown.weather).toBe(true);
   await page.locator('[data-select-ship="ship-3"]').click();
   await page.locator('[data-mm-deck="2"]').click();
   await expect.poll(async () => (await inspect()).find(s => s.active)?.name).toBe('forward-bridge');
-  expect((await inspect()).find(s => s.active)?.x).toBeCloseTo(deckOffsetX(2) + 16 + 0.35);
+  expect((await inspect()).find(s => s.active)?.x).toBeCloseTo(deckShellOffsetX(2) + 16 + 0.35);
   const switched = await inspect(), originalLiner = fleet.find(s => s.id === 'ship-3')!;
   expect(switched.find(s => s.active)!.x).toBeCloseTo(originalLiner.x!);
   expect(switched.find(s => s.active)!.y).toBeCloseTo(originalLiner.y!);

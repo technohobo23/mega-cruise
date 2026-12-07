@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { deckColumnOffsetX, DECK_HEIGHT, SLANTED_WINDOW_RAKE } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, DECK_HEIGHT } from '@/sim/DeckLayout';
 import type { VesselClassId } from '@/sim/types';
 
 export { DECK_CLEAR_HEIGHT, DECK_PLATE_THICKNESS, DECK_HEIGHT, SLANTED_WINDOW_RAKE } from '@/sim/DeckLayout';
-// Insert a stern row beneath each upper level while retaining the existing slanted bow alignment.
+// Keep construction squares vertically aligned. Window rake belongs to the panels,
+// rather than shifting every room, stair and grid seam by a fractional tile per deck.
 export const deckOffsetX = (deck: number, vessel?: VesselClassId): number =>
-  deckColumnOffsetX(deck, vessel) - deck * SLANTED_WINDOW_RAKE;
+  deckColumnOffsetX(deck, vessel);
 export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 
 /** Geometry and materials shared across a complete ship. */

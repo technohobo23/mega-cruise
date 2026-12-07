@@ -10,6 +10,7 @@ import type { RoomInstance } from '@/sim/types';
 import { buildCornerPiece, cornerPanelJoin, cornerStyles } from '@/systems/CornerPieces';
 import { WallPanels } from '@/systems/WallPanels';
 import { DECK_CLEAR_HEIGHT, deckOffsetX } from '@/systems/ThreeAssets';
+import { deckColumnOffsetX, deckEdgeRemainder, deckShellOffsetX } from '@/sim/DeckLayout';
 import { shipOutline } from '@/systems/ShipHull';
 
 class GeometryAssets extends ThreeAssets {
@@ -112,7 +113,7 @@ test('loading established corner landings keeps all upper rooms reachable from t
   const stairs = [{ x: 1, y: 0, z: 0, graphic: 'up' as const }, { x: 0, y: 0, z: 1, graphic: 'down' as const },
     { x: 4, y: 3, z: 1, graphic: 'up' as const }, { x: 3, y: 3, z: 2, graphic: 'down' as const }];
   deck.importAllWalls(14, 9, 3, [], [], stairs, false, 1, 2, 3);
-  expect(deck.exportAllStairs()).toEqual(stairs);
+  expect(deck.exportAllStairs()).toEqual(stairs.map(s => ({ ...s, x: s.x + s.z - deckColumnOffsetX(s.z) })));
   const rooms: RoomInstance[] = [1, 2].map(z => ({ id: `cabin-${z}`, code: `${z + 1}A`, typeId: 'bunk',
     x: 7, y: 4, z, cells: [{ x: 7, y: 4 }], cleanliness: 100, broken: false }));
   const access = deck.computeShipAccessConnectivity(rooms);
@@ -138,10 +139,11 @@ test('actual carpet and deck geometry are clipped to all four curves without a r
         return new THREE.Raycaster(origin, new THREE.Vector3(0, -1, 0), 0, 0.2).intersectObjects(parent.children, true);
       };
       for (const c of deckCorners(deck.getWidth(z), 6)) {
-        expect(hit(c.x, c.y).length).toBeGreaterThan(0);
-        expect(hit(c.x - c.inwardX * 0.46, c.y - c.inwardY * 0.46)).toHaveLength(0);
-        expect(hit(c.x + c.inwardX * 0.46, c.y + c.inwardY * 0.46).length).toBeGreaterThan(0);
-        expect(parent.worldToLocal(hit(c.x, c.y)[0].point.clone()).y).toBeCloseTo(0.018);
+        const x = c.x + deckEdgeRemainder(z);
+        expect(hit(x, c.y).length).toBeGreaterThan(0);
+        expect(hit(x - c.inwardX * 0.46, c.y - c.inwardY * 0.46)).toHaveLength(0);
+        expect(hit(x + c.inwardX * 0.46, c.y + c.inwardY * 0.46).length).toBeGreaterThan(0);
+        expect(parent.worldToLocal(hit(x, c.y)[0].point.clone()).y).toBeCloseTo(0.018);
       }
     }
   } finally { renderer.dispose(); assets.dispose(); }
@@ -219,8 +221,8 @@ test('an established corner landing keeps its stair shaft open through the round
     floor.updateWorldMatrix(true, true);
     const hits = (x: number, y: number) => new THREE.Raycaster(floor.localToWorld(new THREE.Vector3(x, 0.03, y)),
       new THREE.Vector3(0, -1, 0), 0, 0.05).intersectObjects(floor.children.filter(child => child instanceof THREE.Mesh), false);
-    expect(hits(0.3, 0)).toHaveLength(0);
-    expect(hits(0.05, 0.45).length).toBeGreaterThan(0);
+    expect(hits(1.3, 0)).toHaveLength(0);
+    expect(hits(1.05, 0.45).length).toBeGreaterThan(0);
   } finally { renderer.dispose(); assets.dispose(); }
 });
 
@@ -241,11 +243,11 @@ test('slanted front glass has no triangular caps at curved joins and stays benea
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), slab = new THREE.Mesh(geometry, material);
       let checked = 0;
       renderer.root.getObjectByName(`deck-walls-${z}`)!.traverse(object => {
-        if (!(object instanceof THREE.Mesh) || Array.isArray(object.material) || object.material.opacity !== 0.64) return;
+        if (!(object instanceof THREE.Mesh) || Array.isArray(object.material) || object.material.opacity !== 0.72) return;
         const positions = object.geometry.getAttribute('position');
         for (let i = 0; i < positions.count; i++) {
           if (Math.abs(positions.getY(i) - DECK_CLEAR_HEIGHT) > 0.00001) continue;
-          const x = positions.getX(i) + deckOffsetX(z) - deckOffsetX(z + 1), y = -positions.getZ(i);
+          const x = positions.getX(i) + deckOffsetX(z) - deckShellOffsetX(z + 1), y = -positions.getZ(i);
           const hits = new THREE.Raycaster(new THREE.Vector3(x - 0.0001, y, 1), new THREE.Vector3(0, 0, -1), 0, 2).intersectObject(slab);
           expect(hits.length, `glass roof at ${x},${-y}, deck ${z}`).toBeGreaterThan(0);
           checked++;

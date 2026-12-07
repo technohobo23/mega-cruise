@@ -26,8 +26,8 @@ test('two stair tools place single links in both directions and full columns wit
       const stairs = [{ x: 9, y: 4, z: 0, graphic: 'up', rotation: 3 }, { x: 8, y: 4, z: 1, graphic: 'down', rotation: 3 }];
       localStorage.setItem(key, JSON.stringify({ sim: { v: 1, funds: 100_000, hullWidth: 14, hullHeight: 9,
         deckCount: 3, vesselClassId: 'party_ferry', sternBalconyRows: 1, sternBalconyVersion: 3, tiamatSternVersion: 2,
-        rooms: [{ id: 'cabin', code: '1A', typeId: 'bunk', x: 4, y: 2, z: 0,
-          cells: [{ x: 4, y: 2 }], cleanliness: 100, broken: false }], staff: [] },
+        rooms: [{ id: 'cabin', code: '1A', typeId: 'bunk', x: 3, y: 2, z: 0,
+          cells: [{ x: 3, y: 2 }], cleanliness: 100, broken: false }], staff: [] },
         walls: [], doors: [], stairs, bowGlazingVersion: 1 }));
       sessionStorage.setItem('stair-placement-seeded', 'yes');
     }
@@ -82,14 +82,14 @@ test('two stair tools place single links in both directions and full columns wit
     { x: 2, y: 2, z: 2, graphic: 'down', rotation: 1 },
   ]));
   // Extend the rotated existing landing without losing the downward flight or leaving mismatched holes.
-  const landing = await point(page, 8, 4);
+  const landing = await point(page, 9, 4);
   await page.mouse.click(landing.x, landing.y);
   await expect.poll(async () => (await saved()).stairs.length).toBe(5);
   const after = await saved();
   expect(after.stairs).toEqual(expect.arrayContaining([
     { x: 9, y: 4, z: 0, graphic: 'up', rotation: 1 },
-    { x: 8, y: 4, z: 1, graphic: 'up_down', rotation: 1 },
-    { x: 7, y: 4, z: 2, graphic: 'down', rotation: 1 },
+    { x: 9, y: 4, z: 1, graphic: 'up_down', rotation: 1 },
+    { x: 8, y: 4, z: 2, graphic: 'down', rotation: 1 },
   ]));
   expect(after.sim.rooms).toEqual(before.sim.rooms);
   expect(after.sim.funds).toBe(before.sim.funds);
@@ -119,7 +119,7 @@ test('two stair tools place single links in both directions and full columns wit
   await expect.poll(async () => (await saved()).stairs.length).toBe(10);
   const final = await saved();
   expect(final.stairs).toEqual(expect.arrayContaining([
-    { x: 6, y: 6, z: 0, graphic: 'column' },
+    { x: 5, y: 6, z: 0, graphic: 'column' },
     { x: 5, y: 6, z: 1, graphic: 'column' },
     { x: 4, y: 6, z: 2, graphic: 'column' },
   ]));

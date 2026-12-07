@@ -115,7 +115,9 @@ test('browser: multideck curved glass pieces fit automatically at every corner a
     const scene = (window as ProbeWindow).__cornerProbe!.scene;
     return [0, 1, 2].map(z => {
       const level = scene.getObjectByName(`deck-walls-${z}`)!;
-      return level.children.filter(c => c.name.startsWith('rounded-corner-')).map(c => ({
+      const fitted: THREE.Object3D[] = [];
+      level.traverse(c => { if (c.name.startsWith('rounded-corner-')) fitted.push(c); });
+      return fitted.map(c => ({
         name: c.name, styles: c.userData.corner.styles, meshes: level.children.filter(child => child.type === 'Mesh').length,
       }));
     });

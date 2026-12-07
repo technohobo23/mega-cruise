@@ -53,14 +53,14 @@ test('player stairs link decks from the gangway; empty mid-bow is not a stair sh
   expect(ship().unreachableDeckZs).toEqual([1]);
 
   // Stair only on the upper deck cannot climb from the gangway.
-  deck.setStair(2, 2, 'down', 1);
+  deck.setStair(3, 2, 'down', 1);
   expect(ship().stairsConnectAllDecks).toBe(false);
   expect(reachable(1).size).toBe(0);
 
   // Paired up/down stairs open an unobstructed path from D0 → D1.
   deck.setStair(3, 2, 'up', 0);
   expect(ship().stairsConnectAllDecks).toBe(true);
-  expect(reachable(1).has('2,2')).toBe(true);
+  expect(reachable(1).has('3,2')).toBe(true);
   expect(reachable(0).has('3,2')).toBe(true);
 
   // Walling off the stair from the gangway on D0 blocks vertical access.
@@ -73,20 +73,20 @@ test('player stairs link decks from the gangway; empty mid-bow is not a stair sh
   expect(ship().stairsConnectAllDecks).toBe(true);
 
   deck.clearStair(3, 2, 0);
-  deck.clearStair(2, 2, 1);
+  deck.clearStair(3, 2, 1);
   expect(ship().stairsConnectAllDecks).toBe(false);
 
   // Column through both decks also links.
   deck.setStair(5, 1, 'column', 0);
-  deck.setStair(4, 1, 'column', 1);
+  deck.setStair(5, 1, 'column', 1);
   expect(ship().stairsConnectAllDecks).toBe(true);
-  expect(reachable(1).has('4,1')).toBe(true);
+  expect(reachable(1).has('5,1')).toBe(true);
 });
 
 test('footprint, vessel and layout import invalidate corridor graphs', () => {
   const deck = new DeckManager(10, 6, 2);
   deck.setStair(3, 2, 'column', 0);
-  deck.setStair(2, 2, 'column', 1);
+  deck.setStair(3, 2, 'column', 1);
   const reachable = () => deck.computeHallwayConnectivity([], 1).reachableHallwayKeys;
   expect(reachable().has('2,2')).toBe(true);
 

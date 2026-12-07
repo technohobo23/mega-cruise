@@ -231,7 +231,7 @@ test('existing framed glass saves become tinted and the new untinted finish surv
   });
   await page.goto('/');
   await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
-  await expect.poll(finishes).toEqual([{ color: 0x294d60, opacity: 0.64 }]);
+  await expect.poll(finishes).toEqual([{ color: 0x294d60, opacity: 0.72 }]);
   expect((await saved(page))!.walls).toEqual(initial.walls);
   await page.locator('#dock-tool-wall').click();
   await page.locator('[data-build-wall="untinted_window_wall"]').click();
