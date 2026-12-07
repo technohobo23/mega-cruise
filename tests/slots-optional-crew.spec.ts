@@ -52,14 +52,14 @@ test('Waiter on Slot Floor bumps spend only — Fun multiplier stays at 100%', (
   expect(info.label.toLowerCase()).toContain('drink spend');
 });
 
-test('snack understaff math is unchanged by the slots optional-crew pass', () => {
+test('toilet understaff self-serve math is unchanged by the slots optional-crew pass', () => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({ ...sim.exportSaveData(), funds: 100000, staff: [] });
-  expect(sim.placeZoneRect('snack', 2, 3, 4, 3, 0).ok).toBe(true);
-  const snackId = sim.getRoomAt(2, 3, 0)!.id;
-  const info = sim.computeRoomStaffingMap()[snackId];
-  expect(ROOM_CATALOG.snack.optionalCrew).toBeFalsy();
-  expect(info.multiplier).toBe(ROOM_CATALOG.snack.unstaffedMultiplier);
+  expect(sim.placeZoneRect('toilet', 2, 3, 3, 3, 0).ok).toBe(true);
+  const toiletId = sim.getRoomAt(2, 3, 0)!.id;
+  const info = sim.computeRoomStaffingMap()[toiletId];
+  expect(ROOM_CATALOG.toilet.optionalCrew).toBeFalsy();
+  expect(ROOM_CATALOG.toilet.strictCoverageThroughput).toBeFalsy();
+  expect(info.multiplier).toBe(1);
   expect(info.status).toBe('understaffed');
-  expect(info.requiredStaffCount).toBeGreaterThan(0);
 });

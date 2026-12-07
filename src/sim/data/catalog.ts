@@ -245,9 +245,12 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCosts: { cocktail_bar: 900, buffet: 2100 },
     preferredRole: 'short_order_cook',
     operatingRoles: ['short_order_cook'],
-    unstaffedMultiplier: 0.65,
+    /** No vending-machine floor — Fed is cook covering/required only (0 cooks → CLOSED). */
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Serves 2 guests/cell ($55/guest). Self-serve at 65% without crew — hire a Short Order Cook for 100%+ throughput!',
+    description:
+      'Serves 2 guests/cell ($55/guest). Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Janitor optional for dirt, not for throughput.',
     chaosHint: 'Branches in-place into a Cocktail Bar or Seafood Buffet; either path has distinct art and staffing.',
   },
   cocktail_bar: {
