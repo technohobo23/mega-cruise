@@ -8,7 +8,8 @@ import { slantedPanelEnds, WallPanels, WINDOW_BASE_Y, WINDOW_RAKE, WINDOW_TOP_Y 
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, cabinWallOutline, HULL_BILGE_Y, HULL_KEEL_Y, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
 import { BOARDING_WIDTH, buildBoardingRamp, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
-import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
+import { wallRailGaps, visibleRailSegments } from '@/systems/ShipRails';
+import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { createDrydockLayout } from '@/systems/DrydockLayout';
 import { CameraController } from '@/systems/CameraController';
@@ -18,19 +19,23 @@ import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomTypeId } from '@/sim/types';
 import { tiamatDeckOutline } from '@/systems/TiamatStructure';
 
-test('adding decks preserves shared X/Y footprint across every Z level', () => {
+test('adding decks inserts a usable stern row into every lower deck and retains aligned stairs', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.setCell(9, 2, { roomType: 'passenger' });
   deck.addDeck();
-  expect([deck.getWidth(0), deck.getWidth(1)]).toEqual([10, 10]);
-  expect(deck.getFootprint(0)).toEqual({ width: 10, height: 6 });
+  expect([deck.getWidth(0), deck.getWidth(1)]).toEqual([11, 10]);
+  expect(deck.getFootprint(0)).toEqual({ width: 11, height: 6 });
   deck.setActiveDeck(1);
   deck.addDeck();
-  expect([deck.getWidth(0), deck.getWidth(1), deck.getWidth(2)]).toEqual([10, 10, 10]);
-  expect(deck.getCell(9, 2, 0)?.roomType).toBe('passenger');
-  expect(deck.findTilePath(0, 3, 9, 3, 0).at(-1)).toEqual({ x: 9, y: 3 });
-  expect(deck.planStairPlacement('column', 9, 3, 0)?.map((c) => c.z)).toEqual([0, 1, 2]);
-  expect(deck.planStairPlacement('up', 9, 3, 1)?.map((c) => c.z)).toEqual([1, 2]);
+  expect([deck.getWidth(0), deck.getWidth(1), deck.getWidth(2)]).toEqual([12, 11, 10]);
+  expect(deck.getCell(11, 2, 0)?.roomType).toBe('passenger');
+  expect(deck.findTilePath(0, 3, 11, 3, 0).at(-1)).toEqual({ x: 11, y: 3 });
+  const column = deck.planStairPlacement('column', 11, 3, 0)!;
+  expect(column.map(c => [c.x, c.z])).toEqual([[11, 0], [10, 1], [9, 2]]);
+  for (const cell of column) deck.setStair(cell.x, cell.y, cell.graphic, cell.z);
+  expect(deck.computeShipAccessConnectivity([]).stairsConnectAllDecks).toBe(true);
+  expect(deck.planStairPlacement('up', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
+  expect(deck.planStairPlacement('column', 0, 3, 0)).toBeNull();
 });
 
 test('added decks stay empty and preserve existing bow glazing choices and deletions', () => {
@@ -99,7 +104,7 @@ test('updated bow defaults preserve player walls and saved window deletions', ()
   expect(restored.getWallStyle(9, 1, 1, 0)).toBeNull();
 });
 
-test('automatic bow glazing moves with shared hull widening, save/load, and deletion', () => {
+test('automatic bow glazing follows stern growth, hull widening, save/load, and deletion', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.addDeck();
   expect(deck.getWallSegments(1)).toEqual([]);
@@ -108,20 +113,19 @@ test('automatic bow glazing moves with shared hull widening, save/load, and dele
   deck.addWall(4, 2, 0, 1, 'glass');
   deck.toggleWall(9, 2, 1, 1);
   deck.addDeck();
-  // Shared footprint: bow stays at x=9; adding a deck never restores deleted glazing.
-  expect(deck.getWallStyle(9, 0, 1, 1)).toBe('slanted_tinted_glass');
-  expect(deck.hasWall(9, 2, 1, 1)).toBe(false);
-  expect(deck.getWallStyle(4, 2, 0, 1)).toBe('glass');
+  expect(deck.getWallStyle(10, 0, 1, 1)).toBe('slanted_tinted_glass');
+  expect(deck.hasWall(10, 2, 1, 1)).toBe(false);
+  expect(deck.getWallStyle(5, 2, 0, 1)).toBe('glass');
   deck.resizeFootprint(12, 7);
-  expect(deck.getWidth(0)).toBe(12);
+  expect(deck.getWidth(0)).toBe(14);
   expect(deck.getWidth(2)).toBe(12);
-  expect(deck.getWallStyle(11, 6, 1, 1)).toBe('slanted_tinted_glass');
+  expect(deck.getWallStyle(12, 6, 1, 1)).toBe('slanted_tinted_glass');
   const restored = new DeckManager(1, 1, 1);
   restored.importAllWalls(12, 7, 3, deck.exportAllWalls());
   expect(restored.exportAllWalls()).toEqual(deck.exportAllWalls());
-  expect(restored.getWidth(0)).toBe(12);
-  expect(restored.getWidth(1)).toBe(12);
-  expect(restored.hasWall(11, 2, 1, 1)).toBe(false);
+  expect(restored.getWidth(0)).toBe(14);
+  expect(restored.getWidth(1)).toBe(13);
+  expect(restored.hasWall(12, 2, 1, 1)).toBe(false);
 });
 
 
@@ -145,21 +149,21 @@ test('glass variants block passage and room merging; replacements retain one can
   expect(deck.hasDoor(5, 2, 3, 0)).toBe(false);
 });
 
-test('simulation keeps shared deck width after adding a deck and rejects out-of-bounds cells', () => {
+test('simulation exposes the lower stern row after adding a deck and rejects cells beyond each deck', () => {
   const deck = new DeckManager(10, 6, 1);
   const sim = new GameSim({ onResizeFootprint: (w, h) => deck.resizeFootprint(w, h), onAddDeck: () => { deck.addDeck(); } });
   expect(sim.stampVesselDeck().ok).toBe(true);
-  expect(sim.getDeckWidth(0)).toBe(10);
+  expect(sim.getDeckWidth(0)).toBe(11);
   expect(sim.getDeckWidth(1)).toBe(10);
-  expect(sim.placeZoneRect('hallway', 8, 2, 9, 3, 0).ok).toBe(true);
+  expect(sim.placeZoneRect('hallway', 9, 2, 10, 3, 0).ok).toBe(true);
   expect(sim.placeRoom('hallway', 10, 2, 1).ok).toBe(false);
   expect(sim.placeRoomCells('hallway', [{ x: 10, y: 3 }], 1).ok).toBe(false);
   expect(sim.computeAllRoomEnv()).toHaveProperty(sim.getSnapshot().rooms[0].id);
   const restored = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   restored.importSaveData(sim.exportSaveData());
-  expect(restored.getDeckWidth(0)).toBe(10);
+  expect(restored.getDeckWidth(0)).toBe(11);
   expect(restored.getDeckWidth(1)).toBe(10);
-  expect(restored.getSnapshot().rooms[0].cells).toEqual([{ x: 8, y: 2 }, { x: 8, y: 3 }, { x: 9, y: 2 }, { x: 9, y: 3 }]);
+  expect(restored.getSnapshot().rooms[0].cells).toEqual([{ x: 9, y: 2 }, { x: 9, y: 3 }, { x: 10, y: 2 }, { x: 10, y: 3 }]);
 });
 
 
@@ -442,16 +446,16 @@ test('every upper deck plate sits at the existing low wall height without raisin
   } finally { panels.dispose(); assets.dispose(); }
 });
 
-test('glass removes only its adjacent rail span in every direction; solid walls leave rails intact', () => {
-  for (const style of ['solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
+test('every wall style replaces only its adjacent rail span in every direction', () => {
+  for (const style of [undefined, 'solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
     for (const edge of [0, 1, 2, 3] as const) {
       const wall = { x: 3, y: 3, edge, style }, horizontal = edge % 2 === 0;
       const offset = edge === 0 || edge === 3 ? -0.72 : 0.72;
       const from = horizontal ? new THREE.Vector2(1, 3 + offset) : new THREE.Vector2(3 + offset, 1);
       const to = horizontal ? new THREE.Vector2(5, 3 + offset) : new THREE.Vector2(3 + offset, 5);
-      const segments = visibleRailSegments(from, to, glazingRailGaps([wall]));
-      expect(segments).toHaveLength(style === 'solid' ? 1 : 2);
-      if (style !== 'solid' && !style.startsWith('slanted')) {
+      const segments = visibleRailSegments(from, to, wallRailGaps([wall]));
+      expect(segments).toHaveLength(2);
+      if (!style?.startsWith('slanted')) {
         expect(horizontal ? segments[0][1].x : segments[0][1].y).toBeCloseTo(2.5);
         expect(horizontal ? segments[1][0].x : segments[1][0].y).toBeCloseTo(3.5);
       }
@@ -501,7 +505,7 @@ test('rounded upper front corners retain every usable front corner tile', () => 
 
 test('slanted window end pieces replace the side rail along their full inward return', () => {
   for (const style of ['slanted_glass', 'slanted_tinted_glass'] as const) {
-    const gaps = glazingRailGaps(Array.from({ length: 6 }, (_, y) => ({ x: 9, y, edge: 1 as const, style })));
+    const gaps = wallRailGaps(Array.from({ length: 6 }, (_, y) => ({ x: 9, y, edge: 1 as const, style })));
     for (const z of [-0.72, 5.72]) {
       const segments = visibleRailSegments(new THREE.Vector2(7, z), new THREE.Vector2(9.5, z), gaps);
       expect(segments).toHaveLength(1);
@@ -555,7 +559,7 @@ test('boarding ramps meet the quay and deck at full tile width with continuous h
       }
       for (const dx of [-0.5, 0.5]) {
         const hit = new THREE.Raycaster(new THREE.Vector3(5 + dx, 3, SHIP_RAIL_Z), new THREE.Vector3(0, -1, 0)).intersectObject(ramp)[0];
-        expect(hit.point.y).toBeCloseTo(deckElevation(0) + 0.38, 1);
+        expect(hit.point.y).toBeCloseTo(deckElevation(0) + RAIL_HEIGHT, 1);
       }
       assets.clear(ramp);
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
+import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
 import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { bridgePlacement } from '@/systems/BridgeLayout';
 
@@ -120,10 +121,10 @@ export function buildTiamatBridge(parent: THREE.Group, assets: ThreeAssets,
     for (const p of points.slice(1, 4)) rod(wing, new THREE.Vector3(p.x, 0.11, p.y), new THREE.Vector3(p.x, 0.54, p.y), 0.04);
     for (let i = 1; i < 3; i++) {
       const from = points[i], to = points[i + 1];
-      rod(wing, new THREE.Vector3(from.x, 0.8, from.y), new THREE.Vector3(to.x, 0.8, to.y), 0.022);
+      rod(wing, new THREE.Vector3(from.x, 0.63 + RAIL_HEIGHT, from.y), new THREE.Vector3(to.x, 0.63 + RAIL_HEIGHT, to.y), 0.022);
       for (const t of [0, 0.5, 1]) {
         const p = from.clone().lerp(to, t);
-        rod(wing, new THREE.Vector3(p.x, 0.63, p.y), new THREE.Vector3(p.x, 0.8, p.y), 0.02);
+        rod(wing, new THREE.Vector3(p.x, 0.63, p.y), new THREE.Vector3(p.x, 0.63 + RAIL_HEIGHT, p.y), 0.02);
       }
     }
     rod(wing, new THREE.Vector3(-1.5, -DECK_HEIGHT + 0.1, side * (radius - 0.3)),

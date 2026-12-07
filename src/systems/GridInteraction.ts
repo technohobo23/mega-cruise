@@ -17,12 +17,17 @@ export class GridInteraction {
   private static point = new THREE.Vector3();
   private static ndc = new THREE.Vector2();
 
-  static worldPoint(pointer: GridPointer, camera: THREE.Camera, canvas: HTMLCanvasElement, elevation: number): THREE.Vector3 | null {
+  static pointerRay(pointer: GridPointer, camera: THREE.Camera, canvas: HTMLCanvasElement): THREE.Ray {
     const rect = canvas.getBoundingClientRect();
     this.ndc.set(pointer.x / rect.width * 2 - 1, 1 - pointer.y / rect.height * 2);
     this.ray.setFromCamera(this.ndc, camera);
+    return this.ray.ray;
+  }
+
+  static worldPoint(pointer: GridPointer, camera: THREE.Camera, canvas: HTMLCanvasElement, elevation: number): THREE.Vector3 | null {
+    const ray = this.pointerRay(pointer, camera, canvas);
     this.plane.constant = -elevation;
-    return this.ray.ray.intersectPlane(this.plane, this.point);
+    return ray.intersectPlane(this.plane, this.point);
   }
 
   static getCellAtPointer(pointer: GridPointer, camera: THREE.Camera, canvas: HTMLCanvasElement,

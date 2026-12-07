@@ -7,6 +7,7 @@ import { ThreeAssets } from '@/systems/ThreeAssets';
 import { buildPier9Hangar } from '@/systems/Pier9Hangar';
 import { bowLength, HULL_BILGE_BEAM, HULL_BILGE_Y, HULL_KEEL_Y } from '@/systems/ShipHull';
 import { BOARDING_WIDTH, buildBoardingRamp } from '@/systems/BoardingRamp';
+import { RAIL_HEIGHT, RAIL_MID_HEIGHT, RAIL_POST_SPACING, RAIL_POST_THICKNESS, RAIL_THICKNESS } from '@/systems/RailingDimensions';
 
 const FLOOR = -1.3;
 const APRON = 2.35;
@@ -319,16 +320,16 @@ export class DrydockRenderer {
 
   private railing(x: number, z: number, nx: number, nz: number, y: number, gaps: number[] = []): void {
     const length = Math.hypot(nx - x, nz - z);
-    const count = Math.ceil(length / 1.35);
+    const count = Math.ceil(length / RAIL_POST_SPACING);
     for (let i = 0; i < count; i++) {
       const a = i / count, b = (i + 1) / count;
       const px = THREE.MathUtils.lerp(x, nx, a), pz = THREE.MathUtils.lerp(z, nz, a);
       const qx = THREE.MathUtils.lerp(x, nx, b), qz = THREE.MathUtils.lerp(z, nz, b);
       if (gaps.some((gap) => Math.abs((px + qx) / 2 - gap) < 0.95)) continue;
-      this.box(px, y + 0.45, pz, 0.048, 0.9, 0.048, YELLOW, 0.5);
-      for (const h of [0.43, 0.88]) this.beam(new THREE.Vector3(px, y + h, pz), new THREE.Vector3(qx, y + h, qz), 0.043);
+      this.box(px, y + RAIL_HEIGHT / 2, pz, RAIL_POST_THICKNESS, RAIL_HEIGHT, RAIL_POST_THICKNESS, YELLOW, 0.5);
+      for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) this.beam(new THREE.Vector3(px, y + h, pz), new THREE.Vector3(qx, y + h, qz), RAIL_THICKNESS);
     }
-    this.box(nx, y + 0.45, nz, 0.048, 0.9, 0.048, YELLOW, 0.5);
+    this.box(nx, y + RAIL_HEIGHT / 2, nz, RAIL_POST_THICKNESS, RAIL_HEIGHT, RAIL_POST_THICKNESS, YELLOW, 0.5);
   }
 
   private staircase(x: number, back: number): void {
@@ -339,15 +340,20 @@ export class DrydockRenderer {
     for (const dx of [-0.69, 0.69]) {
       this.box(x + dx, (APRON + FLOOR) / 2, top - 0.35, 0.1, APRON - FLOOR, 0.1, YELLOW, 0.5);
       this.beam(new THREE.Vector3(x + dx, APRON - 0.1, top - 0.5), new THREE.Vector3(x + dx, FLOOR + 0.1, bottom), 0.1);
-      this.beam(new THREE.Vector3(x + dx, APRON + 0.8, top - 0.5), new THREE.Vector3(x + dx, FLOOR + 0.9, bottom), 0.045);
-      this.beam(new THREE.Vector3(x + dx, APRON + 0.4, top - 0.5), new THREE.Vector3(x + dx, FLOOR + 0.5, bottom), 0.035);
+      for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) {
+        this.beam(new THREE.Vector3(x + dx, APRON + h, top - 0.5),
+          new THREE.Vector3(x + dx, FLOOR + 0.1325 + h, bottom), RAIL_THICKNESS);
+      }
     }
     for (let i = 0; i < count; i++) {
       const t = i / (count - 1), z = THREE.MathUtils.lerp(bottom, top - 0.5, t);
       const y = THREE.MathUtils.lerp(FLOOR + 0.1, APRON - 0.05, t);
       this.box(x, y, z, 1.35, 0.065, 0.29, YELLOW, 0.65);
       this.box(x, y + 0.036, z, 1.15, 0.009, 0.14, 0x7f732c, 0.5);
-      if (i % 3 === 0) for (const dx of [-0.69, 0.69]) this.box(x + dx, y + 0.43, z, 0.045, 0.85, 0.045, YELLOW, 0.5);
+      if (i % 3 === 0) for (const dx of [-0.69, 0.69]) {
+        const surface = THREE.MathUtils.lerp(FLOOR + 0.1325, APRON, t);
+        this.box(x + dx, surface + RAIL_HEIGHT / 2, z, RAIL_POST_THICKNESS, RAIL_HEIGHT, RAIL_POST_THICKNESS, YELLOW, 0.5);
+      }
     }
     this.railing(x - 0.76, top - 0.5, x - 0.76, back + 0.2, APRON);
     this.railing(x + 0.76, top - 0.5, x + 0.76, back + 0.2, APRON);

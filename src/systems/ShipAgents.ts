@@ -8,6 +8,7 @@ import {
 } from '@/sim/staffing';
 import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
 import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { deckWidth, gangwayX } from '@/sim/DeckLayout';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PeopleRenderer, PersonAppearance, PersonPose, personAppearance } from '@/systems/PeopleRenderer';
 import { PARK_DECK_Y, PARK_ENTRY, parkCrewPost, parkEntryCell, parkPathBlockers, parkPoint } from '@/systems/WaterslideLayout';
@@ -16,6 +17,9 @@ import { ChangingRoomVisits, changingEntry, DoorQuery, isChangingFacility } from
 import { FlowMode, FlowRiderRides } from '@/systems/FlowRiderRides';
 import { flowBoardGeometry } from '@/systems/FlowRiderModels';
 import { FLOW_DECK, FLOW_ENTRY, flowEntryCell, flowPoint } from '@/systems/FlowRiderLayout';
+import { DeckLeisure, DeckLeisureSpot, DeckWallQuery } from '@/systems/DeckLeisure';
+import { SHOW_STAGE_HEIGHT, ShowStageLayout, showLoungeStage, showPerformerPost } from '@/systems/ShowLoungeLayout';
+import { doorEdgesForCell } from '@/systems/FurnitureOrientation';
 
 export type TilePathFinder = (
   sx: number,
@@ -34,6 +38,9 @@ interface AgentPresentation {
 }
 
 interface PassengerAgent extends AgentPresentation {
+  leisure: { activity: 'watching_water' | 'talking'; partnerId: number | null;
+    facing: number; arrived: boolean; remaining: number; travelRemaining: number } | null;
+  leisureCooldown: number;
   swimAppearance: PersonAppearance;
   swimwear: boolean;
   changingFacilityId: string | null;
@@ -55,6 +62,7 @@ interface PassengerAgent extends AgentPresentation {
 }
 
 interface CrewAgent extends AgentPresentation {
+  showPose?: PersonPose;
   parkPose?: PersonPose;
   staffId: string;
   role: StaffRole;
@@ -95,6 +103,10 @@ export class ShipAgents {
   private readonly rides = new WaterslideRides();
   private readonly changing = new ChangingRoomVisits();
   private readonly flowRides = new FlowRiderRides();
+  private readonly deckLeisure = new DeckLeisure();
+  private showStageQuery?: (room: RoomInstance) => ShowStageLayout | null;
+  private hasDoor: DoorQuery = () => false;
+  private hasWall: DeckWallQuery = () => false;
   private readonly flowBoards: Record<FlowMode, THREE.InstancedMesh>;
   private readonly boardTransform = new THREE.Object3D();
   private pops: { sprite: THREE.Sprite; age: number; x: number; y: number; z: number }[] = [];
@@ -114,7 +126,14 @@ export class ShipAgents {
 
   /** Keep cubicle approach points aligned with proc-gen booth orientation. */
   setDoorQuery(hasDoor: DoorQuery): void {
+    this.hasDoor = hasDoor;
     this.changing.setDoorQuery(hasDoor);
+  }
+
+  setWallQuery(hasWall: DeckWallQuery): void { this.hasWall = hasWall; this.deckLeisure.setWallQuery(hasWall); }
+  setShowStageQuery(query: (room: RoomInstance) => ShowStageLayout | null): void { this.showStageQuery = query; }
+  setWalkableQuery(isWalkable: (x: number, y: number, z: number) => boolean): void {
+    this.deckLeisure.setWalkableQuery(isWalkable);
   }
 
   resetAgents(): void {
@@ -127,11 +146,15 @@ export class ShipAgents {
     this.root.userData.changingGuests = [];
     this.root.userData.changingCompleted = 0;
     this.root.userData.passengerOutfits = [];
+    this.root.userData.deckActivities = [];
     this.root.userData.workerPositions = [];
+    this.root.userData.showLoungePerformers = [];
     this.root.userData.waterslideRiders = [];
     this.root.userData.waterslideCompleted = this.rides.completed;
     this.crewById.clear();
     this.passengers = Array.from({ length: MAX_PASSENGERS }, (_, i) => ({
+      leisure: null,
+      leisureCooldown: 0.8 + i * 0.35,
       active: false,
       z: 0,
       gx: 0,
@@ -223,12 +246,13 @@ export class ShipAgents {
         this.people.person(passenger.swimwear ? passenger.swimAppearance : passenger.appearance, null, ride.position.x, ride.position.z, passenger.z,
           facing, passenger.gait, ride.walking ? 1 : 0, this.timeSec + passenger.phaseOffset,
           { elevation: ride.position.y, seated: ride.seated, pitch });
-      } else this.drawPerson(passenger, null, step, this.parkGroundPose(passenger, snap.rooms),
+      } else this.drawPerson(passenger, null, step, passenger.leisure?.arrived
+        ? { elevation: 0.025, activity: passenger.leisure.activity } : this.parkGroundPose(passenger, snap.rooms),
         passenger.swimwear ? passenger.swimAppearance : passenger.appearance);
     }
     for (const agent of this.crewById.values()) {
       if (agent.z > activeDeck) continue;
-      this.drawPerson(agent, agent.role, step, agent.parkPose ?? this.parkGroundPose(agent, snap.rooms));
+      this.drawPerson(agent, agent.role, step, agent.showPose ?? agent.parkPose ?? this.parkGroundPose(agent, snap.rooms));
     }
     this.people.end();
     for (const mesh of Object.values(this.flowBoards)) mesh.instanceMatrix.needsUpdate = true;
@@ -238,10 +262,16 @@ export class ShipAgents {
     this.root.userData.changingCompleted = this.changing.completed;
     this.root.userData.passengerOutfits = this.passengers.flatMap((p, id) => p.active
       ? [{ id, swimwear: p.swimwear, z: p.z, position: [p.gx, p.gy], targetRoomId: p.targetRoomId, changingFacilityId: p.changingFacilityId }] : []);
+    this.root.userData.deckActivities = this.passengers.flatMap((p, id) => p.active && p.leisure
+      ? [{ id, activity: p.leisure.activity, partnerId: p.leisure.partnerId, arrived: p.leisure.arrived,
+        z: p.z, position: [p.gx, p.gy], target: [p.targetX, p.targetY], facing: p.facing }] : []);
     this.root.userData.waterslideCrew = [...this.crewById.values()].filter(c => c.parkPose).map(c => ({ id: c.staffId, roomId: c.commitRoomId,
       position: [c.gx, c.parkPose!.elevation, c.gy] }));
     this.root.userData.workerPositions = [...this.crewById.values()].map(c => ({ id: c.staffId, z: c.z,
       position: [c.gx, c.gy], target: [c.targetX, c.targetY], roomId: c.commitRoomId }));
+    this.root.userData.showLoungePerformers = [...this.crewById.values()].filter(c => c.showPose).map(c => ({
+      id: c.staffId, roomId: c.commitRoomId, z: c.z, position: [c.gx, c.showPose!.elevation, c.gy], facing: c.facing,
+    }));
     for (let i = this.pops.length - 1; i >= 0; i--) {
       const pop = this.pops[i];
       pop.age += dt;
@@ -265,6 +295,9 @@ export class ShipAgents {
       const desired = Math.atan2(target.x - agent.gx, target.y - agent.gy);
       const turn = Math.atan2(Math.sin(desired - agent.facing), Math.cos(desired - agent.facing));
       agent.facing += turn * (1 - Math.exp(-dt * 14));
+    } else if ('leisure' in agent && agent.leisure?.arrived) {
+      const turn = Math.atan2(Math.sin(agent.leisure.facing - agent.facing), Math.cos(agent.leisure.facing - agent.facing));
+      agent.facing += turn * (1 - Math.exp(-dt * 6));
     }
     agent.stride += ((moving ? 1 : 0) - agent.stride) * (1 - Math.exp(-dt * 16));
     this.people.person(appearance, role, agent.gx, agent.gy, agent.z,
@@ -308,6 +341,8 @@ export class ShipAgents {
       snap.phase === 'sailing' && snap.passengers > 0
         ? Math.min(MAX_PASSENGERS, snap.passengers)
         : 0;
+    const passengerPath: TilePathFinder | undefined = findPath && ((sx, sy, tx, ty, z, swimwear) =>
+      this.deckLeisure.path(snap, sx, sy, tx, ty, z, swimwear ?? false, findPath));
     this.rides.update(dt, snap.rooms);
     this.changing.update(dt, snap.rooms);
     this.flowRides.update(dt, snap.rooms);
@@ -331,6 +366,7 @@ export class ShipAgents {
     for (let i = 0; i < MAX_PASSENGERS; i++) {
       const p = this.passengers[i];
       if (i >= targetCount) {
+        this.finishDeckActivity(i);
         this.rides.remove(i);
         this.changing.remove(i);
         this.flowRides.remove(i);
@@ -358,7 +394,7 @@ export class ShipAgents {
         }
         if (destination) {
           p.wanderLeft = PASSENGER_ROOM_WANDER_MIN;
-          this.setAgentPathToRoomCell(p, destination, snap.hullWidth, height, findPath);
+          this.setAgentPathToRoomCell(p, destination, deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, findPath);
         } else { p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 1; }
         continue;
       }
@@ -420,7 +456,16 @@ export class ShipAgents {
           p.gy = access?.y ?? startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
         }
-        this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, true);
+        this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, findPath, true);
+      }
+
+      p.leisureCooldown = Math.max(0, p.leisureCooldown - dt);
+      if (dt > 0 && !p.leisure && !p.changingFacilityId && p.leisureCooldown <= 0 && passengerPath) {
+        this.startDeckActivity(i, snap, targetCount, passengerPath);
+      }
+      if (p.leisure) {
+        this.updateDeckActivity(i, dt);
+        continue;
       }
 
       if (p.waitSec > 0) {
@@ -444,7 +489,7 @@ export class ShipAgents {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, false);
+          this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, passengerPath, false);
         }
         continue;
       }
@@ -464,6 +509,80 @@ export class ShipAgents {
         p.waitSec = 1.2 + (i % 4) * 0.65;
       });
     }
+  }
+
+  private startDeckActivity(id: number, snap: SimSnapshot, count: number, findPath: TilePathFinder): void {
+    const p = this.passengers[id];
+    p.leisureCooldown = 3;
+    const busy = this.passengers.filter(guest => guest.active && guest.leisure).length;
+    const limit = Math.min(count, Math.max(3, Math.ceil(count * 0.45)));
+    if (busy >= limit) return;
+    const spots = this.deckLeisure.spots(snap, p.z).filter(spot => !this.passengers.some(guest =>
+      guest.leisure && guest.z === p.z && Math.hypot(guest.targetX - spot.x, guest.targetY - spot.y) < 0.8));
+    // Short walks first, with a stable preference for different stretches of the railing.
+    spots.sort((a, b) => Math.hypot(a.x - p.gx, a.y - p.gy) - Math.hypot(b.x - p.gx, b.y - p.gy) +
+      Math.sin(a.x * 2 + a.y + id) * 1.5 - Math.sin(b.x * 2 + b.y + id) * 1.5);
+    const partnerId = (id % 3 !== 0 || count === 2) && busy + 2 <= limit ? this.passengers.findIndex((guest, other) =>
+      other !== id && other < count && guest.active && guest.z === p.z && !guest.leisure &&
+      !guest.changingFacilityId && !this.changing.get(other) && !this.rides.get(other) && !this.flowRides.get(other)) : -1;
+    for (const spot of spots) {
+      const path = findPath(p.gx, p.gy, spot.x, spot.y, p.z, p.swimwear);
+      if (!path.length) continue;
+      if (partnerId >= 0) {
+        const partner = this.passengers[partnerId];
+        for (const beside of spots) {
+          if (Math.abs(beside.x - spot.x) + Math.abs(beside.y - spot.y) !== 1) continue;
+          // Partners must stand on the same open stretch, with no wall between them.
+          if (findPath(spot.x, spot.y, beside.x, beside.y, p.z, false).length !== 1) continue;
+          const partnerPath = findPath(partner.gx, partner.gy, beside.x, beside.y, partner.z, partner.swimwear);
+          if (!partnerPath.length) continue;
+          const duration = 12 + id % 5 * 2;
+          this.commitDeckActivity(p, spot, path, 'talking', partnerId, duration,
+            Math.atan2(beside.x - spot.x, beside.y - spot.y));
+          this.commitDeckActivity(partner, beside, partnerPath, 'talking', id, duration,
+            Math.atan2(spot.x - beside.x, spot.y - beside.y));
+          return;
+        }
+      }
+      this.commitDeckActivity(p, spot, path, 'watching_water', null, 14 + id % 7 * 2, spot.facing);
+      return;
+    }
+  }
+
+  private commitDeckActivity(p: PassengerAgent, spot: DeckLeisureSpot, path: PassengerAgent['path'],
+    activity: 'watching_water' | 'talking', partnerId: number | null, remaining: number, facing: number): void {
+    p.targetRoomId = null; p.wanderLeft = 0; p.waitSec = 0;
+    p.targetX = spot.x; p.targetY = spot.y; p.path = path;
+    p.leisure = { activity, partnerId, remaining, facing, arrived: false, travelRemaining: 45 };
+  }
+
+  private updateDeckActivity(id: number, dt: number): void {
+    const p = this.passengers[id], visit = p.leisure!;
+    if (dt <= 0) return;
+    this.stepAlongPath(p, p.speed * dt, () => { visit.arrived = true; });
+    if (!visit.arrived) {
+      visit.travelRemaining -= dt;
+      if (visit.travelRemaining <= 0) this.finishDeckActivity(id);
+      return;
+    }
+    const partner = visit.partnerId == null ? null : this.passengers[visit.partnerId];
+    if (partner && (!partner.active || partner.leisure?.partnerId !== id)) { this.finishDeckActivity(id); return; }
+    if (partner && !partner.leisure?.arrived) {
+      visit.travelRemaining -= dt;
+      if (visit.travelRemaining <= 0) this.finishDeckActivity(id);
+      return;
+    }
+    visit.remaining -= dt;
+    if (visit.remaining <= 0) this.finishDeckActivity(id);
+  }
+
+  private finishDeckActivity(id: number): void {
+    const p = this.passengers[id];
+    if (!p.leisure) return;
+    const partnerId = p.leisure.partnerId;
+    p.leisure = null; p.leisureCooldown = 12 + id % 6 * 3;
+    p.path = []; p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 0.4; p.wanderLeft = 0;
+    if (partnerId != null && this.passengers[partnerId].leisure?.partnerId === id) this.finishDeckActivity(partnerId);
   }
 
   /**
@@ -559,7 +678,7 @@ export class ShipAgents {
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
       if (!targetRoom || targetRoom.cells.length === 0) continue;
-      const width = snap.hullWidth;
+      const width = deckWidth(snap.hullWidth, snap.deckCount, targetRoom.z, snap.vesselClassId);
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);
@@ -603,6 +722,7 @@ export class ShipAgents {
         this.commitCrewToRoom(agent, targetRoom, cell.x, cell.y, tx, ty, tKey, findPath, true);
       } else {
         agent.parkPose = undefined;
+        agent.showPose = undefined;
         agent.role = member.role;
         if (agent.waitSec > 0) agent.waitSec -= dt;
 
@@ -618,6 +738,22 @@ export class ShipAgents {
         } else if (agent.waitSec <= 0 && atDest && agent.path.length === 0 && targetRoom.typeId !== 'flowrider') {
           // Dwelling finished (or just arrived with wait already consumed) — wander / HK cycle.
           this.continueCrewIdleOrWander(agent, member, targetRoom, snap, width, height, findPath);
+        }
+      }
+
+      if (member.role === 'entertainer' && targetRoom.typeId === 'show_lounge' && !targetRoom.broken) {
+        const stage = this.showStageQuery ? this.showStageQuery(targetRoom) : showLoungeStage(targetRoom.cells,
+          targetRoom.rotation ?? 0, cell => doorEdgesForCell(cell.x, cell.y, targetRoom.z, this.hasDoor),
+          (cell, edge) => this.hasWall(cell.x, cell.y, edge, targetRoom.z));
+        if (stage) {
+          const index = parkCrew.get(targetRoom.id) ?? 0; parkCrew.set(targetRoom.id, index + 1);
+          const count = snap.staff.filter(s => s.role === 'entertainer' && this.resolveCrewStation(s, snap)?.id === targetRoom.id).length;
+          const post = showPerformerPost(stage, index, count);
+          agent.gx = agent.targetX = post.x; agent.gy = agent.targetY = post.y;
+          agent.z = targetRoom.z; agent.path = []; agent.waitSec = 1; agent.stride = 0;
+          agent.commitRoomId = targetRoom.id; agent.facing = -stage.rotation * Math.PI / 2;
+          agent.showPose = { elevation: SHOW_STAGE_HEIGHT, activity: 'performing' };
+          continue;
         }
       }
 
@@ -934,7 +1070,7 @@ function isPoolCell(snap: SimSnapshot, x: number, y: number, z: number): boolean
 }
 
 function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: number }[] {
-  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = snap.hullWidth;
+  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = deckWidth(snap.hullWidth, snap.deckCount, pool.z, snap.vesselClassId);
   const cells = new Map<string, { x: number; y: number }>();
   for (const cell of pool.cells) for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
     const x = cell.x + dx, y = cell.y + dy, key = `${x},${y}`;
@@ -945,10 +1081,11 @@ function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: n
 
 function nearestDryCell(snap: SimSnapshot, fromX: number, fromY: number, z: number): { x: number; y: number } | undefined {
   const blocked = parkPathBlockers(snap.rooms, true).get(z);
+  const width = deckWidth(snap.hullWidth, snap.deckCount, z, snap.vesselClassId);
   let best: { x: number; y: number } | undefined, distance = Infinity;
-  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
+  for (let x = 0; x < width; x++) for (let y = 0; y < snap.hullHeight; y++) {
     const score = Math.hypot(x - fromX, y - fromY);
-    if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
+    if (isVesselDeckCell(snap.vesselClassId, width, snap.hullHeight, snap.deckCount, x, y, z) &&
       !blocked?.has(`${x},${y}`) && score < distance) { best = { x, y }; distance = score; }
   }
   return best;
@@ -971,7 +1108,7 @@ function accessCellForDeck(
   snap: SimSnapshot,
   z: number
 ): { x: number; y: number; z: number } {
-  const gw = { x: Math.floor(snap.hullWidth / 2), y: 0 };
+  const gw = { x: gangwayX(snap.hullWidth, snap.deckCount, z, snap.vesselClassId), y: 0 };
   if (z === 0) return { x: gw.x, y: gw.y, z: 0 };
   const stairs = snap.hallwayReport.stairCells.filter((s) => s.z === z);
   if (stairs.length > 0) {
@@ -985,9 +1122,10 @@ function accessCellForDeck(
   const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
   const gate = park ? parkEntryCell(park) : gw;
   let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
-  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
+  const width = deckWidth(snap.hullWidth, snap.deckCount, z, snap.vesselClassId);
+  for (let x = 0; x < width; x++) for (let y = 0; y < snap.hullHeight; y++) {
     const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
-    if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
+    if (isVesselDeckCell(snap.vesselClassId, width, snap.hullHeight, snap.deckCount, x, y, z) &&
       !occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
   }
   return best;

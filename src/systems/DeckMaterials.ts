@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomTypeId } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { CabinMaterials, isCabinType } from '@/systems/CabinMaterials';
+import { cruiseCarpet } from '@/systems/CarpetMaterials';
 
 const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   bunk: ['#567b83', '#668c92'], staff_cabin: ['#657b69', '#738a76'],
@@ -65,6 +66,10 @@ export class DeckMaterials {
   room(type: RoomTypeId): THREE.MeshStandardMaterial {
     if (type === 'pool') return this.teak;
     if (isCabinType(type)) return this.cabins.floor(type);
+    if (type === 'hallway') return cruiseCarpet(this.assets, 'promenade');
+    if (type === 'cocktail_bar') return cruiseCarpet(this.assets, 'lounge');
+    if (type === 'slots' || type === 'blackjack') return cruiseCarpet(this.assets, 'casino');
+    if (type === 'show_lounge' || type === 'theater') return cruiseCarpet(this.assets, 'theater');
     let material = this.rooms.get(type);
     if (material) return material;
     material = this.assets.surface(`deck/room/${type}`, () => this.createRoom(type));

@@ -133,7 +133,7 @@ test('fleet dock stops at five berths and fits every hull without overlapping ba
   expect(layout.locks).toHaveLength(5);
   expect(layout.ships.map((ship) => ship.berth)).toEqual([0, 1, 2, 3, 4]);
   for (const ship of layout.ships) {
-    expect(ship.width).toBe(ship.hullWidth);
+    expect(ship.width).toBe(ship.hullWidth + ship.deckCount - 1);
     const basin = layout.basins[ship.berth];
     expect(ship.x - 1.85).toBeGreaterThan(basin.minX);
     expect(ship.x + ship.width + bowLength(ship.hullHeight)).toBeLessThan(basin.maxX);

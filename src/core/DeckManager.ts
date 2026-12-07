@@ -1,11 +1,11 @@
 /**
- * Multi-deck grid store. Every deck shares one X/Y footprint —
- * resizing or adding decks never allows mismatched sizes.
+ * Multi-deck grid store. Lower decks gain stern rows; Tiamat retains its shared footprint.
  */
 
 import { RoomType, roomFloorColor } from '@/config/rooms';
-import type { VesselClassId } from '@/sim/types';
+import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
+import { deckColumnOffsetX, deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 export type WallStyle = 'solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
@@ -30,7 +30,10 @@ export interface StairCell {
   y: number;
   z: number;
   graphic: StairGraphic;
+  rotation?: PlacementRotation;
 }
+
+export interface DeckOpening { x: number; y: number; z: number }
 
 export interface DeckCell {
   /** Optional floor tint override; undefined = checkerboard. */
@@ -67,7 +70,8 @@ export class DeckManager {
   /** Per-deck cabin doors keyed like walls. Block room merge; walkable. */
   private doors: Map<string, true>[] = [];
   /** Per-deck player stairs keyed `"x,y"`. Walkable corridor seeds; block rooms. */
-  private stairs: Map<string, StairGraphic>[] = [];
+  private stairs: Map<string, Pick<StairCell, 'graphic' | 'rotation'>>[] = [];
+  private deckOpenings: Set<string>[] = [];
   private activeDeck = 0;
   private layoutRevision = 0;
   private shipConnectivityCache: {
@@ -112,19 +116,17 @@ export class DeckManager {
       this.walls.push(new Map());
       this.doors.push(new Map());
       this.stairs.push(new Map());
+      this.deckOpenings.push(new Set());
     }
     for (let z = 0; z < deckCount; z++) this.addBowWindows(z);
   }
 
-  getFootprint(_z = this.activeDeck): DeckFootprint {
-    // Shared footprint: optional z kept for call-site compat; ignored by design.
-    void _z;
-    return { ...this.footprint };
+  getFootprint(z = this.activeDeck): DeckFootprint {
+    return { width: this.getWidth(z), height: this.getHeight() };
   }
 
-  getWidth(_z = this.activeDeck): number {
-    void _z;
-    return this.footprint.width;
+  getWidth(z = this.activeDeck): number {
+    return deckWidth(this.footprint.width, this.getDeckCount(), z, this.vesselClassId);
   }
 
   getCoreWidth(): number { return this.footprint.width; }
@@ -138,7 +140,52 @@ export class DeckManager {
   }
 
   isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
-    return isVesselDeckCell(this.vesselClassId, this.footprint.width, this.getHeight(), this.getDeckCount(), x, y, z);
+    return this.isDeckCell(x, y, z) && !this.hasDeckOpening(x, y, z);
+  }
+
+  /** Original footprint, including decking removed by the Balcony tool. */
+  isDeckCell(x: number, y: number, z = this.activeDeck): boolean {
+    return isVesselDeckCell(this.vesselClassId, this.getWidth(z), this.getHeight(), this.getDeckCount(), x, y, z);
+  }
+
+  hasDeckOpening(x: number, y: number, z = this.activeDeck): boolean {
+    return this.deckOpenings[z]?.has(`${x},${y}`) ?? false;
+  }
+
+  canRemoveDecking(x: number, y: number, z = this.activeDeck): boolean {
+    return this.isBuildableCell(x, y, z) && !this.isStructureCell(x, y, z)
+      && !this.isReservedAccessCell(x, y, z) && !this.getCell(x, y, z)?.roomType;
+  }
+
+  removeDecking(x: number, y: number, z = this.activeDeck): boolean {
+    if (!this.canRemoveDecking(x, y, z)) return false;
+    this.deckOpenings[z].add(`${x},${y}`);
+    this.decks[z].delete(`${x},${y}`);
+    this.layoutChanged();
+    return true;
+  }
+
+  restoreDecking(x: number, y: number, z = this.activeDeck): boolean {
+    if (!this.deckOpenings[z]?.delete(`${x},${y}`)) return false;
+    this.layoutChanged();
+    return true;
+  }
+
+  getDeckOpenings(z = this.activeDeck): { x: number; y: number }[] {
+    return [...(this.deckOpenings[z] ?? [])].map(key => {
+      const [x, y] = key.split(',').map(Number);
+      return { x, y };
+    });
+  }
+
+  exportDeckOpenings(): DeckOpening[] {
+    return this.deckOpenings.flatMap((_, z) => this.getDeckOpenings(z).map(cell => ({ ...cell, z })));
+  }
+
+  importDeckOpenings(openings: readonly DeckOpening[] = []): void {
+    this.deckOpenings = this.decks.map(() => new Set());
+    for (const cell of openings) this.removeDecking(cell.x, cell.y, cell.z);
+    this.layoutChanged();
   }
 
   isStructureCell(x: number, y: number, z = this.activeDeck): boolean {
@@ -171,23 +218,37 @@ export class DeckManager {
   }
 
   /**
-   * Add a new top deck that clones the shared footprint.
-   * Always succeeds for size (footprint is shared by construction).
+   * Add a core-sized top deck, inserting a stern row into each existing lower deck.
    * New decks start empty (no factory bow glazing); lower decks keep their panels.
    */
   addDeck(): number {
     this.layoutChanged();
+    if (this.vesselClassId !== 'tiamat') {
+      const shift = <T>(map: Map<string, T>): Map<string, T> => new Map([...map].map(([key, value]) => {
+        const [x, ...rest] = key.split(',');
+        return [[Number(x) + STERN_BALCONY_ROWS, ...rest].join(','), value];
+      }));
+      this.decks = this.decks.map(shift);
+      this.walls = this.walls.map(shift);
+      this.doors = this.doors.map(shift);
+      this.stairs = this.stairs.map(shift);
+      this.deckOpenings = this.deckOpenings.map(cells => new Set([...cells].map(key => {
+        const [x, y] = key.split(',').map(Number);
+        return `${x + STERN_BALCONY_ROWS},${y}`;
+      })));
+    }
     this.decks.push(new Map());
     this.walls.push(new Map());
     this.doors.push(new Map());
     this.stairs.push(new Map());
+    this.deckOpenings.push(new Set());
     return this.decks.length - 1;
   }
 
-  /** Move factory bow glazing to the shared bow edge after a footprint resize. */
+  /** Move factory bow glazing to its deck's bow edge after a footprint resize. */
   private refreshBowWindows(): void {
-    const x = this.footprint.width - 1;
     for (let z = 0; z < this.decks.length; z++) {
+      const x = this.getWidth(z) - 1;
       const panels = this.getWallSegments(z).filter((s) => s.bowWindow);
       for (const panel of panels) {
         this.clearEdgeKeys(this.walls[z], panel.x, panel.y, panel.edge, z);
@@ -207,20 +268,19 @@ export class DeckManager {
   private addBowWindows(z: number): void {
     if (this.decks.length > 1 && z === this.decks.length - 1) return;
     for (let y = 0; y < this.getHeight(); y++) {
-      const x = this.footprint.width - 1;
+      const x = this.getWidth(z) - 1;
       if (!this.hasBarrier(x, y, 1, z)) this.walls[z].set(this.wallKey(x, y, 1), { style: this.defaultBowStyle(z), bowWindow: true });
     }
   }
 
   /**
-   * Resize the shared X/Y footprint for ALL decks at once.
+   * Resize the core X/Y footprint for all decks, retaining their stern rows.
    * Rejects non-positive sizes. Trims cells/walls that fall outside the new bounds.
    */
   resizeFootprint(width: number, height: number): void {
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
       throw new Error(`Invalid footprint ${width}×${height}; must be positive integers`);
     }
-    // Shared footprint rule: one size applies to every deck.
     this.layoutChanged();
     const previousHeight = this.getHeight();
     this.footprint = { width, height };
@@ -228,14 +288,18 @@ export class DeckManager {
     for (let z = 0; z < this.decks.length; z++) {
       if (!(this.decks.length > 1 && z === this.decks.length - 1) &&
         this.getWallSegments(z).some((panel) => panel.bowWindow)) {
-        for (let y = previousHeight; y < height; y++) this.addWall(width - 1, y, 1, z, this.defaultBowStyle(z), true);
+        for (let y = previousHeight; y < height; y++) this.addWall(this.getWidth(z) - 1, y, 1, z, this.defaultBowStyle(z), true);
       }
       this.trimDeckToFootprint(z);
     }
   }
 
   private trimDeckToFootprint(z: number): void {
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
+    for (const key of this.deckOpenings[z]) {
+      const [x, y] = key.split(',').map(Number);
+      if (!this.isDeckCell(x, y, z)) this.deckOpenings[z].delete(key);
+    }
     const cells = this.decks[z];
     for (const key of [...cells.keys()]) {
       const [xs, ys] = key.split(',');
@@ -288,10 +352,9 @@ export class DeckManager {
   }
 
   /** Canonical shared-edge keys (same adjacency rules as PLT GridManager). */
-  private allWallKeys(x: number, y: number, edge: WallEdge, _z = this.activeDeck): string[] {
-    void _z;
+  private allWallKeys(x: number, y: number, edge: WallEdge, z = this.activeDeck): string[] {
     const keys = [this.wallKey(x, y, edge)];
-    const { width, height } = this.footprint;
+    const { width, height } = this.getFootprint(z);
     if (edge === 0 && y - 1 >= 0) keys.push(this.wallKey(x, y - 1, 2));
     if (edge === 1 && x + 1 < width) keys.push(this.wallKey(x + 1, y, 3));
     if (edge === 2 && y + 1 < height) keys.push(this.wallKey(x, y + 1, 0));
@@ -633,10 +696,9 @@ export class DeckManager {
     return true;
   }
 
-  /** Reserved Boarding Gangway entry tile (Deck 0). Same XY footprint on every deck. */
-  getGangwayCell(_z = 0): { x: number; y: number } {
-    void _z;
-    return { x: Math.floor(this.footprint.width / 2), y: 0 };
+  /** Boarding access follows the original core when stern rows are inserted. */
+  getGangwayCell(z = 0): { x: number; y: number } {
+    return { x: gangwayX(this.footprint.width, this.getDeckCount(), z, this.vesselClassId), y: 0 };
   }
 
   /** True when (x,y) is the boarding gangway on deck 0. */
@@ -651,7 +713,11 @@ export class DeckManager {
   }
 
   getStairGraphic(x: number, y: number, z = this.activeDeck): StairGraphic | null {
-    return this.stairs[z]?.get(`${x},${y}`) ?? null;
+    return this.stairs[z]?.get(`${x},${y}`)?.graphic ?? null;
+  }
+
+  getStairRotation(x: number, y: number, z = this.activeDeck): PlacementRotation {
+    return this.stairs[z]?.get(`${x},${y}`)?.rotation ?? 0;
   }
 
   /** Stairs + boarding gangway — rooms cannot occupy these cells. */
@@ -659,22 +725,52 @@ export class DeckManager {
     return this.isBoardingGangway(x, y, z) || this.hasStair(x, y, z);
   }
 
-  getStairsOnDeck(z = this.activeDeck): { x: number; y: number; graphic: StairGraphic }[] {
+  getStairsOnDeck(z = this.activeDeck): Omit<StairCell, 'z'>[] {
     const map = this.stairs[z];
     if (!map) return [];
-    const out: { x: number; y: number; graphic: StairGraphic }[] = [];
-    for (const [key, graphic] of map) {
+    const out: Omit<StairCell, 'z'>[] = [];
+    for (const [key, stair] of map) {
       const [xs, ys] = key.split(',');
-      out.push({ x: Number(xs), y: Number(ys), graphic });
+      out.push({ x: Number(xs), y: Number(ys), ...stair });
     }
     return out;
   }
 
-  setStair(x: number, y: number, graphic: StairGraphic, z = this.activeDeck): void {
+  setStair(x: number, y: number, graphic: StairGraphic, z = this.activeDeck, rotation: PlacementRotation = 0): void {
     this.assertInBounds(x, y, z);
-    if (this.stairs[z].get(`${x},${y}`) === graphic) return;
+    if (![0, 1, 2, 3].includes(rotation)) rotation = 0;
+    const current = this.stairs[z].get(`${x},${y}`);
+    if (current?.graphic === graphic && (current.rotation ?? 0) === rotation) return;
     this.layoutChanged();
-    this.stairs[z].set(`${x},${y}`, graphic);
+    this.stairs[z].set(`${x},${y}`, { graphic, ...(rotation ? { rotation } : {}) });
+  }
+
+  /** Rotate the selected stair and its connected flights on aligned deck cells. */
+  rotateStair(x: number, y: number, z = this.activeDeck): PlacementRotation | null {
+    if (!this.hasStair(x, y, z)) return null;
+    const rotation = ((this.getStairRotation(x, y, z) + 1) % 4) as PlacementRotation;
+    const linked = new Set<number>([z]);
+    const pending = [z];
+    const alignedX = (level: number) => x + deckColumnOffsetX(z, this.vesselClassId) - deckColumnOffsetX(level, this.vesselClassId);
+    while (pending.length) {
+      const level = pending.pop()!;
+      const graphic = this.getStairGraphic(alignedX(level), y, level)!;
+      for (const direction of [-1, 1]) {
+        const next = level + direction;
+        if (next < 0 || next >= this.decks.length || linked.has(next)) continue;
+        const neighbor = this.getStairGraphic(alignedX(next), y, next);
+        if (!neighbor) continue;
+        const connected = direction > 0
+          ? DeckManager.stairGoesUp(graphic) && DeckManager.stairGoesDown(neighbor)
+          : DeckManager.stairGoesDown(graphic) && DeckManager.stairGoesUp(neighbor);
+        if (connected) { linked.add(next); pending.push(next); }
+      }
+    }
+    for (const level of linked) {
+      const cellX = alignedX(level);
+      this.setStair(cellX, y, this.getStairGraphic(cellX, y, level)!, level, rotation);
+    }
+    return rotation;
   }
 
   clearStair(x: number, y: number, z = this.activeDeck): boolean {
@@ -704,12 +800,15 @@ export class DeckManager {
   ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
     this.assertInBounds(x, y, z);
     const deckCount = this.decks.length;
+    const aligned = (cells: StairCell[]): StairCell[] => cells.map(cell => ({ ...cell,
+      x: cell.x + deckColumnOffsetX(z, this.vesselClassId) - deckColumnOffsetX(cell.z, this.vesselClassId),
+    }));
     if (mode === 'column') {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [];
       for (let dz = 0; dz < deckCount; dz++) {
         cells.push({ x, y, z: dz, graphic: 'column' });
       }
-      return cells;
+      return aligned(cells);
     }
     if (mode === 'up_down') {
       const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [
@@ -719,21 +818,21 @@ export class DeckManager {
       if (z - 1 >= 0) cells.push({ x, y, z: z - 1, graphic: 'up' });
       // Need at least one vertical neighbor — single-deck ships use Stair Column instead.
       if (cells.length < 2) return null;
-      return cells;
+      return aligned(cells);
     }
     if (mode === 'up') {
       if (z + 1 >= deckCount) return null;
-      return [
+      return aligned([
         { x, y, z, graphic: 'up' },
         { x, y, z: z + 1, graphic: 'down' },
-      ];
+      ]);
     }
     // down
     if (z - 1 < 0) return null;
-    return [
+    return aligned([
       { x, y, z, graphic: 'down' },
       { x, y, z: z - 1, graphic: 'up' },
-    ];
+    ]);
   }
 
   /**
@@ -831,12 +930,14 @@ export class DeckManager {
       const graphic = this.getStairGraphic(cur.x, cur.y, cur.z);
       if (!graphic) continue;
       if (cur.z + 1 < deckCount && DeckManager.stairGoesUp(graphic)) {
-        const above = this.getStairGraphic(cur.x, cur.y, cur.z + 1);
-        if (above && DeckManager.stairGoesDown(above)) enqueue(cur.x, cur.y, cur.z + 1);
+        const x = cur.x + deckColumnOffsetX(cur.z, this.vesselClassId) - deckColumnOffsetX(cur.z + 1, this.vesselClassId);
+        const above = this.getStairGraphic(x, cur.y, cur.z + 1);
+        if (above && DeckManager.stairGoesDown(above)) enqueue(x, cur.y, cur.z + 1);
       }
       if (cur.z - 1 >= 0 && DeckManager.stairGoesDown(graphic)) {
-        const below = this.getStairGraphic(cur.x, cur.y, cur.z - 1);
-        if (below && DeckManager.stairGoesUp(below)) enqueue(cur.x, cur.y, cur.z - 1);
+        const x = cur.x + deckColumnOffsetX(cur.z, this.vesselClassId) - deckColumnOffsetX(cur.z - 1, this.vesselClassId);
+        const below = this.getStairGraphic(x, cur.y, cur.z - 1);
+        if (below && DeckManager.stairGoesUp(below)) enqueue(x, cur.y, cur.z - 1);
       }
     }
 
@@ -1042,6 +1143,7 @@ export class DeckManager {
       this.walls[z].clear();
       this.doors[z].clear();
       this.stairs[z].clear();
+      this.deckOpenings[z].clear();
       if (withBowWindows) this.addBowWindows(z);
     }
   }
@@ -1068,7 +1170,8 @@ export class DeckManager {
     stairs: StairCell[] = [],
     initializeBowGlazing = false,
     _previousSternRows?: number,
-    _previousTiamatSternVersion?: number
+    _previousTiamatSternVersion?: number,
+    previousSternVersion = STERN_BALCONY_VERSION
   ): void {
     void _previousSternRows;
     void _previousTiamatSternVersion;
@@ -1078,42 +1181,46 @@ export class DeckManager {
     this.walls = [];
     this.doors = [];
     this.stairs = [];
+    this.deckOpenings = [];
     for (let i = 0; i < deckCount; i++) {
       this.decks.push(new Map());
       this.walls.push(new Map());
       this.doors.push(new Map());
       this.stairs.push(new Map());
+      this.deckOpenings.push(new Set());
     }
     this.activeDeck = 0;
+    const shift = (z: number) => savedDeckShift({ sternBalconyVersion: previousSternVersion }, this.vesselClassId, deckCount, z);
     for (const w of walls) {
-      // Tagged factory panes follow the shared bow, including saves with older extended lower decks.
-      const x = w.bowWindow && w.edge === 1 ? width - 1 : w.x;
+      const x = w.bowWindow && w.edge === 1 ? this.getWidth(w.z) - 1 : w.x + shift(w.z);
       // Remove the old factory front from uppermost decks, preserving authored panels and lower glazing.
       if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
-        w.edge === 1 && x === width - 1) continue;
-      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < width && w.y >= 0 && w.y < height &&
+        w.edge === 1 && x === this.getWidth(w.z) - 1) continue;
+      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < this.getWidth(w.z) && w.y >= 0 && w.y < height &&
         this.isBuildableCell(x, w.y, w.z)) {
         const style = isGlassWall(w.style) ? w.style : 'solid';
         this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow);
       }
     }
     for (const d of doors) {
-      if (d.z >= 0 && d.z < deckCount && d.x >= 0 && d.x < width && d.y >= 0 && d.y < height &&
-        this.isBuildableCell(d.x, d.y, d.z)) {
-        this.toggleDoor(d.x, d.y, d.edge, d.z);
+      const x = d.x + shift(d.z);
+      if (d.z >= 0 && d.z < deckCount && x >= 0 && x < this.getWidth(d.z) && d.y >= 0 && d.y < height &&
+        this.isBuildableCell(x, d.y, d.z)) {
+        this.toggleDoor(x, d.y, d.edge, d.z);
       }
     }
     for (const s of stairs) {
+      const x = s.x + shift(s.z);
       if (
         s.z >= 0 &&
         s.z < deckCount &&
-        s.x >= 0 &&
-        s.x < width &&
+        x >= 0 &&
+        x < this.getWidth(s.z) &&
         s.y >= 0 &&
-        s.y < height && this.isBuildableCell(s.x, s.y, s.z) &&
+        s.y < height && this.isBuildableCell(x, s.y, s.z) &&
         (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
       ) {
-        this.setStair(s.x, s.y, s.graphic, s.z);
+        this.setStair(x, s.y, s.graphic, s.z, s.rotation);
       }
     }
     if (initializeBowGlazing) {
@@ -1125,9 +1232,9 @@ export class DeckManager {
   }
 
   private assertInBounds(x: number, y: number, z = this.activeDeck): void {
-    if (x < 0 || y < 0 || x >= this.footprint.width || y >= this.footprint.height || !this.isBuildableCell(x, y, z)) {
+    if (!this.isBuildableCell(x, y, z)) {
       throw new Error(
-        `Cell (${x},${y}) outside shared footprint ${this.footprint.width}×${this.footprint.height}`
+        `Cell (${x},${y}) outside Deck ${z + 1} footprint ${this.getWidth(z)}×${this.getHeight()}`
       );
     }
   }

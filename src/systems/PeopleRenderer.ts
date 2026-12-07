@@ -16,7 +16,8 @@ export interface PersonAppearance {
   swimwear?: boolean;
 }
 
-export interface PersonPose { elevation: number; seated?: number; pitch?: number; orientation?: THREE.Quaternion; activity?: 'surf' | 'bodyboard' }
+export interface PersonPose { elevation: number; seated?: number; pitch?: number; orientation?: THREE.Quaternion;
+  activity?: 'surf' | 'bodyboard' | 'watching_water' | 'talking' | 'performing' }
 
 const SKIN = [0xf0c9a5, 0xdca579, 0xb97f55, 0x8c593f, 0x613f32, 0xe5b394];
 const HAIR = [0x29231f, 0x50372a, 0x916441, 0xc9a35e, 0xb8ada1, 0x743e2b];
@@ -168,6 +169,10 @@ export class PeopleRenderer {
     this.part('details', 0, 0.218 + bob, 0, 0.137, 0.045, 0.087, trousers);
     this.part('details', 0, 0.233 + bob, 0.002, 0.14, 0.013, 0.09, role ? INK : trousers);
     for (const side of [-1, 1]) {
+      const talking = pose?.activity === 'talking';
+      const performing = pose?.activity === 'performing';
+      const watching = pose?.activity === 'watching_water';
+      const gesture = talking || performing ? Math.max(0, Math.sin(time * 2.3 + side * 1.8)) : 0;
       const hip = pose?.activity === 'surf' ? -0.40 + side * 0.22 : swing * side * 0.38 * (1 - seated) - 1.35 * seated;
       this.pivot(side * 0.042, 0.212 + bob, 0, hip);
       this.part('limbs', 0, -0.046, 0, 0.063, 0.118, 0.068, onePiece ? a.skin : trousers);
@@ -186,17 +191,22 @@ export class PeopleRenderer {
       }
 
       this.pivot(side * 0.09, 0.366 + bob, 0,
-        pose?.activity === 'bodyboard' ? -1.35 : pose?.activity === 'surf' ? -0.45 : -hip * 0.8 * (1 - seated) - seated * 0.55,
-        side * (pose?.activity === 'surf' ? -1.10 : pose?.activity === 'bodyboard' ? -0.36 : -0.09));
+        performing ? -0.35 - gesture * 0.7 : watching ? -0.38 : talking ? -0.2 - gesture * 0.55 :
+          pose?.activity === 'bodyboard' ? -1.35 : pose?.activity === 'surf' ? -0.45 : -hip * 0.8 * (1 - seated) - seated * 0.55,
+        side * (performing ? -0.22 - gesture * 0.25 : talking ? -0.16 - gesture * 0.16 : pose?.activity === 'surf' ? -1.10 : pose?.activity === 'bodyboard' ? -0.36 : -0.09));
       this.part('limbs', 0, -0.027, 0, 0.054, 0.076, 0.06, swimming ? a.skin : shirt);
       this.part('limbs', 0, -0.062, 0, 0.037, 0.058, 0.04, a.skin);
       this.local.position.set(0, -0.079, 0);
-      this.local.rotation.set(-0.13 - Math.max(0, swing * side) * 0.22, 0, 0);
+      this.local.rotation.set(performing ? -0.9 - gesture * 0.35 : watching ? -0.75 : talking ? -0.45 - gesture * 0.65 : -0.13 - Math.max(0, swing * side) * 0.22, 0, 0);
       this.local.scale.setScalar(1);
       this.local.updateMatrix();
       this.joint.multiply(this.local.matrix);
       this.part('limbs', 0, -0.029, 0, 0.033, 0.074, 0.036, a.skin);
       this.part('forms', 0, -0.069, 0, 0.039, 0.047, 0.037, a.skin);
+      if (performing && side === -1) {
+        this.part('details', 0, -0.085, 0.024, 0.018, 0.065, 0.018, INK);
+        this.part('forms', 0, -0.123, 0.024, 0.028, 0.025, 0.028, 0x9b9695);
+      }
     }
     this.joint.copy(this.base);
 

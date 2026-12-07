@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import * as THREE from 'three';
 import { CabinMaterials, CabinType } from '@/systems/CabinMaterials';
 import { RoomModels } from '@/systems/RoomModels';
+import { planRoomProps } from '@/systems/FurnitureOrientation';
 import { DECK_CLEAR_HEIGHT, deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
 
 const TYPES: CabinType[] = ['bunk', 'cabin', 'deluxe_cabin', 'staff_cabin'];
@@ -11,7 +12,7 @@ const meshes = (root: THREE.Object3D): THREE.Mesh[] => {
   return result;
 };
 
-test('beds remove only the brown support while retaining their mattress, blanket and original inset plinth', () => {
+test('beds retain their mattress and inset plinth while crew bunks use thin top covers', () => {
   const assets = new ThreeAssets(), models = new RoomModels(assets);
   try {
     for (const type of TYPES) {
@@ -26,7 +27,9 @@ test('beds remove only the brown support while retaining their mattress, blanket
           expect(mesh.geometry.boundingBox!.getSize(new THREE.Vector3()).y).toBeCloseTo(height);
         }
         duvet.geometry.computeBoundingBox();
-        expect(duvet.geometry.boundingBox!.getSize(new THREE.Vector3()).y).toBeGreaterThan(0.067);
+        const coverHeight = duvet.geometry.boundingBox!.getSize(new THREE.Vector3()).y;
+        if (type === 'staff_cabin') expect(coverHeight).toBeLessThan(0.02);
+        else expect(coverHeight).toBeGreaterThan(0.067);
         expect((plinth.material as THREE.MeshStandardMaterial).color.getHex()).toBe(0x263234);
         expect(meshes(bed).some(mesh => (mesh.material as THREE.Material).name.includes('/wood'))).toBe(false);
         expect(bed.children).toHaveLength(2);
@@ -35,6 +38,76 @@ test('beds remove only the brown support while retaining their mattress, blanket
       assets.clear(root);
     }
   } finally { assets.dispose(); }
+});
+
+test('randomized crew bunk stamps retain the original detailed beds and integrated lockers', () => {
+  const assets = new ThreeAssets(), models = new RoomModels(assets);
+  try {
+    for (const variant of ['default', 'crew_bunk'] as const) {
+      const root = new THREE.Group();
+      models.build('staff_cabin', root, 0, 0, 0, variant);
+      expect(root.getObjectsByProperty('name', 'cabin-bed')).toHaveLength(2);
+      const locker = meshes(root).find(mesh =>
+        mesh.position.distanceTo(new THREE.Vector3(0.304, 0.362, -0.213)) < 0.00001
+      );
+      expect(locker, `${variant} must use the historical compact locker model`).toBeDefined();
+      locker!.geometry.computeBoundingBox();
+      const size = locker!.geometry.boundingBox!.getSize(new THREE.Vector3()).toArray();
+      [0.235, 0.63, 0.3].forEach((expected, i) => expect(size[i]).toBeCloseTo(expected, 5));
+      assets.clear(root);
+    }
+  } finally { assets.dispose(); }
+});
+
+test('bunk posts, mattress supports and ladder form one connected frame at every rotation', () => {
+  const assets = new ThreeAssets(), models = new RoomModels(assets);
+  try {
+    for (const rotation of [0, 1, 2, 3] as const) {
+      const root = new THREE.Group();
+      models.build('staff_cabin', root, 0, 0, rotation, 'crew_bunk');
+      const frame = root.getObjectByName('crew-bunk-frame');
+      expect(frame).toBeDefined();
+      root.updateMatrixWorld(true);
+      const members = meshes(frame!);
+      expect(members.filter(mesh => mesh.name === 'bunk-corner-post')).toHaveLength(4);
+      expect(members.filter(mesh => mesh.name === 'bunk-ladder-rung')).toHaveLength(6);
+      const bounds = members.map(mesh => new THREE.Box3().setFromObject(mesh, true));
+      const connected = new Set([0]);
+      for (let expanded = true; expanded;) {
+        expanded = false;
+        bounds.forEach((box, index) => {
+          if (!connected.has(index) && [...connected].some(other => box.intersectsBox(bounds[other]))) {
+            connected.add(index);
+            expanded = true;
+          }
+        });
+      }
+      expect(members.filter((_, index) => !connected.has(index)).map(mesh => mesh.name)).toEqual([]);
+      for (const platform of root.getObjectsByProperty('name', 'cabin-bed-plinth')) {
+        const platformBounds = new THREE.Box3().setFromObject(platform, true);
+        expect(members.some((member, index) => member.name.endsWith('-slat') && platformBounds.intersectsBox(bounds[index]))).toBe(true);
+      }
+      assets.clear(root);
+    }
+  } finally { assets.dispose(); }
+});
+
+test('the randomized crew plan builds the reference desk, lounge and bunk furniture', () => {
+  const assets = new ThreeAssets(), models = new RoomModels(assets), root = new THREE.Group();
+  const cells = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }];
+  try {
+    for (const slot of planRoomProps('staff_cabin', cells, () => [], 'crew-reference')) {
+      if (slot.moduleIndex && slot.moduleIndex > 0) {
+        models.buildCabinAnnex('staff_cabin', root, slot.cell.x, slot.cell.y, slot.rotation, slot.moduleIndex);
+      } else models.build('staff_cabin', root, slot.cell.x, slot.cell.y, slot.rotation, slot.variant);
+    }
+    expect(root.getObjectsByProperty('name', 'cabin-bed')).toHaveLength(2);
+    expect(root.getObjectByName('cabin-vanity-staff_cabin')).toBeDefined();
+    expect(root.getObjectByName('cabin-lounge-staff_cabin')).toBeDefined();
+    const materials = meshes(root).map(mesh => (mesh.material as THREE.Material).name);
+    expect(materials.some(name => name.includes('cabin/coastal-art'))).toBe(true);
+    expect(materials.some(name => name.includes('cabin/mirror'))).toBe(true);
+  } finally { assets.clear(root); assets.dispose(); }
 });
 
 test('cabin beds, vanities and lounges stay within one cell and below every ceiling after rotation', () => {
