@@ -5,6 +5,7 @@ import { CabinMaterials, isCabinType } from '@/systems/CabinMaterials';
 import { cruiseCarpet } from '@/systems/CarpetMaterials';
 import { isFoodVenue } from '@/sim/data/foodVenues';
 import { foodVenueFloor } from '@/systems/FoodVenueFloors';
+import { MedicalBayMaterials } from '@/systems/MedicalBayMaterials';
 
 const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   bunk: ['#567b83', '#668c92'], staff_cabin: ['#657b69', '#738a76'],
@@ -19,6 +20,7 @@ const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   toilet: ['#e1ebe2', '#a7c5bd'], medbay: ['#dce8db', '#b0d0bd'],
   slots: ['#564363', '#6d5477'], blackjack: ['#325f55', '#3b7365'],
   pool: ['#3da5b1', '#6cc8ce'], show_lounge: ['#6f3b87', '#9c5bb2'],
+  cabana: ['#ba956a', '#f4e9d2'],
   swimming_pool: ['#22b8d2', '#8bdfeb'],
   square_pool: ['#22b8d2', '#8bdfeb'],
   beach_pool: ['#eddfbb', '#7bd7cc'],
@@ -74,7 +76,8 @@ export class DeckMaterials {
 
   room(type: RoomTypeId): THREE.MeshStandardMaterial {
     if (isFoodVenue(type)) return foodVenueFloor(this.assets, type);
-    if (type === 'pool') return this.teak;
+    if (type === 'pool' || type === 'cabana') return this.teak;
+    if (type === 'medbay') return new MedicalBayMaterials(this.assets).floor;
     if (isCabinType(type)) return this.cabins.floor(type);
     if (type === 'hallway') return cruiseCarpet(this.assets, 'promenade');
     if (type === 'cocktail_bar') return cruiseCarpet(this.assets, 'lounge');

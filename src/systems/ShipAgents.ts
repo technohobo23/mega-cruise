@@ -650,7 +650,7 @@ export class ShipAgents {
 
   private routeThroughChanging(p: PassengerAgent, destination: RoomInstance, rooms: RoomInstance[], findPath?: TilePathFinder): boolean {
     const desired = ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'flowrider'].includes(destination.typeId)
-      ? true : destination.typeId === 'pool' || destination.typeId === 'hallway' ? p.swimwear : false;
+      ? true : destination.typeId === 'pool' || destination.typeId === 'cabana' || destination.typeId === 'hallway' ? p.swimwear : false;
     if (p.swimwear === desired) return false;
     const facilities = rooms.filter(isChangingFacility);
     const facility = ['waterslide', 'flowrider'].includes(destination.typeId) ? destination : facilities.sort((a, b) =>

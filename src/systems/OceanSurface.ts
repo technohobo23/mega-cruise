@@ -96,6 +96,7 @@ export const oceanFragmentShader = `
   uniform mat4 uReflectionMatrix, uInverseProjection;
   uniform vec2 uResolution;
   uniform vec3 uSunDirection;
+  uniform float uDaylight;
   uniform vec4 uBasinBounds, uSecondBasinBounds;
   float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   float noise(vec2 p) {
@@ -148,7 +149,8 @@ export const oceanFragmentShader = `
     vec3 reflected=reflect(-view,normal);
     vec3 sky=textureCubeLodEXT(uSky,reflected,roughness*5.0).rgb*0.5;
     // Back-facing microfacets see the water body below the horizon, not a bright sky.
-    sky=mix(vec3(0.0015,0.035,0.045),sky,smoothstep(-0.05,0.18,reflected.y));
+    float illumination=mix(0.12,1.0,uDaylight);
+    sky=mix(vec3(0.0015,0.035,0.045)*illumination,sky,smoothstep(-0.05,0.18,reflected.y));
     vec3 horizontalNormal=vec3(normal.x,0.0,normal.z);
     vec4 projected=uReflectionMatrix*vec4(vWorld+horizontalNormal*0.65,1.0);
     vec2 reflectionUv=projected.xy/projected.w;
@@ -177,6 +179,7 @@ export const oceanFragmentShader = `
     vec3 transmission=exp(-vec3(5.0,0.8,0.48)*thickness);
     vec3 scatter=mix(vec3(0.0015,0.066,0.078),vec3(0.001,0.048,0.071),uIntl);
     #endif
+    scatter*=illumination;
     vec3 submerged=texture2D(uSceneColor,refractUv).rgb;
     #ifdef POOL_WATER
     if(thickness<=0.001) submerged=texture2D(uSceneColor,screen).rgb;
@@ -189,7 +192,7 @@ export const oceanFragmentShader = `
     #ifndef POOL_WATER
     float backlight=pow(max(0.0,dot(view,-uSunDirection)),3.0);
     float crest=max(0.0,texture2D(uDisplacement0,vSea/lengths.x).y)*0.12;
-    body+=vec3(0.004,0.045,0.04)*crest*(0.3+backlight);
+    body+=vec3(0.004,0.045,0.04)*crest*(0.3+backlight)*illumination;
     #endif
     vec3 color=mix(body,reflection,min(0.97,fresnel));
 
@@ -211,9 +214,9 @@ export const oceanFragmentShader = `
     foam+=(1.0-smoothstep(-0.1,0.25,compression))*textureFoam*0.45;
     float contact=exp(-max(0.0,hullDistanceToWater)*12.0)*step(0.0,hullDistanceToWater);
     foam+=contact*(0.025+uSailing*0.12)*textureFoam;
-    color=mix(color,vec3(0.012,0.20,0.25),clamp(history.g*0.65,0.0,0.7));
+    color=mix(color,vec3(0.012,0.20,0.25)*illumination,clamp(history.g*0.65,0.0,0.7));
     float foamRelief=0.85+0.15*micro;
-    vec3 foamColor=vec3(0.62,0.74,0.73)*foamRelief*(0.65+0.35*NoL);
+    vec3 foamColor=vec3(0.62,0.74,0.73)*foamRelief*(0.65+0.35*NoL)*illumination;
     color=mix(color,foamColor,clamp(foam,0.0,0.9));
     #endif
     gl_FragColor=vec4(color,1.0);

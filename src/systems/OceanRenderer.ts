@@ -12,6 +12,7 @@ import { OceanOptics } from '@/systems/OceanOptics';
 import { OceanSpray } from '@/systems/OceanSpray';
 import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
+import { DayNightState, sampleDayNight } from '@/sim/DayNightCycle';
 
 export class OceanRenderer {
   private readonly water: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -34,6 +35,7 @@ export class OceanRenderer {
   private travel = 0;
   private sailing = 0;
   private signature = '';
+  private daylight: DayNightState = sampleDayNight(9);
 
   constructor(private readonly scene: THREE.Scene, private readonly assets: ThreeAssets) {
     this.drydock = new DrydockRenderer(scene, assets);
@@ -50,6 +52,7 @@ export class OceanRenderer {
         uSceneColor:{value:this.optics.refraction.texture}, uSceneDepth:{value:this.optics.refraction.depthTexture},
         uInverseProjection:{value:this.optics.inverseProjection}, uResolution:{value:this.optics.resolution},
         uSky:{value:this.optics.sky.texture}, uSunDirection:{value:this.optics.sunDirection},
+        uDaylight: { value: 1 },
         uTime: { value: 0 }, uTravel: { value: 0 }, uSailing: { value: 0 }, uIntl: { value: 0 }, uDrydock: { value: 0 },
         uSize: { value: new THREE.Vector2(10, 6) },
         uBowLength: { value: bowLength(6) },
@@ -68,7 +71,8 @@ export class OceanRenderer {
     scene.add(this.water, this.pier, this.spray.root);
   }
 
-  update(dt: number, snap: SimSnapshot, width: number, height: number): void {
+  update(dt: number, snap: SimSnapshot, width: number, height: number, daylight = sampleDayNight(snap.timeOfDay)): void {
+    this.daylight = daylight;
     if (snap.vesselClassId === 'tiamat') width = snap.hullWidth;
     this.time += dt;
     this.pendingDt += dt;
@@ -89,6 +93,7 @@ export class OceanRenderer {
     uniforms.uBowLength.value = bowLength(height);
     uniforms.uSternX.value = snap.vesselClassId === 'tiamat' ? tiamatHullBounds(width, height).minX : -1.85;
     uniforms.uDrydock.value = snap.phase === 'drydock' ? 1 : 0;
+    uniforms.uDaylight.value = daylight.daylight;
     this.pier.visible = snap.phase === 'docked';
     const entryX = boardingWorldX(snap.hullWidth, snap.deckCount, snap.vesselClassId);
     this.drydock.update(snap.phase === 'drydock', width, height, entryX, snap.fleet);
@@ -124,12 +129,12 @@ export class OceanRenderer {
         uniforms[`uSlope${band}`].value=this.simulation.slope[band];
       }
       uniforms.uWakeWater.value=this.wake.water; uniforms.uWakeFoam.value=this.wake.foam;
-      this.optics.updateSky(renderer,this.scene,uniforms.uDrydock.value>0.5);
+      this.optics.updateSky(renderer,this.scene,uniforms.uDrydock.value>0.5,this.daylight);
       this.timer.begin('captures');
       this.optics.capture(renderer,this.scene,camera,this.water,this.spray.root);
       this.capturePools(renderer, camera);
       this.timer.end();
-      this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y,uniforms.uSternX.value);
+      this.spray.update(this.time,this.emission,uniforms.uSize.value.x,uniforms.uSize.value.y,uniforms.uBowLength.value,this.optics.resolution.y,uniforms.uSternX.value,this.daylight.daylight);
       this.water.userData.ocean = {
         bands:3, resolution:256, persistentWake:true, gpuTimerSupported:this.timer.supported,
         gpuMilliseconds:this.timer.milliseconds, gpuSamples:this.timer.samples,
@@ -178,6 +183,8 @@ export class OceanRenderer {
           pool[`uSlope${band}`].value = this.simulation!.slope[band];
         }
         pool.uSky.value = this.optics.sky.texture;
+        pool.uSunDirection.value.copy(this.optics.sunDirection);
+        pool.uDaylight.value = this.daylight.daylight;
         pool.uReflection.value = optics.reflection.texture;
         pool.uReflectionMatrix.value = optics.reflectionMatrix;
         pool.uSceneColor.value = optics.refraction.texture;

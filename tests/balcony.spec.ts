@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { DeckManager } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
@@ -78,11 +79,12 @@ test('balcony rails follow only the exposed perimeter, respect walls and stop at
     expect(from.x === to.x ? [2.5, 4.5].includes(from.x) : [1.5, 3.5].includes(from.y)).toBe(true);
   }
   deck.importDeckOpenings([{ x: 9, y: 2, z: 0 }]);
-  expect(balconyRailSegments(deck, 0)).toHaveLength(3);
+  // The usable foredeck remains on the other side of this opening.
+  expect(balconyRailSegments(deck, 0)).toHaveLength(4);
   deck.addWall(8, 2, 1, 0, 'glass');
   expect(balconyRailSegments(deck, 0).some(([from, to]) => from.x === 8.5 && to.x === 8.5)).toBe(false);
   deck.toggleWall(8, 2, 1);
-  expect(balconyRailSegments(deck, 0)).toHaveLength(3);
+  expect(balconyRailSegments(deck, 0)).toHaveLength(4);
 });
 
 class GeometryAssets extends ThreeAssets {
@@ -131,7 +133,7 @@ for (const vessel of ['party_ferry', 'tiamat'] as const) for (const exterior of 
 }
 
 type ProbeWindow = Window & { __THREE_DEVTOOLS__?: EventTarget;
-  __balconyProbe?: { scene: THREE.Scene; camera: THREE.Camera } };
+  __balconyProbe?: { scene: THREE.Scene; camera: THREE.Camera; renderer: THREE.WebGLRenderer } };
 
 async function tile(page: Page, x: number, y: number, z = 1): Promise<{ x: number; y: number }> {
   return page.evaluate(({ x, y, offset, elevation }) => {
@@ -167,7 +169,7 @@ test('Stairs menu balcony drag cuts real decking; Shift and Clear restore it and
       if (typeof renderer.render !== 'function') return;
       const render = renderer.render;
       renderer.render = function(scene, camera) {
-        if (scene.getObjectByName('ship-renderer')) scope.__balconyProbe = { scene: scene as THREE.Scene, camera };
+        if (scene.getObjectByName('ship-renderer')) scope.__balconyProbe = { scene: scene as THREE.Scene, camera, renderer };
         render.call(this, scene, camera);
       };
     });
@@ -266,5 +268,129 @@ test('Stairs menu balcony drag cuts real decking; Shift and Clear restore it and
       && room.cells.some(cell => cell.x === 3 && cell.y === 3)))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(page.locator('#dock-tool-select')).toHaveClass(/active/);
+  expect(errors).toEqual([]);
+});
+
+test('deck eraser selects exterior aprons, refits the original outside band and protects the top bridge', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('exterior-eraser-initialized')) {
+      localStorage.setItem('mega_cruise_save_v2', JSON.stringify({
+        sim: { v: 1, funds: 100_000, hullWidth: 12, hullHeight: 8, deckCount: 3, vesselClassId: 'party_ferry',
+          activeShipId: 'ship-1', sternBalconyRows: 1, sternBalconyVersion: 4, tiamatSternVersion: 2, rooms: [] },
+        walls: [], doors: [], stairs: [], bowGlazingVersion: 1,
+      }));
+      sessionStorage.setItem('exterior-eraser-initialized', '1');
+    }
+    const scope = window as ProbeWindow, hook = new EventTarget();
+    scope.__THREE_DEVTOOLS__ = hook;
+    hook.addEventListener('observe', event => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function(scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__balconyProbe = { scene: scene as THREE.Scene, camera, renderer };
+        render.call(this, scene, camera);
+      };
+    });
+  });
+  const openings = () => page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!).deckOpenings ?? []);
+  const click = async (x: number, y: number, z = 1) => {
+    const point = await tile(page, x, y, z);
+    await page.mouse.click(point.x, point.y);
+  };
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbeWindow).__balconyProbe));
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/3');
+  await page.locator('#dock-tool-stairs').click(); await page.locator('[data-build-balcony]').click();
+  await click(-1, 3);
+  await expect.poll(openings).toContainEqual({ x: -1, y: 3, z: 1 });
+  await click(0, 3);
+  await expect.poll(openings).toContainEqual({ x: 0, y: 3, z: 1 });
+  await click(3, -0.6);
+  await expect.poll(openings).toContainEqual({ x: 3, y: -1, z: 1 });
+  await click(3, 0);
+  await expect.poll(openings).toContainEqual({ x: 3, y: 0, z: 1 });
+  await click(13 - 0.2, 3);
+  await expect.poll(openings).toContainEqual({ x: 13, y: 3, z: 1 });
+  await expect.poll(() => page.evaluate(() => {
+    let rim = false;
+    (window as ProbeWindow).__balconyProbe!.scene.getObjectByName('ship-hull')!.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && !Array.isArray(mesh.material) && mesh.material.name.startsWith('deck-outside-band/')) rim = true;
+    });
+    return rim;
+  })).toBe(true);
+  await page.mouse.move(1500, 500);
+  await page.screenshot({ path: '.tmp/deck-eraser-outside-band.png' });
+  const closeup = await page.evaluate(() => {
+    const { scene, camera, renderer } = (window as ProbeWindow).__balconyProbe!;
+    const view = (camera as THREE.OrthographicCamera).clone();
+    const ship = scene.getObjectByName('ship-renderer')!;
+    const target = ship.position.clone().set(-0.8, 1.74, 3);
+    ship.localToWorld(target);
+    view.position.copy(target).add(ship.position.clone().set(-5, 4, 5)); view.lookAt(target);
+    view.left = -2.8; view.right = 2.8; view.top = 1.75; view.bottom = -1.75; view.zoom = 1;
+    view.updateProjectionMatrix(); renderer.render(scene, view);
+    return renderer.domElement.toDataURL('image/png');
+  });
+  writeFileSync('.tmp/deck-eraser-outside-band-closeup.png', Buffer.from(closeup.split(',')[1], 'base64'));
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 3/3');
+  await click(-1, 3, 2);
+  expect(await openings()).toHaveLength(5);
+  await page.reload();
+  await page.waitForFunction(() => Boolean((window as ProbeWindow).__balconyProbe));
+  expect(await openings()).toHaveLength(5);
+  await page.keyboard.press('e');
+  await page.locator('#dock-tool-stairs').click(); await page.locator('[data-build-balcony]').click();
+  await page.keyboard.down('Shift'); await click(-1, 3); await page.keyboard.up('Shift');
+  await expect.poll(openings).toHaveLength(3);
+  expect(errors).toEqual([]);
+});
+
+test('wide stern setback keeps the sweeping band and railing joined beside stairs', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    localStorage.setItem('mega_cruise_save_v2', JSON.stringify({
+      sim: { v: 1, funds: 100_000, hullWidth: 12, hullHeight: 8, deckCount: 3, vesselClassId: 'party_ferry',
+        activeShipId: 'ship-1', sternBalconyRows: 1, sternBalconyVersion: 4, tiamatSternVersion: 2, rooms: [] },
+      walls: [], doors: [], stairs: [{ x: 1, y: 6, z: 0, graphic: 'up' }, { x: 1, y: 6, z: 1, graphic: 'down' }],
+      deckOpenings: Array.from({ length: 22 }, (_, i) => ({ x: 2 + Math.floor(i / 2), y: 6 + i % 2, z: 1 })), bowGlazingVersion: 1,
+    }));
+    const scope = window as ProbeWindow, hook = new EventTarget();
+    scope.__THREE_DEVTOOLS__ = hook;
+    hook.addEventListener('observe', event => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function(scene, camera) {
+        if (scene.getObjectByName('ship-renderer')) scope.__balconyProbe = { scene: scene as THREE.Scene, camera, renderer };
+        render.call(this, scene, camera);
+      };
+    });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as ProbeWindow).__balconyProbe));
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/3');
+  const result = await page.evaluate(() => {
+    const { scene, camera, renderer } = (window as ProbeWindow).__balconyProbe!;
+    const ship = scene.getObjectByName('ship-renderer')!;
+    const guard = ship.getObjectByName('balcony-rails-1')!;
+    const paths = guard.userData.contours as { x: number; y: number }[][];
+    const view = (camera as THREE.OrthographicCamera).clone();
+    const target = ship.position.clone().set(3.7, 1.74, 5.8); ship.localToWorld(target);
+    view.position.copy(target).add(ship.position.clone().set(-5, 4, 7)); view.lookAt(target);
+    view.left = -4.5; view.right = 4.5; view.top = 2.8125; view.bottom = -2.8125; view.zoom = 1;
+    view.updateProjectionMatrix(); renderer.render(scene, view);
+    return { paths, image: renderer.domElement.toDataURL('image/png'), stairs: Boolean(ship.getObjectByName('stair-1-6')) };
+  });
+  expect(result.stairs).toBe(true);
+  expect(result.paths.flat().filter(p => p.x > 1.5 && p.x < 5.5 && p.y > 5.75 && p.y < 7.7).length).toBeGreaterThan(20);
+  writeFileSync('.tmp/deck-eraser-sweeping-stern.png', Buffer.from(result.image.split(',')[1], 'base64'));
   expect(errors).toEqual([]);
 });

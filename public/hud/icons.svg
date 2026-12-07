@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <symbol id="railing" viewBox="0 0 24 24"><path d="M3 7h18" stroke="#d0b682" stroke-width="2.5"/><path d="M3 13h18M4 7v13m8-13v13m8-13v13" stroke="#e2e4d7" stroke-width="2"/></symbol>
   <defs>
+    <symbol id="light" viewBox="0 0 24 24"><path d="M8 16c0-4-3-4-3-8a7 7 0 0 1 14 0c0 4-3 4-3 8Z" fill="url(#cyan)"/><path d="M9 19h6m-5 3h4M2 17l2-2m18 2-2-2" stroke="#ff73ef" stroke-width="2"/></symbol>
     <linearGradient id="cyan" x2="0" y2="1"><stop stop-color="#a7ffff"/><stop offset=".5" stop-color="#00eaff"/><stop offset="1" stop-color="#008ac4"/></linearGradient>
     <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#ffffb4"/><stop offset=".48" stop-color="#ffdf26"/><stop offset="1" stop-color="#e49a00"/></linearGradient>
     <linearGradient id="pink" x2="0" y2="1"><stop stop-color="#fff2ff"/><stop offset=".45" stop-color="#ff73ef"/><stop offset="1" stop-color="#bc00cd"/></linearGradient>

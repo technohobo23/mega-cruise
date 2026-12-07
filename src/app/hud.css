@@ -490,6 +490,19 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   }
 }
 
+.light-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; margin: 4px 0 16px; }
+.light-palette { display: flex; flex-wrap: wrap; gap: 8px; }
+.light-swatch { width: 30px; height: 30px; border-radius: 50%; background: var(--light-color); border: 2px solid #45616d; cursor: pointer; }
+.light-swatch.selected { border-color: white; box-shadow: 0 0 0 2px #00c9dd, 0 0 14px var(--light-color); }
+.light-setting { display: flex; align-items: center; gap: 8px; font-size: .78rem; color: #d2e7ed; }
+.light-setting input { width: 42px; height: 30px; padding: 2px; border: 1px solid #45616d; background: #102631; cursor: pointer; }
+.light-setting select { background: #102631; color: #e7faff; border: 1px solid #45616d; border-radius: 5px; padding: 6px; }
+.light-fixture-preview { height: 60px; display: grid; place-items: center; margin-bottom: 8px; }
+.light-fixture-preview i { background: var(--light-color); box-shadow: 0 0 12px var(--light-color), 0 0 30px var(--light-color); display: block; }
+.light-fixture-preview.neon_strip i { width: 110px; height: 5px; border-radius: 3px; }
+.light-fixture-preview.deck_lamp i { width: 20px; height: 22px; border-top: 7px solid #c7d8dc; border-bottom: 22px solid #708c98; border-radius: 5px 5px 2px 2px; }
+.light-fixture-preview.wall_light i { width: 21px; height: 35px; border: 4px solid #c7d8dc; border-radius: 7px; }
+
 @media (max-width: 520px) and (pointer: coarse) {
   .brand-logo { width: 96px !important; height: 30px !important; }
   .top-menu-btn .caret { display: none; }

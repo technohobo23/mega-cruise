@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type * as THREE from 'three';
 import { GameSim } from '@/sim/GameSim';
+import { DeckManager } from '@/core/DeckManager';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import type { RoomInstance } from '@/sim/types';
 
@@ -34,7 +35,9 @@ async function start(page: Page, tiamat = false): Promise<string[]> {
   const initial = { sim: { ...sim.exportSaveData(), funds: 100_000, nextRoomSeq: 10,
     ...(tiamat ? { vesselClassId: 'tiamat', hullWidth: 70, hullHeight: 12, deckCount: 12, selectedCruiseLength: 'perpetual' } : {}),
     rooms: [room(1, 'bunk', 0, 1), room(2, 'staff_cabin', 3, 4), room(3, 'snack', 4, 1), room(4, 'toilet', 8, 1, 1, 2)] },
-    walls: [], doors: [], stairs: [], bowGlazingVersion: 1 };
+    // Every Tiamat deck must be reachable before the ship can leave drydock.
+    walls: [], doors: [], stairs: tiamat ? new DeckManager(70, 12, 12, 'tiamat').planStairPlacement('column', 25, 5, 0)! : [],
+    bowGlazingVersion: 1 };
   await page.addInitScript(data => {
     localStorage.setItem('mega_cruise_save_v2', JSON.stringify(data));
     const scope = window as OceanWindow;
@@ -155,6 +158,7 @@ test('Tiamat emits foam and spray behind its extended stern', async ({ page }) =
   const center = { x: sternX - 4.6, z: 5.5, size: 8 };
   expect((await field(page, 'ocean-wake-water', 1, center)).mean[0]).toBe(0);
   await page.locator('#btn-sail').click();
+  await expect.poll(async () => (await state(page)).sailing).toBeGreaterThan(0.5);
   await expect.poll(async () => (await field(page, 'ocean-wake-water', 1, center)).mean[0]).toBeGreaterThan(0.12);
   expect((await field(page, 'ocean-wake-water', 1, { x: -3, z: 5.5, size: 8 })).mean[0]).toBeLessThan(0.01);
   await page.evaluate(() => {

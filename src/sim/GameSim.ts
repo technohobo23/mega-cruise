@@ -24,6 +24,7 @@ import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
+import { DEPARTURE_HOUR, DOCK_DAY_SECONDS, voyageHour, wrapHour } from '@/sim/DayNightCycle';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -70,7 +71,9 @@ import {
 } from '@/sim/types';
 
 export interface BuildLayoutState {
+  lights?: ReturnType<DeckManager['getLights']>;
   walls: ReturnType<DeckManager['exportAllWalls']>;
+  railings?: ReturnType<DeckManager['exportAllRailings']>;
   doors: ReturnType<DeckManager['exportAllDoors']>;
   stairs: ReturnType<DeckManager['exportAllStairs']>;
   deckOpenings?: ReturnType<DeckManager['exportDeckOpenings']>;
@@ -200,6 +203,7 @@ export class GameSim {
   private unlockedCruiseLengths = new Set<CruiseLengthId>(['day_trip']);
   private isPerpetualVoyage = false;
   private speed: 0 | 1 | 2 = 1;
+  private timeOfDay = 9;
 
   private activeFlag: FlagId = 'domestic';
   private ownedFlags = new Set<FlagId>(['domestic']);
@@ -374,6 +378,7 @@ export class GameSim {
   exportSaveData(): Record<string, unknown> {
     return {
       v: 1,
+      timeOfDay: this.timeOfDay,
       sternBalconyVersion: STERN_BALCONY_VERSION,
       sternBalconyRows: STERN_BALCONY_ROWS,
       tiamatSternVersion: TIAMAT_STERN_VERSION,
@@ -417,6 +422,7 @@ export class GameSim {
     this.buildHistory = [];
     this.pendingBuild = null;
     this.phase = 'drydock';
+    this.timeOfDay = typeof raw.timeOfDay === 'number' && Number.isFinite(raw.timeOfDay) ? wrapHour(raw.timeOfDay) : 9;
     this.voyageNumber = Number(raw.voyageNumber ?? 0);
     this.sailedVoyages = Math.max(
       0,
@@ -1681,6 +1687,7 @@ export class GameSim {
       selectedRoute: [...this.selectedRoute],
       currentLegIndex: this.currentLegIndex,
       legProgress,
+      timeOfDay: this.timeOfDay,
       cruiseDay: this.cruiseDay,
       selectedCruiseLength: this.selectedCruiseLength,
       unlockedCruiseLengths: [...this.unlockedCruiseLengths],
@@ -2855,6 +2862,7 @@ export class GameSim {
     this.currentLegIndex = 0;
     this.legElapsedSec = 0;
     this.cruiseDay = 1;
+    this.timeOfDay = DEPARTURE_HOUR;
     const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
     this.isPerpetualVoyage = lengthDef.days === null;
     this.speed = 1;
@@ -2956,6 +2964,9 @@ export class GameSim {
     if (this.speed === 0 || this.activeEvent) return;
 
     const dt = Math.min(rawDtSec, 0.25) * this.speed;
+    if (this.phase === 'drydock' || this.phase === 'docked') {
+      this.timeOfDay = wrapHour(this.timeOfDay + dt * 24 / DOCK_DAY_SECONDS);
+    }
     if (this.phase === 'drydock') {
       this.simulateDrydockWork(dt);
       return;
@@ -2982,13 +2993,13 @@ export class GameSim {
       this.wasInIntlWaters = false;
     }
 
-    // Update visible day counter on multi-day timed runs
-    if (!this.isPerpetualVoyage) {
-      const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
-      const totalDays = lengthDef.days ?? 1;
-      const totalProgress = (this.currentLegIndex + clamp(progress, 0, 1)) / Math.max(1, this.selectedRoute.length);
-      this.cruiseDay = Math.min(totalDays, Math.max(1, Math.floor(totalProgress * totalDays) + 1));
-    }
+    // Route stops do not restart the sun. Keep the displayed day aligned with midnight.
+    const lengthDef = CRUISE_LENGTHS[this.selectedCruiseLength];
+    const clockProgress = this.isPerpetualVoyage ? this.cruiseDay - 1 + clamp(progress, 0, 1)
+      : (this.currentLegIndex + clamp(progress, 0, 1)) / Math.max(1, this.selectedRoute.length);
+    const hour = voyageHour(lengthDef.days, clockProgress);
+    this.timeOfDay = wrapHour(hour);
+    if (!this.isPerpetualVoyage) this.cruiseDay = Math.min(lengthDef.days ?? 1, Math.floor(hour / 24) + 1);
 
     // 1. Update rooms & staff dispatch
     const flag = FLAG_CATALOG[this.activeFlag];
@@ -3224,7 +3235,7 @@ export class GameSim {
             ? 10
             : target.typeId === 'theater'
               ? 12
-              : target.typeId === 'pool'
+              : target.typeId === 'pool' || target.typeId === 'cabana'
                 ? 8
                 : 5;
         const barRev = barBoost * efficiency * portSpendMult * dt;
@@ -3443,7 +3454,7 @@ export class GameSim {
       return (
         eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
         eligible.find((r) => r.typeId === 'theater') ??
-        eligible.find((r) => r.typeId === 'pool') ??
+        eligible.find((r) => r.typeId === 'pool' || r.typeId === 'cabana') ??
         eligible[0]
       );
     }

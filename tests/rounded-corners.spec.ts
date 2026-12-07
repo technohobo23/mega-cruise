@@ -37,7 +37,9 @@ for (const vessel of Object.values(VESSEL_CLASSES)) test(`${vessel.name}: all fo
     for (const c of deckCorners(deck.getWidth(z), deck.getHeight())) {
       expect(deck.isBuildableCell(c.x, c.y, z)).toBe(false);
       expect(deck.isWalkableCell(c.x, c.y, z)).toBe(true);
-      expect(deck.canRemoveDecking(c.x, c.y, z)).toBe(false);
+      const forwardBridge = vessel.id === 'resort_liner' || vessel.id === 'mega_leviathan';
+      const beneathBridge = forwardBridge && z === deck.getDeckCount() - 1 && z % 2 === 0 && c.x === deck.getWidth(z) - 1;
+      expect(deck.canRemoveDecking(c.x, c.y, z)).toBe(!beneathBridge && !deck.isStructureCell(c.x, c.y, z));
       expect(deck.planStairPlacement('column', c.x, c.y, z)).toBeNull();
       expect(deck.planStairPlacement('single', c.x, c.y, z)).toBeNull();
       for (const place of [() => sim.placeRoom('bunk', c.x, c.y, z),
@@ -69,13 +71,15 @@ test('drag and paste carpet over corners, while a later room cannot replace it',
   expect(sim.exportSaveData()).toEqual(saved);
 });
 
-test('curved pieces inherit adjacent wall finishes and follow hull and deck expansion', () => {
+test('curved pieces require explicit placement and follow hull and deck expansion', () => {
   const deck = new DeckManager(10, 6, 1);
   const c = deckCorners(10, 6)[0];
   expect(cornerStyles(deck, c, 0)).toEqual([null, null]);
   deck.addWall(1, 0, 0, 0, 'window_wall');
   deck.addWall(0, 1, 3, 0, 'glass');
-  expect(cornerStyles(deck, c, 0)).toEqual(['glass', 'window_wall']);
+  expect(cornerStyles(deck, c, 0)).toEqual([null, null]);
+  deck.addWall(0, 0, 0, 0, 'glass', undefined, 'curved');
+  expect(cornerStyles(deck, c, 0)).toEqual(['glass', 'glass']);
   for (const c of deckCorners(10, 6)) {
     const arc = cornerArc(c);
     expect(arc[0]).toEqual({ x: c.x - c.inwardX * 0.5, y: c.y + c.inwardY * 0.5 });
@@ -122,9 +126,10 @@ test('loading established corner landings keeps all upper rooms reachable from t
   expect(deck.planStairPlacement('single', 0, 0, 1)).toBeNull();
 });
 
-test('actual carpet and deck geometry are clipped to all four curves without a raised square border', () => {
+test('default carpet and deck geometry follow all four round corners without facade panels', () => {
   const assets = new GeometryAssets(), renderer = new ShipRenderer(new THREE.Scene(), assets);
   const deck = new DeckManager(10, 6, 2);
+  deck.clearAllWallsAndDoors();
   const rooms: RoomInstance[] = [0, 1].flatMap(z => deckCorners(deck.getWidth(z), 6).map((c, i) => ({
     id: `${z}-${i}`, code: `${z}-${i}`, typeId: 'hallway', x: c.x, y: c.y, z,
     cells: [{ x: c.x, y: c.y }], cleanliness: 100, broken: false,
@@ -149,11 +154,11 @@ test('actual carpet and deck geometry are clipped to all four curves without a r
   } finally { renderer.dispose(); assets.dispose(); }
 });
 
-test('mixed upright walls and slanted glass meet without gaps throughout every curved corner', () => {
+test('solid and slanted solid curved sections remain continuous across every arc segment', () => {
   const assets = new GeometryAssets(), panels = new WallPanels(assets), parent = new THREE.Group();
   try {
     for (const c of deckCorners(10, 6)) {
-      buildCornerPiece(parent, assets, panels, c, ['solid', 'slanted_glass']);
+      buildCornerPiece(parent, assets, panels, c, ['solid', 'slanted_solid']);
       const group = parent.children.at(-1)!;
       const facades = group.children.filter((o): o is THREE.Mesh<THREE.BufferGeometry> =>
         o instanceof THREE.Mesh && o.name === 'corner-band' && o.geometry.getAttribute('position').getY(0) >= 0);
@@ -233,6 +238,8 @@ test('slanted front glass has no triangular caps at curved joins and stays benea
     const front = deck.getWidth(z) - 1;
     for (let y = 0; y < 9; y++) deck.addWall(front, y, 1, z, 'slanted_tinted_glass');
     for (let x = 0; x < front; x++) for (const [y, edge] of [[0, 0], [8, 2]] as const) deck.addWall(x, y, edge, z, 'window_wall');
+    deck.addWall(front, 0, 1, z, 'slanted_tinted_glass', undefined, 'curved');
+    deck.addWall(front, 8, 2, z, 'slanted_tinted_glass', undefined, 'curved');
     const upper = cornerPanelJoin(deck, { x: front, y: 1, edge: 1, style: 'slanted_tinted_glass' }, z, { left: false, right: true });
     expect(upper.ends).toEqual({ left: false, right: false });
   }

@@ -259,9 +259,17 @@ export function MegaCruiseApp() {
             <HudIcon name="select" />
             <span className="dock-lbl">Select</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-wall" data-bottom-menu="walls" title="Walls — solid, glass, and slanted glass panels">
+          <button type="button" className="dock-btn" id="dock-tool-wall" data-bottom-menu="walls" title="Walls — straight, curved, slanted, and glass panels">
             <HudIcon name="wall" />
             <span className="dock-lbl">Wall</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-railing" data-bottom-menu="railings" title="Railings — classic or glass panels with regular or sloped down ends">
+            <HudIcon name="railing" />
+            <span className="dock-lbl">Railing</span>
+          </button>
+          <button type="button" className="dock-btn" id="dock-tool-light" data-bottom-menu="lights" title="Lights — place marine fixtures inside or outside, with custom neon colors">
+            <HudIcon name="light" />
+            <span className="dock-lbl">Lights</span>
           </button>
           <button type="button" className="dock-btn" id="dock-tool-door" title="Doors — click an edge to place a cabin door (walkable; still separates rooms)">
             <HudIcon name="door" />

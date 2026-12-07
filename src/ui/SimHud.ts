@@ -1,4 +1,6 @@
-import { isSlantedWall, isTintedWall, isWindowWall, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
+import { isGlassWall, isSlantedWall, isTintedWall, isWindowWall, StairMode, WallStyle, type WallSegment } from '@/core/DeckManager';
+import type { RailingStyle, RailingTermination } from '@/core/DeckManager';
+import { cornerArc, curvedWallCorner } from '@/sim/DeckCorners';
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
@@ -45,15 +47,18 @@ import { cornerFloor, deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 import { FOOD_VENUE_IDS } from '@/sim/data/foodVenues';
+import { SHIP_LIGHT_COLORS, SHIP_LIGHT_STYLES, type ShipLightOptions, type ShipLightStyle } from '@/sim/ShipLights';
 
-export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'balcony' | 'build' | 'demolish' | 'copy';
+export type HudToolMode = 'select' | 'wall' | 'railing' | 'light' | 'door' | 'stairs' | 'balcony' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 const FLEET_ICONS: Record<VesselClassId, HudIconName> = {
   coastal_bucket: 'boat-starter', party_ferry: 'boat-party', resort_liner: 'boat-liner', mega_leviathan: 'boat-mega',
   tiamat: 'boat-mega',
 };
 type BottomMenuId =
+  | 'lights'
   | 'walls'
+  | 'railings'
   | 'cabins'
   | 'food'
   | 'fun'
@@ -65,7 +70,7 @@ type BottomMenuId =
   | 'achievements'
   | 'log';
 
-const BUILD_MENUS = new Set<BottomMenuId>(['walls', 'stairs', 'cabins', 'food', 'fun', 'ops']);
+const BUILD_MENUS = new Set<BottomMenuId>(['walls', 'railings', 'lights', 'stairs', 'cabins', 'food', 'fun', 'ops']);
 
 const STAIR_OPTIONS: {
   id: StairMode;
@@ -89,6 +94,7 @@ const STAIR_OPTIONS: {
 
 const WALL_OPTIONS: { id: WallStyle; name: string; accent: string; detail: string }[] = [
   { id: 'solid', name: 'Solid Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with brass trim. Separates rooms and blocks passage.' },
+  { id: 'slanted_solid', name: 'Slanted Wall', accent: '#e7e4d7', detail: 'A solid bulkhead leaning inward at the same angle as slanted glass, with level brass trim.' },
   { id: 'window_wall', name: 'Tinted Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a smoke-tinted inset window and slim brass frame.' },
   { id: 'untinted_window_wall', name: 'Untinted Glass Wall', accent: '#e7e4d7', detail: 'Painted bulkhead with a clear inset window and slim brass frame.' },
   { id: 'glass', name: 'Full Glass', accent: '#8ccbd6', detail: 'Low, clear frameless glass with slim brass top and bottom edges.' },
@@ -110,8 +116,8 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   },
   fun: {
     title: 'Entertainment, Shows & Water Parks',
-    sub: 'Build a Pool for swimming and place Pool Deck with sun loungers around it or anywhere else. Pools grow from 1 tile.',
-    ids: ['slots', 'show_lounge', 'swimming_pool', 'square_pool', 'beach_pool', 'pool', 'waterslide', 'flowrider'],
+    sub: 'Build a Pool for swimming and place Pool Deck loungers or shaded Cabanas around it or anywhere else. Click or drag to expand from 1 tile.',
+    ids: ['slots', 'show_lounge', 'swimming_pool', 'square_pool', 'beach_pool', 'pool', 'cabana', 'waterslide', 'flowrider'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -126,12 +132,13 @@ export interface HudBridge {
   onDeckUp: () => void;
   onDeckDown: () => void;
   onSelectDeck: (z: number) => void;
-  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode, wallStyle?: WallStyle) => void;
+  onSelectTool: (mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode, wallStyle?: WallStyle, wallShape?: 'curved',
+    railing?: { style: RailingStyle; termination: RailingTermination }, light?: ShipLightOptions) => void;
   getSelectedCell: () => { x: number; y: number } | null;
   getOverlayMode: () => OverlayMode;
   onSetOverlay: (mode: OverlayMode) => void;
   getOverlayData: () => DeckOverlayData;
-  getWallSegments: (z: number) => { x: number; y: number; edge: WallEdge }[];
+  getWallSegments: (z: number) => WallSegment[];
   onResetShip: () => void;
   /** Human-readable clipboard contents, or null when nothing is copied. */
   getClipboardInfo: () => string | null;
@@ -150,6 +157,10 @@ export class SimHud {
   private selectedBuildRoom: RoomTypeId = 'bunk';
   private selectedStairMode: StairMode = 'single';
   private selectedWallStyle: WallStyle = 'solid';
+  private selectedWallShape: 'curved' | undefined;
+  private selectedRailingStyle: RailingStyle = 'metal';
+  private selectedLight: ShipLightOptions = { style: 'neon_strip', color: '#00e5ff', intensity: 1 };
+  private selectedRailingTermination: RailingTermination = 'regular';
 
   private lastSnap: SimSnapshot | null = null;
   private expandedCrew = new Set<string>();
@@ -459,6 +470,9 @@ export class SimHud {
       buildRoom: this.selectedBuildRoom,
       stairMode: this.selectedStairMode,
       wallStyle: this.selectedWallStyle,
+      wallShape: this.selectedWallShape,
+      railingStyle: this.selectedRailingStyle,
+      railingTermination: this.selectedRailingTermination,
       deck,
       stars: snap.stars,
       voyage: snap.voyageNumber,
@@ -661,6 +675,8 @@ export class SimHud {
 
     document.getElementById('dock-tool-select')?.classList.toggle('active', this.toolMode === 'select');
     document.getElementById('dock-tool-wall')?.classList.toggle('active', this.toolMode === 'wall' || this.openBottomMenu === 'walls');
+    document.getElementById('dock-tool-railing')?.classList.toggle('active', this.toolMode === 'railing' || this.openBottomMenu === 'railings');
+    document.getElementById('dock-tool-light')?.classList.toggle('active', this.toolMode === 'light' || this.openBottomMenu === 'lights');
     document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     document
       .getElementById('dock-tool-stairs')
@@ -718,12 +734,14 @@ export class SimHud {
     if (pill) {
       if (this.toolMode === 'build') {
         const def = ROOM_CATALOG[this.selectedBuildRoom];
-        const minimumCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint ? (def.minCells - 1) * def.costPerCell : 0));
+        const minimumCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint || def.id === 'medbay' ? (def.minCells - 1) * def.costPerCell : 0));
         const rule =
           def.fixedFootprint
             ? `top deck only · fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}`
             : def.id === 'hallway'
             ? 'free walkway · keeps rooms connected'
+            : def.id === 'medbay'
+            ? '2 spaces minimum · 1 nurse\'s station + 1 bed'
             : def.staffCapacity > 0
               ? STAFF_BUNK_RULE_LABEL
               : def.countMode === 'per_room'
@@ -745,7 +763,15 @@ export class SimHud {
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
         const name = WALL_OPTIONS.find((option) => option.id === this.selectedWallStyle)!.name;
-        this.setTextCached('active-tool-text', `${name} — click start & end for a straight run · place over a wall to change its panel · Shift+click or Clear to delete`);
+        this.setTextCached('active-tool-text', this.selectedWallShape === 'curved'
+          ? `Curved ${name} — click a tile to place · R: rotate · hull corners align to the edge · Shift+click or Clear to delete`
+          : `${name} — click start & end for a straight run · place over a wall to change its panel · Shift+click or Clear to delete`);
+      } else if (this.toolMode === 'railing') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached('active-tool-text', `${this.selectedRailingStyle === 'glass' ? 'Glass panel' : 'Classic'} railing · ${this.selectedRailingTermination === 'sloped' ? 'Sloped down ends' : 'Regular ends'} — click start & end · Shift+click or Clear to delete · Esc to finish`);
+      } else if (this.toolMode === 'light') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached('active-tool-text', `${SHIP_LIGHT_STYLES.find(style => style.id === this.selectedLight.style)!.name} · ${this.selectedLight.color} · Click to place or recolor · R: rotate · Shift-click: remove · Esc: finish`);
       } else if (this.toolMode === 'door') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
@@ -1137,6 +1163,11 @@ export class SimHud {
     // Crisp wall lines on exact tile edges
     let wallsSvg = '';
     for (const seg of walls) {
+      if (seg.shape === 'curved') {
+        const points = cornerArc(curvedWallCorner(seg)).map(p => `${1 + (p.x + 0.5) * cellPx},${1 + (p.y + 0.5) * cellPx}`);
+        wallsSvg += `<polyline points="${points.join(' ')}" fill="none" stroke="#f6e2b8" stroke-width="1.5"/>`;
+        continue;
+      }
       const x0 = 1 + seg.x * cellPx;
       const y0 = 1 + seg.y * cellPx;
       let lx1 = x0;
@@ -1723,27 +1754,76 @@ export class SimHud {
   private renderBottomMenuHtml(snap: SimSnapshot, menu: BottomMenuId): string {
     const inDrydock = snap.phase === 'drydock';
 
+    if (menu === 'lights') {
+      const { color, intensity, style } = this.selectedLight;
+      return `<div class="drawer-header"><div><h3>Ship Lights</h3>
+        <p class="drawer-sub">Place inside or outside. Interiors light automatically. Decorative lights glow by day and brighten at night.</p></div>
+        <button type="button" class="drawer-close" data-close-drawer aria-label="Close lights">×</button></div>
+        <div class="light-controls"><div class="light-palette" role="group" aria-label="Light color presets">
+        ${SHIP_LIGHT_COLORS.map(preset => `<button type="button" class="light-swatch ${color === preset.color ? 'selected' : ''}" data-light-color="${preset.color}"
+          style="--light-color:${preset.color}" title="${preset.name}" aria-label="${preset.name}" aria-pressed="${color === preset.color}" ${inDrydock ? '' : 'disabled'}></button>`).join('')}</div>
+        <label class="light-setting">Custom color <input type="color" data-light-custom aria-label="Custom light color" value="${color}" ${inDrydock ? '' : 'disabled'}></label>
+        <label class="light-setting">Brightness <select data-light-intensity aria-label="Light brightness" ${inDrydock ? '' : 'disabled'}>
+          ${[[0.5, 'Soft'], [1, 'Standard'], [2, 'Vivid']].map(([value, label]) => `<option value="${value}" ${Number(value) === intensity ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
+        <div class="submenu-grid">${SHIP_LIGHT_STYLES.map(option => `<button type="button" class="card clickable ${this.toolMode === 'light' && style === option.id ? 'selected' : ''}"
+          data-build-light="${option.id}" ${inDrydock ? '' : 'disabled'}>
+          <div class="light-fixture-preview ${option.id}" style="--light-color:${color}"><i></i></div>
+          <div class="card-head"><strong>${option.name}</strong><span class="price">FREE</span></div><div class="card-sub">${option.detail}</div></button>`).join('')}</div>
+        <p class="drawer-sub">Click to place or recolor. Shift-click with the Lights tool to remove a fixture. R rotates; Esc returns to Select.</p>`;
+    }
+
+    if (menu === 'railings') {
+      const sloped = this.selectedRailingTermination === 'sloped';
+      const cards = (['metal', 'glass'] as const).map(style => `<button type="button"
+        class="card clickable ${this.toolMode === 'railing' && this.selectedRailingStyle === style ? 'selected' : ''}"
+        data-build-railing="${style}" ${inDrydock ? '' : 'disabled'}>
+        <svg viewBox="0 0 140 70" width="140" height="70" aria-hidden="true" style="display:block;margin:0 auto 8px">
+          <path d="M10 60H130" stroke="#567875" stroke-width="3"/>
+          ${style === 'glass' ? `<path d="${sloped ? 'M12 57L42 17H98L128 57Z' : 'M12 57V17H128V57Z'}" fill="#8ccbd6" fill-opacity=".4" stroke="#a5dbe4"/>`
+            : `<path d="${sloped ? 'M12 60L42 38H98L128 60' : 'M12 38H128'}" fill="none" stroke="#e2e4d7" stroke-width="3"/>`}
+          <path d="${sloped ? 'M12 60L42 16H98L128 60' : 'M12 16H128'}" fill="none" stroke="#d0b682" stroke-width="4"/>
+          <path d="${sloped ? 'M42 17V60M70 17V60M98 17V60' : 'M12 17V60M42 17V60M70 17V60M98 17V60M128 17V60'}" stroke="#e2e4d7" stroke-width="3"/>
+        </svg>
+        <div class="card-head"><strong>${style === 'metal' ? 'Classic Railing' : 'Glass Panel Railing'}</strong><span class="price">FREE</span></div>
+        <div class="card-sub">${style === 'metal' ? 'The current brass handrail, pale posts and middle rail.' : 'Clear glass panels with a brass handrail and pale posts.'} ${sloped ? 'Open ends slope down to the deck.' : 'Open ends finish with a full-height upright.'}</div>
+      </button>`).join('');
+      return `<div class="drawer-header"><div><h3>Railings</h3><p class="drawer-sub">Choose the ends and style, then click the start and end of a run. Connected sections join together.</p></div>
+        <button type="button" class="drawer-close" data-close-drawer>✕</button></div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <button type="button" class="card clickable ${sloped ? '' : 'selected'}" data-railing-termination="regular" aria-pressed="${!sloped}" ${inDrydock ? '' : 'disabled'}>Regular termination</button>
+          <button type="button" class="card clickable ${sloped ? 'selected' : ''}" data-railing-termination="sloped" aria-pressed="${sloped}" ${inDrydock ? '' : 'disabled'}>Sloped down termination</button>
+        </div><div class="submenu-grid">${cards}</div>`;
+    }
+
     if (menu === 'walls') {
       const cards = WALL_OPTIONS.map((opt) => {
         const window = isWindowWall(opt.id);
-        const glass = opt.id !== 'solid' && !window;
+        const glass = isGlassWall(opt.id) && !window;
         const slant = isSlantedWall(opt.id);
         const tinted = isTintedWall(opt.id);
         return `<button type="button" class="card clickable ${this.toolMode === 'wall' && this.selectedWallStyle === opt.id ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
           data-build-wall="${opt.id}" ${!inDrydock ? 'disabled' : ''}>
           <svg viewBox="0 0 140 70" width="140" height="70" aria-hidden="true" style="display:block;margin:0 auto 8px">
+            ${this.selectedWallShape === 'curved' ? `<path d="M20 40Q64 72 116 40V${slant ? 18 : 8}Q64 ${slant ? 50 : 40} ${slant ? 36 : 20} ${slant ? 18 : 8}Z" fill="${opt.accent}" fill-opacity="${glass ? '.6' : '1'}" stroke="#d0b47c" stroke-width="3"/>` : `
             <path d="M15 62H126L109 68H4Z" fill="#567875" opacity=".3"/>
             <path d="M20 60L${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}L106 60Z" fill="${opt.accent}" fill-opacity="${glass ? tinted ? '.85' : '.4' : '1'}"/>
             ${window ? `<rect x="36" y="21" width="54" height="23" fill="${tinted ? '#294d60' : '#8ccbd6'}" fill-opacity="${tinted ? '.9' : '.4'}" stroke="#d0b47c" stroke-width="2"/>` : ''}
             <path d="M${slant ? 36 : 20} ${glass ? 28 : 8}H${slant ? 122 : 106}" stroke="#d0b47c" stroke-width="3"/>
             <path d="M20 60H106" stroke="#d0b47c" stroke-width="5"/>
+            `}
           </svg>
-          <div class="card-head"><span class="swatch" style="background:${opt.accent}"></span><strong>${opt.name}</strong><span class="price">FREE</span></div>
+          <div class="card-head"><span class="swatch" style="background:${opt.accent}"></span><strong>${this.selectedWallShape === 'curved' ? 'Curved ' : ''}${opt.name}</strong><span class="price">FREE</span></div>
           <div class="card-sub">${opt.detail}</div></button>`;
       }).join('');
       return `<div class="drawer-header"><div><h3>Walls &amp; Glass Panels</h3>
-        <p class="drawer-sub">${inDrydock ? 'Choose a panel, then click the start and end of a straight wall. Glass panels also block passage.' : 'Return to Drydock to build walls and windows.'}</p></div>
+        <p class="drawer-sub">${inDrydock ? this.selectedWallShape === 'curved'
+          ? 'Choose a finish, then click a tile to place a curved section. R rotates it; ship corners align to the hull. Curves are placed only by you.'
+          : 'Choose a panel, then click the start and end of a straight wall. Glass panels also block passage.' : 'Return to Drydock to build walls and windows.'}</p></div>
         <button type="button" class="drawer-close" data-close-drawer>✕</button></div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <button type="button" class="card clickable ${!this.selectedWallShape ? 'selected' : ''}" data-wall-shape="straight" aria-pressed="${!this.selectedWallShape}">Straight sections</button>
+          <button type="button" class="card clickable ${this.selectedWallShape === 'curved' ? 'selected' : ''}" data-wall-shape="curved" aria-pressed="${this.selectedWallShape === 'curved'}">Curved sections</button>
+        </div>
         <div class="submenu-grid">${cards}</div>`;
     }
 
@@ -1798,7 +1878,7 @@ export class SimHud {
           const techOk = !def.requiredTech || snap.unlockedTech.includes(def.requiredTech);
           const unlocked = tierOk && techOk;
           const active = this.toolMode === 'build' && this.selectedBuildRoom === typeId;
-          const displayCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint ? (def.minCells - 1) * def.costPerCell : 0));
+          const displayCost = this.sim.getDrydockCost(def.cost + (def.minFootprint || def.fixedFootprint || def.id === 'medbay' ? (def.minCells - 1) * def.costPerCell : 0));
           const displayCellCost = this.sim.getDrydockCost(def.costPerCell);
           const canAfford = snap.funds >= (def.minFootprint || def.fixedFootprint ? displayCost : Math.min(displayCost, displayCellCost));
           const wrongDeck = def.topDeckOnly && this.bridge.getDeckInfo().activeDeck !== snap.deckCount - 1;
@@ -1820,7 +1900,8 @@ export class SimHud {
           }
 
           const statLine = [
-            typeId === 'swimming_pool' || typeId === 'square_pool' ? '1 tile minimum · Drag to resize' : null,
+            typeId === 'medbay' ? '2 spaces minimum · 1 nurse\'s station + 1 bed' : null,
+            typeId === 'swimming_pool' || typeId === 'square_pool' || typeId === 'cabana' ? '1 tile minimum · Drag to resize' : null,
             def.topDeckOnly ? `Top deck only · ${def.fixedFootprint ? `Fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}` : `${def.minFootprint!.width} × ${def.minFootprint!.height} minimum`}${wrongDeck ? ` · Switch to Deck ${snap.deckCount}` : ''}` : null,
             def.fixedFootprint ? 'Click to place · R rotates footprint · cannot resize' : typeId === 'hallway'
               ? 'Free walkway · keeps rooms connected'
@@ -2319,12 +2400,59 @@ export class SimHud {
       });
     });
 
+    container.querySelectorAll<HTMLElement>('[data-railing-termination]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.selectedRailingTermination = btn.dataset.railingTermination as RailingTermination;
+        if (this.toolMode === 'railing') this.bridge.onSelectTool('railing', undefined, undefined, undefined, undefined,
+          { style: this.selectedRailingStyle, termination: this.selectedRailingTermination });
+        this.forceRefresh();
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-build-railing]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.selectedRailingStyle = btn.dataset.buildRailing as RailingStyle;
+        this.toolMode = 'railing';
+        this.openBottomMenu = null;
+        this.bridge.onSelectTool('railing', undefined, undefined, undefined, undefined,
+          { style: this.selectedRailingStyle, termination: this.selectedRailingTermination });
+        this.forceRefresh();
+      });
+    });
+
+    const updateLight = () => {
+      if (this.toolMode === 'light') this.bridge.onSelectTool('light', undefined, undefined, undefined, undefined, undefined, this.selectedLight);
+      this.forceRefresh();
+    };
+    container.querySelectorAll<HTMLElement>('[data-light-color]').forEach(btn => btn.addEventListener('click', () => {
+      this.selectedLight = { ...this.selectedLight, color: btn.dataset.lightColor! }; updateLight();
+    }));
+    container.querySelector<HTMLInputElement>('[data-light-custom]')?.addEventListener('change', event => {
+      this.selectedLight = { ...this.selectedLight, color: (event.target as HTMLInputElement).value }; updateLight();
+    });
+    container.querySelector<HTMLSelectElement>('[data-light-intensity]')?.addEventListener('change', event => {
+      this.selectedLight = { ...this.selectedLight, intensity: Number((event.target as HTMLSelectElement).value) }; updateLight();
+    });
+    container.querySelectorAll<HTMLElement>('[data-build-light]').forEach(btn => btn.addEventListener('click', () => {
+      this.selectedLight = { ...this.selectedLight, style: btn.dataset.buildLight as ShipLightStyle };
+      this.toolMode = 'light'; this.openBottomMenu = null;
+      this.bridge.onSelectTool('light', undefined, undefined, undefined, undefined, undefined, this.selectedLight);
+      this.forceRefresh();
+    }));
+
     container.querySelectorAll<HTMLElement>('[data-build-wall]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.selectedWallStyle = btn.dataset.buildWall as WallStyle;
         this.toolMode = 'wall';
         this.openBottomMenu = null;
-        this.bridge.onSelectTool('wall', undefined, undefined, this.selectedWallStyle);
+        this.bridge.onSelectTool('wall', undefined, undefined, this.selectedWallStyle, this.selectedWallShape);
+        this.forceRefresh();
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-wall-shape]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.selectedWallShape = btn.dataset.wallShape === 'curved' ? 'curved' : undefined;
         this.forceRefresh();
       });
     });

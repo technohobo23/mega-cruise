@@ -118,10 +118,15 @@ test('sealed decks never send passengers through walls to reach leisure stops', 
 
 test('passenger routes avoid removed decking even when the exterior route is used', () => {
   const { deck, snap, path, leisure } = fixture();
-  leisure.setWalkableQuery((x, y, z) => deck.isBuildableCell(x, y, z));
+  leisure.setWalkableQuery((x, y, z) => deck.isDeckingCell(x, y, z) && !deck.hasDeckOpening(x, y, z));
   deck.toggleDoor(0, 2, 3); expect(deck.removeDecking(0, 2, 0)).toBe(true);
   expect(leisure.path(snap, 3, 2, -1, 2, 0, false, path)).toEqual([]);
   deck.restoreDecking(0, 2, 0);
+  expect(leisure.path(snap, 3, 2, -1, 2, 0, false, path).length).toBeGreaterThan(0);
+  expect(deck.removeDecking(-1, 2, 0)).toBe(true);
+  expect(leisure.path(snap, 3, 2, -1, 2, 0, false, path)).toEqual([]);
+  expect(leisure.spots(snap, 0)).not.toContainEqual(expect.objectContaining({ x: -1, y: 2 }));
+  deck.restoreDecking(-1, 2, 0);
   expect(leisure.path(snap, 3, 2, -1, 2, 0, false, path).length).toBeGreaterThan(0);
 });
 
@@ -155,7 +160,7 @@ type ProbeWindow = Window & { __THREE_DEVTOOLS__?: EventTarget;
 test('sailing passengers visibly gather outside the stern doorway in the production scene', async ({ page }) => {
   test.setTimeout(90000);
   const { deck } = fixture(); deck.toggleDoor(0, 3, 3);
-  deck.setStair(6, 0, 'up', 0); deck.setStair(5, 0, 'down', 1);
+  deck.setStair(6, 0, 'up', 0); deck.setStair(6, 0, 'down', 1);
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   const rectangle = (x: number, y: number, width: number, height: number) =>
     Array.from({ length: width * height }, (_, i) => ({ x: x + i % width, y: y + Math.floor(i / width) }));
@@ -165,7 +170,8 @@ test('sailing passengers visibly gather outside the stern doorway in the product
       typeId: 'bunk', x: cells[0].x, y: cells[0].y, z: 0, cells, cleanliness: 100, broken: false }));
   cabins[7].typeId = 'snack';
   const save = { sim: { ...sim.exportSaveData(), hullWidth: 10, hullHeight: 6, deckCount: 2,
-    funds: 1000000, reputation: 100, voyageNumber: 10, selectedCruiseLength: 'perpetual', rooms: cabins },
+    funds: 1000000, reputation: 100, voyageNumber: 10, selectedCruiseLength: 'perpetual', rooms: cabins,
+    sternBalconyVersion: 4, sternBalconyRows: 1, tiamatSternVersion: 2 },
     walls: deck.exportAllWalls(), doors: deck.exportAllDoors(), stairs: deck.exportAllStairs(), bowGlazingVersion: 1 };
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(save => {

@@ -36,11 +36,12 @@ const DIRECTED_TYPES = new Set<RoomTypeId>([
   'brig',
 ]);
 
-/** Round tables / islands that do not prefer a wall. */
+/** Round tables, islands and freestanding cabanas that do not prefer a wall. */
 const UNDIRECTED_TYPES = new Set<RoomTypeId>([
   'restaurant',
   'blackjack',
   'buffet',
+  'cabana',
 ]);
 
 /** Whole-footprint or empty templates — no per-cell prop stamps. */
@@ -75,6 +76,8 @@ export type PropVariant =
   | 'food_counter'
   | 'food_service'
   | 'food_table'
+  | 'nurse_station'
+  | 'medical_bed'
   | 'slots';
 
 export type FurnitureKind = 'directed' | 'undirected' | 'none';
@@ -175,7 +178,7 @@ export function cellEligibleForFurniture(
   if (furnitureKind(typeId) === 'none') return false;
   if (annex) return isCabinType(typeId) && cellIndex > 0 && cellIndex <= 2;
   if (isCabinType(typeId)) return cellIndex === 0;
-  if (typeId === 'pool' || typeId === 'changing_room') return true;
+  if (typeId === 'pool' || typeId === 'cabana' || typeId === 'changing_room') return true;
   if (USES_ROOM_PLAN.has(typeId) || isFoodVenue(typeId)) return true;
   if (cellCount <= 2) return true;
   return cellIndex % 2 === 0;
@@ -189,6 +192,7 @@ const USES_ROOM_PLAN = new Set<RoomTypeId>([
   'snack',
   'buffet',
   'slots',
+  'medbay',
 ]);
 
 export type CabinModule = 'bed' | 'vanity' | 'lounge';
@@ -440,6 +444,30 @@ function planToilet(
       return { ...slot, doorEdges,
         rotation: doorEdges.length ? oppositeEdge(doorEdges[0]) : rotation };
     });
+}
+
+/** Reserve one nursing desk, then separate bed spaces; tiny bays retain both beside doors. */
+function planMedicalBay(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
+): PropPlacement[] {
+  const entries = indexRoom(roomCells, doorEdgesFor);
+  const doorCells = entries.filter(entry => entry.doorEdges.length);
+  const clear = entries.filter(entry => !entry.doorEdges.length);
+  // With only two spaces, a doorway shares a furnished tile, as in the bathroom planner.
+  const usable = clear.length >= 2 ? clear : entries;
+  const distanceToDoor = (entry: IndexedCell) => doorCells.length
+    ? Math.min(...doorCells.map(door => Math.abs(door.cell.x - entry.cell.x) + Math.abs(door.cell.y - entry.cell.y))) : 0;
+  usable.sort((a, b) => distanceToDoor(a) - distanceToDoor(b) || a.cell.y - b.cell.y || a.cell.x - b.cell.x);
+  return usable.map((entry, index) => {
+    let walls = solidWallsFor(entry, roomCells, hasBuiltWall);
+    if (!walls.length) walls = solidWallsFor(entry, roomCells);
+    const rotation = entry.doorEdges.length ? oppositeEdge(entry.doorEdges[0])
+      : walls.includes(0) ? 0 : walls.length ? pickStable(walls, furnitureSeedKey(seedKey, entry.cell)) : 0;
+    return { ...entry, variant: index === 0 ? 'nurse_station' : 'medical_bed', rotation };
+  });
 }
 
 /** Keep the designed crew desk and lounge in the seeded wall-span layout. */
@@ -851,6 +879,7 @@ export function planRoomProps(
   if (typeId === 'toilet') {
     return planToilet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
+  if (typeId === 'medbay') return planMedicalBay(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, hasBuiltWall, roomRotation);
   if (typeId === 'theater') return planShowLounge(roomCells, doorEdgesFor, hasBuiltWall, roomRotation)
     .map(slot => slot.stage ? { ...slot, stage: { ...slot.stage, area: roomCells.length } } : slot);
@@ -859,7 +888,7 @@ export function planRoomProps(
   if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
 
-  // Legacy per-cell path for cocktail bar, medbay, pool, etc.
+  // Legacy per-cell path for cocktail bar, pool, etc.
   const placements: PropPlacement[] = [];
   roomCells.forEach((cell, cellIndex) => {
     const doorEdges = [...doorEdgesFor(cell, cellIndex)];

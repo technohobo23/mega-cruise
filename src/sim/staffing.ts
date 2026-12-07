@@ -54,7 +54,7 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet', 'hot_dog_stand', 'pizza_stand', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  bartender: ['bar', 'cocktail_bar', 'pool'],
+  bartender: ['bar', 'cocktail_bar', 'pool', 'cabana'],
   chef: ['restaurant', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
   waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots'],
   dealer: ['blackjack'],
@@ -293,7 +293,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'short_order_cook':
         return `${label}: zone a food stand, Sushi Bar, restaurant or Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone a Bar, Cocktail Bar or Pool to assign.`;
+        return `${label}: zone a Bar, Cocktail Bar, Pool Deck or Cabana to assign.`;
       case 'entertainer':
         return `${label}: zone a Show Lounge or Grand Theater to assign.`;
       case 'mechanic':
@@ -322,7 +322,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} food stand, sushi, restaurant or buffet zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} bar or pool zone${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} bar, pool deck or cabana zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
     return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}, waterslide parks or FlowRider surf simulators. Park crew take tower/runout posts; FlowRider crew instruct from the dry side.`;
