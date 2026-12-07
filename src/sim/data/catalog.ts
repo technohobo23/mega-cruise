@@ -484,8 +484,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     preferredRole: 'dealer',
     operatingRoles: ['dealer'],
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Upgraded Fun (Tier 2): $165/gambler! REQUIRES Casino Dealer (1 per 4 cells) to open the tables!',
+    description:
+      'Upgraded Fun (Tier 2): $165/gambler! Needs Casino Dealers (1 per 4 cells) — Fun scales with coverage (half crew → half tables; none → closed). Janitor optional for dirt, not for Fun.',
     chaosHint: 'Unlocks MIT Card Counters & Dealer Romance scandals.',
   },
   medbay: {
