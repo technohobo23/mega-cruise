@@ -283,12 +283,14 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 }
 
 /* ── Mobile / touch overrides (must be last) ── */
-@media (max-width: 900px), (pointer: coarse) {
+@media (max-width: 900px) and (pointer: coarse) {
   :root {
     --header-height: 48px;
     --rail-width: 0px;
     --map-width: 0px;
   }
+
+  body:has(#topbar.underway) { --header-height: 48px !important; }
 
   #game-container canvas {
     overscroll-behavior: none;
@@ -496,4 +498,3 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
   .dock-btn { width: 44px !important; min-width: 44px !important; }
   .dock-lbl { font-size: 0.52rem !important; }
 }
-  body:has(#topbar.underway) { --header-height: 48px !important; }
