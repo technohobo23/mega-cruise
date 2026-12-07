@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { CABIN_IDEAL_CELLS, CABIN_SIZE_PENALTY, ROOM_CATALOG } from '@/sim/data/catalog';
+import { GameSim } from '@/sim/GameSim';
 import { getCabinSizeFit } from '@/sim/staffing';
 import type { RoomInstance } from '@/sim/types';
 
@@ -57,23 +58,25 @@ test('in-range midpoints are ideal with full spend', () => {
   expect(getCabinSizeFit(cabin('deluxe_cabin', cells(6)))?.fit).toBe('ideal');
 });
 
-test('undersize (below min) takes flat 50% spend and speaks the ideal range', () => {
+test('undersize keeps 50% spend in sim but soft hint hides penalty amounts', () => {
   // Double at 1 cell (< min 2)
   const doubleUnder = getCabinSizeFit(cabin('cabin', cells(1)));
   expect(doubleUnder?.fit).toBe('undersize');
   expect(doubleUnder?.delta).toBeLessThan(0);
   expect(doubleUnder?.spendMult).toBe(0.5);
   expect(ROOM_CATALOG.cabin.spendPerRoom).toBeGreaterThan(0);
-  expect(doubleUnder?.hint).toContain('cabin spend −50%');
-  expect(doubleUnder?.hint).toContain('ideal 2–6');
+  expect(doubleUnder?.hint).toContain('too small');
+  expect(doubleUnder?.hint).toContain('prefer 2–6');
+  expect(doubleUnder?.hint).not.toMatch(/%|happiness|spend −|fare −/i);
 
   // Deluxe below min 4
   for (const n of [1, 2, 3]) {
     const deluxeUnder = getCabinSizeFit(cabin('deluxe_cabin', cells(n)));
     expect(deluxeUnder?.fit).toBe('undersize');
     expect(deluxeUnder?.spendMult).toBe(0.5);
-    expect(deluxeUnder?.hint).toContain('ideal 4–8');
-    expect(deluxeUnder?.hint).toContain('cabin spend −50%');
+    expect(deluxeUnder?.hint).toContain('prefer 4–8');
+    expect(deluxeUnder?.hint).toContain('too small');
+    expect(deluxeUnder?.hint).not.toMatch(/%|happiness|spend −|fare −/i);
   }
 
   // Singles min = 1 → never undersize at 1 cell
@@ -82,7 +85,7 @@ test('undersize (below min) takes flat 50% spend and speaks the ideal range', ()
   expect(singleIdeal?.spendMult).toBe(1);
 });
 
-test('oversize (above max) has no guest spend/happy/fare penalty and no odd-size hint', () => {
+test('oversize has no guest spend/happy/fare penalty and a soft not-ideal hint', () => {
   const cases: Array<{ typeId: 'bunk' | 'cabin' | 'deluxe_cabin'; n: number }> = [
     { typeId: 'bunk', n: 5 },
     { typeId: 'cabin', n: 7 },
@@ -94,7 +97,38 @@ test('oversize (above max) has no guest spend/happy/fare penalty and no odd-size
     expect(fit?.spendMult, `${typeId}@${n}`).toBe(1);
     expect(fit?.fareMult, `${typeId}@${n}`).toBe(1);
     expect(fit?.happyDrag, `${typeId}@${n}`).toBe(0);
-    expect(fit?.hint, `${typeId}@${n}`).toBeNull();
+    expect(fit?.hint, `${typeId}@${n}`).toContain('Not ideal');
+    expect(fit?.hint, `${typeId}@${n}`).not.toMatch(/%|happiness|spend −|fare −/i);
     expect(fit?.delta, `${typeId}@${n}`).toBeGreaterThan(0);
   }
+});
+
+test('1×1 Single upgrades to Double then Deluxe regardless of minCells', () => {
+  const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
+  const single = cabin('bunk', [{ x: 1, y: 1 }]);
+  expect(ROOM_CATALOG.cabin.minCells).toBeGreaterThan(1);
+  expect(ROOM_CATALOG.deluxe_cabin.minCells).toBeGreaterThan(1);
+
+  expect(
+    sim.importSaveData({
+      ...sim.exportSaveData(),
+      funds: 100_000,
+      vesselClassId: 'mega_leviathan',
+      hullWidth: 30,
+      hullHeight: 12,
+      deckCount: 1,
+      unlockedTech: ['unlock_cabin', 'unlock_deluxe_cabin'],
+      rooms: [single],
+      staff: [],
+    })
+  ).toBe(true);
+
+  // Previously rejected: Double needs minCells 2, Deluxe needs 3.
+  expect(sim.upgradeRoomZone(single.id, 'cabin')).toEqual({ ok: true });
+  expect(sim.getSnapshot().rooms[0].typeId).toBe('cabin');
+  expect(sim.getSnapshot().rooms[0].cells).toHaveLength(1);
+
+  expect(sim.upgradeRoomZone(single.id, 'deluxe_cabin')).toEqual({ ok: true });
+  expect(sim.getSnapshot().rooms[0].typeId).toBe('deluxe_cabin');
+  expect(sim.getSnapshot().rooms[0].cells).toHaveLength(1);
 });

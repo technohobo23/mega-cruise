@@ -36,7 +36,10 @@ export type CabinSizeFitInfo = {
   fareMult: number;
   /** Onboard cabin spend mult (1 in-range/oversize; undersize uses flat penalty). */
   spendMult: number;
-  /** Player-facing sailing penalty copy (null unless undersize). */
+  /**
+   * Soft player-facing size copy when outside the ideal range.
+   * Never includes numeric happiness / spend / fare penalty amounts.
+   */
   hint: string | null;
 };
 
@@ -148,8 +151,11 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
     };
   }
 
+  const label = ROOM_CATALOG[room.typeId].shortLabel;
+  const rangeLabel = formatIdealRange(idealMin, idealMax);
+
   if (cells > idealMax) {
-    // Oversize: no direct guest spend / happy / fare penalty.
+    // Oversize: no direct guest spend / happy / fare penalty — soft UX only.
     return {
       fit: 'oversize',
       idealMin,
@@ -160,7 +166,7 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
       happyDrag: 0,
       fareMult: 1,
       spendMult: 1,
-      hint: null,
+      hint: `Not ideal for ${label} — a bit roomy (prefer ${rangeLabel} cells).`,
     };
   }
 
@@ -169,14 +175,6 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
   const happyDrag = Math.min(p.happyDragPerCabinCap, cellsOff * p.undersizeHappyPerCell);
   const fareMult = Math.max(p.fareMultFloor, 1 - cellsOff * p.fareMultPerCellOff);
   const spendMult = p.undersizeSpendMult;
-  const label = ROOM_CATALOG[room.typeId].shortLabel;
-  const farePct = Math.round((1 - fareMult) * 100);
-  const spendPct = Math.round((1 - spendMult) * 100);
-  const spendNote =
-    ROOM_CATALOG[room.typeId].spendPerRoom > 0
-      ? ` · cabin spend −${spendPct}%`
-      : '';
-  const rangeLabel = formatIdealRange(idealMin, idealMax);
 
   return {
     fit: 'undersize',
@@ -188,7 +186,8 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
     happyDrag,
     fareMult,
     spendMult,
-    hint: `Odd size (cramped): ${cells} cell${cells === 1 ? '' : 's'} vs ideal ${rangeLabel} for ${label}. While sailing: fare −${farePct}%${spendNote}, happiness drag.`,
+    // Soft copy only — sim still applies undersize spend/fare/happy elsewhere.
+    hint: `A bit too small for ${label} — not ideal (prefer ${rangeLabel} cells).`,
   };
 }
 
