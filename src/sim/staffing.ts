@@ -4,6 +4,7 @@
  */
 
 import {
+  CABIN_DIRT_PENALTY,
   CABIN_IDEAL_CELLS,
   CABIN_SIZE_PENALTY,
   HOUSEKEEPING_BUDGET,
@@ -221,6 +222,38 @@ export function sumCabinSizeHappyDrag(
     if (fit?.fit === 'undersize') sum += fit.happyDrag;
   }
   return Math.min(CABIN_SIZE_PENALTY.shipHappyCap, sum);
+}
+
+/**
+ * Cabin onboard spend cleanliness factor (spotless → 1, filthy → spendAtFilthy).
+ * Used instead of the shared room cleanFactor for passenger cabins.
+ */
+export function cabinDirtSpendMult(cleanliness: number): number {
+  const t = clamp01(cleanliness / 100);
+  return CABIN_DIRT_PENALTY.spendAtFilthy + (1 - CABIN_DIRT_PENALTY.spendAtFilthy) * t;
+}
+
+/** Per-cabin Happy target drag from dirt (0 at clean 100 → happyDragAtFilthy at 0). */
+export function cabinDirtHappyDrag(cleanliness: number): number {
+  return CABIN_DIRT_PENALTY.happyDragAtFilthy * (1 - clamp01(cleanliness / 100));
+}
+
+/** Ship-wide Happy target drag from occupied dirty passenger cabins (capped). */
+export function sumCabinDirtHappyDrag(
+  rooms: readonly RoomInstance[],
+  passengersAboard: number
+): number {
+  if (passengersAboard <= 0) return 0;
+  let sum = 0;
+  for (const room of rooms) {
+    if (!isPassengerCabin(room.typeId) || room.broken) continue;
+    sum += cabinDirtHappyDrag(room.cleanliness);
+  }
+  return Math.min(CABIN_DIRT_PENALTY.shipHappyCap, sum);
+}
+
+function clamp01(n: number): number {
+  return Math.max(0, Math.min(1, n));
 }
 
 export function getAssignedRoomIds(member: StaffMember): string[] {

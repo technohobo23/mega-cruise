@@ -27,6 +27,7 @@ import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
 import { DEPARTURE_HOUR, DOCK_DAY_SECONDS, voyageHour, wrapHour } from '@/sim/DayNightCycle';
 import {
+  cabinDirtSpendMult,
   getAssignedRoomIds,
   getCabinSizeFit,
   getEligibleRoomsForRole,
@@ -42,6 +43,7 @@ import {
   janitorCellCostForRoom,
   normalizeStaffMember,
   roomSpendStaffFactor,
+  sumCabinDirtHappyDrag,
   sumCabinSizeHappyDrag,
 } from '@/sim/staffing';
 import {
@@ -1068,7 +1070,7 @@ export class GameSim {
         }
         if (uncovered.has(room.id)) {
           understaffedNotes.push(
-            `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty!`
+            `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty (spend & Happy drop)!`
           );
         }
         if (uncoveredJanitor.has(room.id)) {
@@ -1098,11 +1100,17 @@ export class GameSim {
             : estPassengers > 0
               ? 1
               : 0;
+        // Uncovered cabins dirty over the sail — forecast mid-voyage dirt spend (~0.625).
+        const cleanEst = isPassengerCabin(room.typeId)
+          ? uncovered.has(room.id)
+            ? cabinDirtSpendMult(50)
+            : cabinDirtSpendMult(90)
+          : 0.9;
         estOnboardSpend +=
           (def.spendPerRoom *
             served *
             avgSpendMult *
-            0.9 *
+            cleanEst *
             sizeSpendMult *
             roomSpendStaffFactor(room.typeId, stInfo) *
             totalSec) /
@@ -3329,7 +3337,9 @@ export class GameSim {
       const stInfo = staffing[room.id];
       const staffMult = stInfo?.multiplier ?? 1;
       if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
-      const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
+      const cleanFactor = isPassengerCabin(room.typeId)
+        ? cabinDirtSpendMult(room.cleanliness)
+        : 0.45 + (room.cleanliness / 100) * 0.55;
       const sizeFit = getCabinSizeFit(room);
       const sizeSpendMult = this.passengers > 0 ? (sizeFit?.spendMult ?? 1) : 1;
       const totalCatCap = categoryCapacity[def.category] ?? 0;
@@ -3546,6 +3556,7 @@ export class GameSim {
     }
 
     const sizeFitHappyDrag = sumCabinSizeHappyDrag(this.rooms, this.passengers);
+    const dirtHappyDrag = sumCabinDirtHappyDrag(this.rooms, this.passengers);
 
     const avgClean = habitableRoomCount > 0 ? cleanSum / habitableRoomCount : 100;
     const pax = Math.max(1, this.passengers);
@@ -3585,7 +3596,8 @@ export class GameSim {
         brokenCount * 12 -
         noisyCabins * 5.5 -
         smellyRooms * 3.5 -
-        sizeFitHappyDrag,
+        sizeFitHappyDrag -
+        dirtHappyDrag,
       5,
       100
     );

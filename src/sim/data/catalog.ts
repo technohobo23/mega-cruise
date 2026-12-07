@@ -187,7 +187,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 1000,
     preferredRole: 'housekeeping',
     description:
-      'Fixed +1 passenger/room ($180 ticket · $207 Ocean View! · ~$180 cabin onboard on a Day Trip). Click later to upgrade in-place → Double → Deluxe Suite.',
+      'Fixed +1 passenger/room ($180 ticket · $207 Ocean View! · ~$180 cabin onboard on a Day Trip). Sails without Housekeeping, but uncovered Singles filthy→spend & Happy drag over ~1 voyage day. Click later to upgrade in-place → Double → Deluxe Suite.',
     chaosHint: 'Upgrades in-place into Double Cabin & Deluxe Suite.',
   },
   staff_cabin: {
@@ -381,7 +381,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'housekeeping',
     description:
-      'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($520 ticket · $598 Ocean View! · ~$520 cabin onboard on a Day Trip).',
+      'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($520 ticket · $598 Ocean View! · ~$520 cabin onboard on a Day Trip). Still sails without HK; filthy Doubles drag spend & Happy.',
     chaosHint: 'Unlocks Upside-Down Pineapple Door drama.',
   },
   buffet: {
@@ -544,7 +544,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'housekeeping',
     description:
-      'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($960 ticket · $1104 Ocean View · ~$960 suite onboard on a Day Trip).',
+      'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($960 ticket · $1104 Ocean View · ~$960 suite onboard on a Day Trip). Filthy suites still cut spend & Happy without HK.',
     chaosHint: 'Unlocks Viral Influencers & Billionaire Live Shark requests.',
   },
   pool: {
@@ -1031,6 +1031,23 @@ export const CABIN_SIZE_PENALTY = {
   undersizeSpendMult: 0.5,
 } as const;
 
+/**
+ * Occupied passenger-cabin dirt penalties (HK coverage → cleanliness swing).
+ * Can sail without Housekeeping; uncovered cabins fall to filthy over one voyage-day
+ * and then drag shared Happy + cabin onboard spend (beyond Health filth).
+ */
+export const CABIN_DIRT_PENALTY = {
+  /** Happy target drag at cleanliness 0 for one occupied passenger cabin (0 at 100). */
+  happyDragAtFilthy: 8,
+  /** Cap ship-wide Happy target drag from dirty cabins. */
+  shipHappyCap: 24,
+  /**
+   * Cabin onboard spend multiplier at cleanliness 0 (1.0 when spotless).
+   * Replaces the shared room cleanFactor for passenger cabins only.
+   */
+  spendAtFilthy: 0.25,
+} as const;
+
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
   { label: string; hireCost: number; wagePerDay: number; requiredTier: ProgressionTier; requiredTech?: TechId; perkSummary: string }
@@ -1047,7 +1064,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 350,
     wagePerDay: 140,
     requiredTier: 1,
-    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} cells by cabin size. Under-covered cabins get dirty!`,
+    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} cells by cabin size. Under-covered cabins get dirty — guests spend less and are less happy!`,
   },
   short_order_cook: {
     label: 'Short Order Cook',
