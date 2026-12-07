@@ -73,8 +73,7 @@ export class DeckLeisure {
   private blocked(snap: SimSnapshot, z: number, swimwear: boolean): Set<string> {
     const blocked = new Set(parkPathBlockers(snap.rooms, !swimwear).get(z));
     if (this.isWalkable) {
-      const width = deckWidth(snap.hullWidth, snap.deckCount, z, snap.vesselClassId);
-      for (let x = 0; x < width; x++) for (let y = 0; y < snap.hullHeight; y++) {
+      for (const { x, y } of this.layout(snap, z).cells.values()) {
         if (!this.isWalkable(x, y, z)) blocked.add(key(x, y));
       }
     }

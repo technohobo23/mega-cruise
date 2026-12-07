@@ -20,7 +20,8 @@ async function seed(page: Page) {
   for (const vessel of ['party_ferry', 'resort_liner', 'mega_leviathan', 'tiamat'] as const) {
     expect(sim.purchaseVessel(vessel).ok).toBe(true);
     if (vessel === 'resort_liner') sim.importSaveData({ ...sim.exportSaveData(), rooms: [cabin,
-      { ...cabin, id: 'pool', code: '3A', typeId: 'swimming_pool', z: 2, x: 10, y: 6, cells: [{ x: 10, y: 6 }] }] });
+      { ...cabin, id: 'pool', code: '3A', typeId: 'swimming_pool', z: 2, x: 10, y: 6, cells: [{ x: 10, y: 6 }] },
+      { ...cabin, id: 'cabana', code: '3B', typeId: 'cabana', z: 2, x: 11, y: 6, cells: [{ x: 11, y: 6 }] }] });
   }
   const walls = [{ x: 15, y: 2, z: 0, edge: 1, style: 'glass' },
     { x: 13, y: 3, z: 0, edge: 1, style: 'window_wall' },
@@ -72,14 +73,16 @@ test('berthed boats retain actual walls, inset windows and outdoor pools while o
     const root = (window as FleetWindow).__exteriorScene!.getObjectByName('berthed-ship-3')!;
     let floorLines = 0;
     root.getObjectByName('ship-floors')!.traverse(object => { if ((object as THREE.Line).isLine) floorLines++; });
-    const teak = (root.getObjectByName('ship-floors')!.children[0].children[0] as THREE.Mesh).material;
+    const teak = (root.getObjectByName('ship-floors')!.children[0].children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
+    // Each ship has its own light-field uniforms while retaining the shared finish texture.
     const sharedTeak = (window as FleetWindow).__exteriorScene!.children.filter(object => object.userData.shipId).every(ship =>
-      (ship.getObjectByName('ship-floors')!.children[0].children[0] as THREE.Mesh).material === teak);
+      ((ship.getObjectByName('ship-floors')!.children[0].children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).map === teak.map);
     return { exteriorOnly: root.userData.exteriorOnly, floorLines, sharedTeak,
+      cabanas: root.getObjectsByProperty('name', 'cabana-tile').length,
       indoorDeck: Boolean(root.getObjectByName('deck-rooms-0')),
       outdoorDeck: Boolean(root.getObjectByName('deck-rooms-2')?.children.length) };
   });
-  expect(stripped).toMatchObject({ exteriorOnly: true, floorLines: 0, indoorDeck: false, outdoorDeck: true, sharedTeak: true });
+  expect(stripped).toMatchObject({ exteriorOnly: true, floorLines: 0, indoorDeck: false, outdoorDeck: true, sharedTeak: true, cabanas: 1 });
   expect(before.walls.length).toBeGreaterThan(0);
   await page.locator('[data-select-ship="ship-3"]').click();
   await page.locator('[data-mm-deck="2"]').click();

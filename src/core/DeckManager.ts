@@ -7,18 +7,30 @@ import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { deckColumnOffsetX, deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
+import { deckSurfaceCells } from '@/systems/DeckSurface';
+import { isBridgeDeckCell } from '@/systems/BridgeLayout';
+import { ShipLight, shipLightKey, validShipLight } from '@/sim/ShipLights';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
-export type WallStyle = 'solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
+export type WallStyle = 'solid' | 'slanted_solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
 export const isWindowWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'untinted_window_wall';
-export function isGlassWall(style: unknown): style is Exclude<WallStyle, 'solid'> {
+export function isGlassWall(style: unknown): style is Exclude<WallStyle, 'solid' | 'slanted_solid'> {
   return style === 'window_wall' || style === 'untinted_window_wall' || style === 'glass' || style === 'slanted_glass' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
 }
-export const isSlantedWall = (style?: WallStyle): boolean => style === 'slanted_glass' || style === 'slanted_tinted_glass';
+export const isSlantedWall = (style?: WallStyle): boolean => style === 'slanted_solid' || style === 'slanted_glass' || style === 'slanted_tinted_glass';
 export const isTintedWall = (style?: WallStyle): boolean => style === 'window_wall' || style === 'tinted_glass' || style === 'slanted_tinted_glass';
-export interface WallSegment { x: number; y: number; edge: WallEdge; style?: WallStyle; bowWindow?: boolean }
+export interface WallSegment { x: number; y: number; edge: WallEdge; style?: WallStyle; bowWindow?: boolean; shape?: 'curved'; curveStyles?: [WallStyle, WallStyle] }
 export interface SavedWallSegment extends WallSegment { z: number }
+export type RailingStyle = 'metal' | 'glass';
+export type RailingTermination = 'regular' | 'sloped';
+export interface RailingSegment { x: number; y: number; edge: WallEdge; style: RailingStyle; termination: RailingTermination }
+export interface SavedRailingSegment extends RailingSegment { z: number }
 type WallPanel = { style: WallStyle; bowWindow?: boolean };
+
+/** A fitted glass join can retain the two adjoining facade finishes. */
+export function curvedWallStyles(wall: WallSegment): [WallStyle, WallStyle] {
+  return wall.curveStyles ?? [wall.style ?? 'solid', wall.style ?? 'solid'];
+}
 
 /** Player stairs placement mode from the Stairs dock popup. */
 export type StairMode = 'single' | 'column';
@@ -63,6 +75,39 @@ export interface DeckFootprint {
 }
 
 export class DeckManager {
+  private lights = new Map<string, ShipLight>();
+
+  getLights(z?: number): ShipLight[] {
+    return [...this.lights.values()].filter(light => z === undefined || light.z === z).map(light => ({ ...light }));
+  }
+
+  canPlaceLight(light: ShipLight): boolean {
+    return validShipLight(light) && light.z >= 0 && light.z < this.getDeckCount()
+      && this.isWalkableCell(light.x, light.y, light.z) && !this.isReservedAccessCell(light.x, light.y, light.z)
+      && !this.hasStair(light.x, light.y, light.z) && !this.hasDeckOpening(light.x, light.y, light.z)
+      && (light.style !== 'wall_light' || this.hasWall(light.x, light.y, light.rotation, light.z));
+  }
+
+  placeLight(light: ShipLight): boolean {
+    if (!this.canPlaceLight(light)) return false;
+    const key = shipLightKey(light), previous = this.lights.get(key);
+    if (previous && previous.color === light.color && previous.intensity === light.intensity) return false;
+    this.lights.set(key, { ...light });
+    this.layoutChanged();
+    return true;
+  }
+
+  removeLight(light: ShipLight): boolean {
+    if (!this.lights.delete(shipLightKey(light))) return false;
+    this.layoutChanged();
+    return true;
+  }
+
+  importLights(lights: unknown = []): void {
+    this.lights.clear();
+    if (Array.isArray(lights)) for (const light of lights) if (validShipLight(light)) this.placeLight(light);
+    this.layoutChanged();
+  }
   private footprint: DeckFootprint;
   /** Per-deck cell maps keyed `"x,y"`. */
   private decks: Map<string, DeckCell>[] = [];
@@ -70,9 +115,12 @@ export class DeckManager {
   private walls: Map<string, WallPanel>[] = [];
   /** Per-deck cabin doors keyed like walls. Block room merge; walkable. */
   private doors: Map<string, true>[] = [];
+  private railings: Map<string, Pick<RailingSegment, 'style' | 'termination'>>[] = [];
   /** Per-deck player stairs keyed `"x,y"`. Walkable corridor seeds; block rooms. */
   private stairs: Map<string, Pick<StairCell, 'graphic' | 'rotation'>>[] = [];
   private deckOpenings: Set<string>[] = [];
+  private deckSurfaceCache = new Map<number, { signature: string; cells: Set<string> }>();
+  private deckCutoutsCache = new Map<number, { revision: number; cells: { x: number; y: number }[]; keys: Set<string> }>();
   private activeDeck = 0;
   private layoutRevision = 0;
   private shipConnectivityCache: {
@@ -116,6 +164,7 @@ export class DeckManager {
       this.decks.push(new Map());
       this.walls.push(new Map());
       this.doors.push(new Map());
+      this.railings.push(new Map());
       this.stairs.push(new Map());
       this.deckOpenings.push(new Set());
     }
@@ -135,6 +184,8 @@ export class DeckManager {
   getHeight(): number {
     return this.footprint.height;
   }
+
+  getVesselClass(): VesselClassId { return this.vesselClassId; }
 
   setVesselClass(id: VesselClassId): void {
     if (id !== this.vesselClassId) { this.vesselClassId = id; this.layoutChanged(); }
@@ -159,16 +210,66 @@ export class DeckManager {
   }
 
   hasDeckOpening(x: number, y: number, z = this.activeDeck): boolean {
-    return this.deckOpenings[z]?.has(`${x},${y}`) ?? false;
+    if (this.deckOpenings[z]?.has(`${x},${y}`)) return true;
+    if (x >= 0 && x < this.getWidth(z) && y >= 0 && y < this.getHeight()) return false;
+    this.getDeckCutouts(z);
+    return this.deckCutoutsCache.get(z)?.keys.has(`${x},${y}`) ?? false;
+  }
+
+  /** Erasable floor includes the exterior apron beyond the construction grid. */
+  isDeckingCell(x: number, y: number, z = this.activeDeck): boolean {
+    if (![x, y, z].every(Number.isInteger) || z < 0 || z >= this.getDeckCount()) return false;
+    if (this.isDeckCell(x, y, z)) return true;
+    return this.deckSurface(z).has(`${x},${y}`);
+  }
+
+  private deckSurface(z: number): Set<string> {
+    const signature = `${this.vesselClassId}/${this.getWidth(z)}/${this.getHeight()}`;
+    let cached = this.deckSurfaceCache.get(z);
+    if (cached?.signature !== signature) {
+      cached = { signature, cells: deckSurfaceCells(this.vesselClassId, this.getWidth(z), this.getHeight(), z) };
+      this.deckSurfaceCache.set(z, cached);
+    }
+    return cached.cells;
+  }
+
+  /** Retract the old apron beside an erased edge tile so the band hugs the new decking. */
+  getDeckCutouts(z = this.activeDeck): { x: number; y: number }[] {
+    if (!this.deckOpenings[z]) return [];
+    const cached = this.deckCutoutsCache.get(z);
+    if (cached?.revision === this.layoutRevision) return cached.cells;
+    const keys = new Set(this.deckOpenings[z]);
+    const width = this.getWidth(z), height = this.getHeight();
+    if (keys.size) for (const key of this.deckSurface(z)) {
+      const [x, y] = key.split(',').map(Number);
+      if (x >= 0 && x < width && y >= 0 && y < height) continue;
+      // The exposed foredeck and Tiamat's large stern terraces are usable floor, not trim.
+      if (x >= width && z === 0 || x < 0 && this.vesselClassId === 'tiamat') continue;
+      const anchorX = clamp(x, 0, width - 1), anchorY = clamp(y, 0, height - 1);
+      if (this.deckOpenings[z].has(`${anchorX},${anchorY}`)
+        && !isBridgeDeckCell(this.vesselClassId, width, height, this.getDeckCount(), x, y, z)) keys.add(key);
+    }
+    const cells = [...keys].map(key => {
+      const [x, y] = key.split(',').map(Number); return { x, y };
+    });
+    this.deckCutoutsCache.set(z, { revision: this.layoutRevision, cells, keys });
+    return cells;
   }
 
   canRemoveDecking(x: number, y: number, z = this.activeDeck): boolean {
-    return this.isBuildableCell(x, y, z) && !this.isStructureCell(x, y, z)
+    return !this.hasDeckOpening(x, y, z) && this.isRemovableDeckCell(x, y, z);
+  }
+
+  private isRemovableDeckCell(x: number, y: number, z: number): boolean {
+    return this.isDeckingCell(x, y, z) && !this.isStructureCell(x, y, z)
+      && !isBridgeDeckCell(this.vesselClassId, this.getWidth(z), this.getHeight(), this.getDeckCount(), x, y, z)
       && !this.isReservedAccessCell(x, y, z) && !this.getCell(x, y, z)?.roomType;
   }
 
   removeDecking(x: number, y: number, z = this.activeDeck): boolean {
     if (!this.canRemoveDecking(x, y, z)) return false;
+    for (const edge of [0, 1, 2, 3] as WallEdge[]) this.removeRailing(x, y, edge, z);
+    for (const [key, light] of this.lights) if (light.x === x && light.y === y && light.z === z) this.lights.delete(key);
     this.deckOpenings[z].add(`${x},${y}`);
     this.decks[z].delete(`${x},${y}`);
     this.layoutChanged();
@@ -176,7 +277,12 @@ export class DeckManager {
   }
 
   restoreDecking(x: number, y: number, z = this.activeDeck): boolean {
-    if (!this.deckOpenings[z]?.delete(`${x},${y}`)) return false;
+    const apron = (x < 0 || x >= this.getWidth(z) || y < 0 || y >= this.getHeight()) && this.hasDeckOpening(x, y, z);
+    let restored = this.deckOpenings[z]?.delete(`${x},${y}`) ?? false;
+    if (apron) {
+      restored = (this.deckOpenings[z]?.delete(`${clamp(x, 0, this.getWidth(z) - 1)},${clamp(y, 0, this.getHeight() - 1)}`) ?? false) || restored;
+    }
+    if (!restored) return false;
     this.layoutChanged();
     return true;
   }
@@ -194,8 +300,11 @@ export class DeckManager {
 
   importDeckOpenings(openings: readonly DeckOpening[] = []): void {
     this.deckOpenings = this.decks.map(() => new Set());
-    for (const cell of openings) this.removeDecking(cell.x, cell.y, cell.z);
     this.layoutChanged();
+    for (const { x, y, z } of openings) if (this.isRemovableDeckCell(x, y, z)) {
+      this.deckOpenings[z].add(`${x},${y}`);
+      this.decks[z].delete(`${x},${y}`);
+    }
   }
 
   isStructureCell(x: number, y: number, z = this.activeDeck): boolean {
@@ -241,6 +350,11 @@ export class DeckManager {
       this.decks = this.decks.map(shift);
       this.walls = this.walls.map(shift);
       this.doors = this.doors.map(shift);
+      this.railings = this.railings.map(shift);
+      this.lights = new Map([...this.lights.values()].map(light => {
+        const shifted = { ...light, x: light.x + STERN_BALCONY_ROWS };
+        return [shipLightKey(shifted), shifted];
+      }));
       this.stairs = this.stairs.map(shift);
       this.deckOpenings = this.deckOpenings.map(cells => new Set([...cells].map(key => {
         const [x, y] = key.split(',').map(Number);
@@ -250,6 +364,7 @@ export class DeckManager {
     this.decks.push(new Map());
     this.walls.push(new Map());
     this.doors.push(new Map());
+    this.railings.push(new Map());
     this.stairs.push(new Map());
     this.deckOpenings.push(new Set());
     return this.decks.length - 1;
@@ -306,9 +421,14 @@ export class DeckManager {
 
   private trimDeckToFootprint(z: number): void {
     const { width, height } = this.getFootprint(z);
+    for (const [key, light] of this.lights) if (light.z === z && (light.x >= width || light.y >= height)) this.lights.delete(key);
+    for (const key of this.railings[z].keys()) {
+      const [x, y] = key.split(',').map(Number);
+      if (x < 0 || y < 0 || x >= width || y >= height) this.railings[z].delete(key);
+    }
     for (const key of this.deckOpenings[z]) {
       const [x, y] = key.split(',').map(Number);
-      if (!this.isDeckCell(x, y, z)) this.deckOpenings[z].delete(key);
+      if (!this.isDeckingCell(x, y, z)) this.deckOpenings[z].delete(key);
     }
     const cells = this.decks[z];
     for (const key of [...cells.keys()]) {
@@ -375,7 +495,17 @@ export class DeckManager {
   /** Solid bulkhead — blocks pathfinding and room merge. */
   hasWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     const map = this.walls[z];
-    return this.allWallKeys(x, y, edge, z).some((k) => map.has(k));
+    if (this.allWallKeys(x, y, edge, z).some((k) => map.has(k))) return true;
+    return this.curveBlocksEdge(x, y, edge, z);
+  }
+
+  private curveBlocksEdge(x: number, y: number, edge: WallEdge, z: number): boolean {
+    const covers = (cx: number, cy: number, side: number) => {
+      const curve = this.getCurvedWall(cx, cy, z);
+      return curve && (side === curve.edge || side === (curve.edge + 3) % 4);
+    };
+    const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][edge];
+    return Boolean(covers(x, y, edge) || covers(x + dx, y + dy, (edge + 2) % 4));
   }
 
   /** Cabin door — blocks room merge/overlap; walkable for passengers & staff. */
@@ -386,7 +516,69 @@ export class DeckManager {
 
   /** Wall or door — room boundary / zone bleed / adjacency merge. */
   hasBarrier(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    return this.hasWall(x, y, edge, z) || this.hasDoor(x, y, edge, z);
+    return this.hasMovementBarrier(x, y, edge, z) || this.hasDoor(x, y, edge, z);
+  }
+
+  /** Guardrails block walking and zoning, but do not enclose rooms or muffle sound. */
+  hasMovementBarrier(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    return this.hasWall(x, y, edge, z) || this.getRailing(x, y, edge, z) !== null;
+  }
+
+  getRailing(x: number, y: number, edge: WallEdge, z = this.activeDeck): RailingSegment | null {
+    for (const key of this.allWallKeys(x, y, edge, z)) {
+      const panel = this.railings[z]?.get(key);
+      if (panel) return { x, y, edge, ...panel };
+    }
+    return null;
+  }
+
+  canPlaceRailing(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    if (![x, y, edge, z].every(Number.isInteger) || edge < 0 || edge > 3 || z < 0 || z >= this.getDeckCount()) return false;
+    const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][edge];
+    return this.isWalkableCell(x, y, z) && !this.isStructureCell(x, y, z)
+      && !this.isReservedAccessCell(x, y, z) && !this.hasStair(x, y, z)
+      && !this.hasStair(x + dx, y + dy, z) && !this.isReservedAccessCell(x + dx, y + dy, z)
+      && !this.hasWall(x, y, edge, z) && !this.hasDoor(x, y, edge, z);
+  }
+
+  addRailing(segment: RailingSegment, z = this.activeDeck): boolean {
+    const { x, y, edge, style, termination } = segment;
+    if (!this.canPlaceRailing(x, y, edge, z)) return false;
+    const previous = this.getRailing(x, y, edge, z);
+    if (previous?.style === style && previous.termination === termination) return false;
+    this.clearEdgeKeys(this.railings[z], x, y, edge, z);
+    this.railings[z].set(this.wallKey(x, y, edge), { style, termination });
+    this.layoutChanged();
+    return true;
+  }
+
+  removeRailing(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
+    if (!this.getRailing(x, y, edge, z)) return false;
+    this.clearEdgeKeys(this.railings[z], x, y, edge, z);
+    this.layoutChanged();
+    return true;
+  }
+
+  getRailings(z = this.activeDeck): RailingSegment[] {
+    return this.collectEdgeSegments(this.railings[z], z).map(segment => ({
+      ...segment, ...this.railings[z].get(this.wallKey(segment.x, segment.y, segment.edge))!,
+    }));
+  }
+
+  exportAllRailings(): SavedRailingSegment[] {
+    return this.railings.flatMap((_, z) => this.getRailings(z).map(segment => ({ ...segment, z })));
+  }
+
+  importRailings(segments: SavedRailingSegment[] = []): void {
+    this.railings.forEach(map => map.clear());
+    this.layoutChanged();
+    if (!Array.isArray(segments)) return;
+    for (const segment of segments) {
+      if (!segment || ![segment.x, segment.y, segment.z, segment.edge].every(Number.isInteger)
+        || segment.style !== 'metal' && segment.style !== 'glass'
+        || segment.termination !== 'regular' && segment.termination !== 'sloped') continue;
+      this.addRailing(segment, segment.z);
+    }
   }
 
   /**
@@ -400,7 +592,7 @@ export class DeckManager {
     for (const cell of cells) {
       for (const [dx, dy, edge] of dirs) {
         if (keys.has(`${cell.x + dx},${cell.y + dy}`)) continue;
-        if (!this.hasBarrier(cell.x, cell.y, edge, z)) return false;
+        if (!this.hasWall(cell.x, cell.y, edge, z) && !this.hasDoor(cell.x, cell.y, edge, z)) return false;
       }
     }
     return true;
@@ -515,13 +707,25 @@ export class DeckManager {
     }
     // Solid wall replaces a door on the same edge.
     this.clearEdgeKeys(this.doors[z], x, y, edge, z);
+    this.clearEdgeKeys(this.railings[z], x, y, edge, z);
     map.set(this.wallKey(x, y, edge), { style: 'solid' });
     return true;
   }
 
   /** Add a panel, or replace an existing wall with the chosen style. */
-  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean): boolean {
+  addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean, shape?: 'curved'): boolean {
     this.assertInBounds(x, y, z);
+    for (const side of shape === 'curved' ? [edge, ((edge + 3) % 4) as WallEdge] : [edge])
+      this.removeRailing(x, y, side, z);
+    if (shape === 'curved') {
+      const previous = this.getCurvedWall(x, y, z);
+      if (previous?.edge === edge && (previous.style ?? 'solid') === style) return false;
+      this.removeCurvedWall(x, y, z);
+      for (const side of [edge, ((edge + 3) % 4) as WallEdge]) this.clearEdgeKeys(this.doors[z], x, y, side, z);
+      this.walls[z].set(`${x},${y},${edge},curved`, { style });
+      this.layoutChanged();
+      return true;
+    }
     if (this.getWallStyle(x, y, edge, z) === style) return false;
     this.layoutChanged();
     const previous = this.allWallKeys(x, y, edge, z).map((key) => this.walls[z].get(key)).find((panel) => panel !== undefined);
@@ -532,12 +736,29 @@ export class DeckManager {
     return true;
   }
 
+  getCurvedWall(x: number, y: number, z = this.activeDeck): WallSegment | null {
+    for (const edge of [0, 1, 2, 3] as WallEdge[]) {
+      const panel = this.walls[z]?.get(`${x},${y},${edge},curved`);
+      if (panel) return { x, y, edge, shape: 'curved', ...(panel.style === 'solid' ? {} : { style: panel.style }) };
+    }
+    return null;
+  }
+
+  removeCurvedWall(x: number, y: number, z = this.activeDeck): boolean {
+    const curve = this.getCurvedWall(x, y, z);
+    if (!curve) return false;
+    this.walls[z].delete(`${x},${y},${curve.edge},curved`);
+    this.layoutChanged();
+    return true;
+  }
+
   /**
    * Single-click door: toggle on this edge. Replaces a solid wall if present.
    * Returns true when a door now exists on the edge.
    */
   toggleDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y, z);
+    if (this.curveBlocksEdge(x, y, edge, z)) return false;
     const corner = deckCorner(this.getWidth(z), this.getHeight(), x, y);
     if (corner && isCornerExteriorEdge(corner, edge)) return false;
     this.layoutChanged();
@@ -549,6 +770,7 @@ export class DeckManager {
     }
     this.clearEdgeKeys(this.walls[z], x, y, edge, z);
     map.set(this.wallKey(x, y, edge), true);
+    this.removeRailing(x, y, edge, z);
     return true;
   }
 
@@ -598,11 +820,16 @@ export class DeckManager {
 
   /** Unique wall segments for the active (or given) deck, deduped by shared edges. */
   getWallSegments(z = this.activeDeck): WallSegment[] {
-    return this.collectEdgeSegments(this.walls[z], z).map((segment) => {
+    const straight = this.collectEdgeSegments(this.walls[z], z).map((segment) => {
       const panel = this.walls[z].get(this.wallKey(segment.x, segment.y, segment.edge))!;
       return { ...segment, ...(panel.style === 'solid' ? {} : { style: panel.style }),
         ...(panel.bowWindow ? { bowWindow: true } : {}) };
     });
+    const curved = [...this.walls[z]].filter(([key]) => key.endsWith(',curved')).map(([key, panel]): WallSegment => {
+      const [x, y, edge] = key.split(',').map(Number);
+      return { x, y, edge: edge as WallEdge, shape: 'curved', ...(panel.style === 'solid' ? {} : { style: panel.style }) };
+    });
+    return [...straight, ...curved];
   }
 
   /** Unique door segments for the active (or given) deck, deduped by shared edges. */
@@ -616,6 +843,7 @@ export class DeckManager {
     const seen = new Set<string>();
     const result: { x: number; y: number; edge: WallEdge }[] = [];
     for (const key of map.keys()) {
+      if (key.endsWith(',curved')) continue;
       const [xs, ys, es] = key.split(',');
       const x = Number(xs);
       const y = Number(ys);
@@ -755,6 +983,7 @@ export class DeckManager {
     if (current?.graphic === graphic && (current.rotation ?? 0) === rotation) return;
     this.layoutChanged();
     this.stairs[z].set(`${x},${y}`, { graphic, ...(rotation ? { rotation } : {}) });
+    for (const edge of [0, 1, 2, 3] as WallEdge[]) this.removeRailing(x, y, edge, z);
   }
 
   /** Rotate connected flights together; placement can supply a facing for a newly joined flight. */
@@ -933,7 +1162,7 @@ export class DeckManager {
         const nx = cur.x + d.dx;
         const ny = cur.y + d.dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        if (this.hasWall(cur.x, cur.y, d.edge, cur.z)) continue;
+        if (this.hasMovementBarrier(cur.x, cur.y, d.edge, cur.z)) continue;
         enqueue(nx, ny, cur.z);
       }
 
@@ -968,7 +1197,7 @@ export class DeckManager {
           const nx = c.x + d.dx;
           const ny = c.y + d.dy;
           if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-          if (this.hasWall(c.x, c.y, d.edge, z)) continue;
+          if (this.hasMovementBarrier(c.x, c.y, d.edge, z)) continue;
           if (reachable.has(`${nx},${ny}`)) {
             connected = true;
             break;
@@ -1093,7 +1322,7 @@ export class DeckManager {
         const nx = cx + d.dx;
         const ny = cy + d.dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isWalkableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
-        if (this.hasWall(cx, cy, d.edge, z)) continue;
+        if (this.hasMovementBarrier(cx, cy, d.edge, z)) continue;
         if (blockedCells?.has(`${nx},${ny}`)) continue;
         const nIdx = ny * width + nx;
         if (visited[nIdx] !== -1) continue;
@@ -1148,10 +1377,12 @@ export class DeckManager {
 
   /** Wipe every wall, door, and stair on every deck (fresh redesign after buying a new vessel). */
   clearAllWallsAndDoors(withBowWindows = false): void {
+    this.lights.clear();
     this.layoutChanged();
     for (let z = 0; z < this.walls.length; z++) {
       this.walls[z].clear();
       this.doors[z].clear();
+      this.railings[z].clear();
       this.stairs[z].clear();
       this.deckOpenings[z].clear();
       if (withBowWindows) this.addBowWindows(z);
@@ -1190,12 +1421,15 @@ export class DeckManager {
     this.decks = [];
     this.walls = [];
     this.doors = [];
+    this.railings = [];
+    this.lights.clear();
     this.stairs = [];
     this.deckOpenings = [];
     for (let i = 0; i < deckCount; i++) {
       this.decks.push(new Map());
       this.walls.push(new Map());
       this.doors.push(new Map());
+      this.railings.push(new Map());
       this.stairs.push(new Map());
       this.deckOpenings.push(new Set());
     }
@@ -1208,8 +1442,8 @@ export class DeckManager {
         w.edge === 1 && x === this.getWidth(w.z) - 1) continue;
       if (w.z >= 0 && w.z < deckCount && x >= 0 && x < this.getWidth(w.z) && w.y >= 0 && w.y < height &&
         this.isWalkableCell(x, w.y, w.z)) {
-        const style = isGlassWall(w.style) ? w.style : 'solid';
-        this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow);
+        const style = isGlassWall(w.style) || w.style === 'slanted_solid' ? w.style : 'solid';
+        this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow, w.shape);
       }
     }
     for (const d of doors) {

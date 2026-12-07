@@ -37,6 +37,7 @@ export type RoomTypeId =
   | 'medbay'
   | 'deluxe_cabin'
   | 'pool'
+  | 'cabana'
   | 'swimming_pool'
   | 'square_pool'
   | 'beach_pool'
@@ -614,6 +615,8 @@ export interface SimSnapshot {
   selectedRoute: string[];
   currentLegIndex: number;
   legProgress: number; // 0..1
+  /** Local solar hour shared by the ship, dock, sky, and water. */
+  timeOfDay: number;
   cruiseDay: number;
   selectedCruiseLength: CruiseLengthId;
   unlockedCruiseLengths: CruiseLengthId[];

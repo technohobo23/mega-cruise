@@ -5,6 +5,11 @@ import { DECK_CLEAR_HEIGHT, SLANTED_WINDOW_RAKE, ThreeAssets } from '@/systems/T
 export interface PanelEnds { left: boolean; right: boolean }
 export const WINDOW_TOP_Y = DECK_CLEAR_HEIGHT;
 export const WINDOW_BASE_Y = 0.04;
+export const WALL_THICKNESS = 0.085;
+export const WALL_BODY_TOP = 0.68;
+export const WALL_CAP_Y = 0.71;
+export const WALL_CAP_HEIGHT = 0.065;
+export const WALL_CAP_THICKNESS = 0.11;
 // Crop the existing slope at the requested height, retaining its original angle.
 export const WINDOW_RAKE = SLANTED_WINDOW_RAKE;
 
@@ -33,11 +38,25 @@ export class WallPanels {
   /** Local +Z faces outside; all glazing stops at the same low parapet height. */
   build(parent: THREE.Group, style: WallStyle, ends: PanelEnds = { left: true, right: true }): void {
     const a = this.assets;
-    if (style === 'solid' || isWindowWall(style)) {
+    if (style === 'solid' || style === 'slanted_solid' || isWindowWall(style)) {
       if (isWindowWall(style)) this.windowWall(parent, isTintedWall(style) ? this.tintedGlass : this.glass);
-      else a.box(parent, 0, 0.34, 0, 1.025, 0.68, 0.085, 0xe7e4d7);
-      a.box(parent, 0, 0.71, 0, 1.045, 0.065, 0.11, 0xd0b47c);
+      else a.box(parent, 0, WALL_BODY_TOP / 2, 0, 1.025, WALL_BODY_TOP, WALL_THICKNESS, 0xe7e4d7);
+      a.box(parent, 0, WALL_CAP_Y, 0, 1.045, WALL_CAP_HEIGHT, WALL_CAP_THICKNESS, 0xd0b47c);
       for (const side of [-1, 1]) a.box(parent, 0, 0.075, side * 0.049, 1.02, 0.1, 0.018, 0x567875);
+      if (style === 'slanted_solid') {
+        // Shear rather than rotate: the top stays level and thickness matches upright walls.
+        for (const object of parent.children) if (object instanceof THREE.Mesh) {
+          const geometry = object.geometry.clone();
+          geometry.applyMatrix4(object.matrix.clone().compose(object.position, object.quaternion, object.scale));
+          const positions = geometry.getAttribute('position');
+          for (let i = 0; i < positions.count; i++) positions.setZ(i,
+            positions.getZ(i) - WINDOW_RAKE * THREE.MathUtils.clamp((positions.getY(i) - WINDOW_BASE_Y) / (WINDOW_TOP_Y - WINDOW_BASE_Y), 0, 1));
+          geometry.computeVertexNormals();
+          object.geometry = geometry;
+          object.userData.ownedGeometry = true;
+          object.position.set(0, 0, 0); object.quaternion.identity(); object.scale.set(1, 1, 1);
+        }
+      }
       return;
     }
     const slanted = isSlantedWall(style);

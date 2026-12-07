@@ -53,6 +53,7 @@ export function beachWaterMaterial(assets: ThreeAssets, waterline?: number): THR
       uSceneColor: { value: null }, uSceneDepth: { value: null },
       uInverseProjection: { value: new THREE.Matrix4() }, uResolution: { value: new THREE.Vector2(1, 1) },
       uSky: { value: null }, uSunDirection: { value: new THREE.Vector3(-8, 24, 12).normalize() },
+      uDaylight: { value: 1 },
     };
     const material = new THREE.ShaderMaterial({
       vertexShader: poolOceanVertexShader, fragmentShader: oceanFragmentShader, uniforms,

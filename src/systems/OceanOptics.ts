@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { HULL_WATERLINE_Y } from '@/systems/ShipHull';
+import { DayNightState, sampleDayNight } from '@/sim/DayNightCycle';
 
 /** Linear HDR scene captures. Water applies exposure and the output transform only once. */
 export class OceanOptics {
@@ -32,24 +33,57 @@ export class OceanOptics {
     this.reflectionPlane = new THREE.Plane(new THREE.Vector3(0,1,0), -waterline - 0.025);
     this.refractionPlane = new THREE.Plane(new THREE.Vector3(0,-1,0), waterline + 0.025);
     // Match the HDR sky's radiance to the exposure used by the existing game scene.
-    this.skyDome.material.fragmentShader = this.skyDome.material.fragmentShader.replace('vec4( texColor, 1.0 )','vec4( texColor * 0.12, 1.0 )');
+    this.skyDome.material.uniforms.uDaylight = { value: 1 };
+    this.skyDome.material.uniforms.uNight = { value: 0 };
+    this.skyDome.material.fragmentShader = `uniform float uDaylight, uNight;\n${this.skyDome.material.fragmentShader}`
+      // Keep the solar disc resolved in the small sky cubemap without washing out water reflections.
+      .replace('clamp( ( cosTheta - sunAngularDiameterCos ) * 50000.0, 0.0, 1.0 )',
+        'smoothstep(0.9998, 0.9999, cosTheta)')
+      .replace('( 760.0 * sundisc ) * min( vSunE * Fex, 80.0 )',
+        '(12.0 * sundisc) * clamp(Fex, vec3(0.08), vec3(1.0))')
+      .replace('gl_FragColor =', `
+        // The full moon follows the opposite side of the same solar orbit.
+        vec3 moonDirection = -vSunDirection;
+        vec3 moonRight = normalize(cross(vec3(0.0, 0.0, 1.0), moonDirection));
+        vec3 moonUp = cross(moonDirection, moonRight);
+        vec2 moonUv = vec2(dot(direction, moonRight), dot(direction, moonUp)) / 0.02;
+        float moonDisc = smoothstep(0.9998, 0.9999, dot(direction, moonDirection));
+        float moonRelief = sqrt(max(0.0, 1.0 - dot(moonUv, moonUv)));
+        float maria = 1.0 - 0.24 * exp(-18.0 * dot(moonUv - vec2(-0.3, 0.2), moonUv - vec2(-0.3, 0.2)))
+          - 0.18 * exp(-28.0 * dot(moonUv - vec2(0.35, -0.25), moonUv - vec2(0.35, -0.25)));
+        vec3 moonColor = vec3(0.65, 0.74, 0.9) * (0.55 + 0.45 * moonRelief) * maria;
+        float moonVisibility = moonDisc * uNight * smoothstep(-0.01, 0.02, direction.y);
+        gl_FragColor =`)
+      .replace('vec4( texColor, 1.0 )', `vec4( mix(mix(
+        mix(vec3(0.012, 0.021, 0.046), vec3(0.002, 0.004, 0.015), max(0.0, direction.y)),
+        texColor * 0.12, uDaylight)
+        + vec3(0.35, 0.4, 0.5) * uNight * smoothstep(0.04, 0.25, direction.y)
+          * step(0.998, fract(sin(dot(floor(direction * 700.0), vec3(127.1, 311.7, 74.7))) * 43758.5453))
+        , moonColor, moonVisibility), 1.0 )`);
     this.skyDome.scale.setScalar(1500);
     this.skyDome.material.uniforms.turbidity.value = 3;
     this.skyDome.material.uniforms.rayleigh.value = 1.4;
     this.skyDome.material.uniforms.mieCoefficient.value = 0.004;
     this.skyDome.material.uniforms.mieDirectionalG.value = 0.8;
     this.skyDome.material.uniforms.sunPosition.value.copy(this.sunDirection);
-    this.skyDome.material.uniforms.showSunDisc.value = 0;
+    this.skyDome.material.uniforms.showSunDisc.value = 1;
     this.skyScene.add(this.skyDome);
     this.reflection.texture.name = 'ocean-planar-reflection';
     this.refraction.texture.name = 'ocean-scene-color';
     this.sky.texture.name = 'ocean-sky';
   }
 
-  updateSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, drydock: boolean): void {
-    const signature = `${drydock}`;
+  updateSky(renderer: THREE.WebGLRenderer, scene: THREE.Scene, drydock: boolean, state: DayNightState): void {
+    this.sunDirection.set(...state.sunDirection);
+    // Refresh the six HDR faces at five-minute solar intervals, rather than every frame.
+    const clockStep = Math.floor(state.hour * 12);
+    const signature = `${drydock}/${clockStep}`;
     if (signature === this.skySignature) return;
     this.skySignature = signature;
+    const skyState = sampleDayNight(clockStep / 12);
+    this.skyDome.material.uniforms.sunPosition.value.set(...skyState.sunDirection);
+    this.skyDome.material.uniforms.uDaylight.value = skyState.daylight;
+    this.skyDome.material.uniforms.uNight.value = skyState.night;
     this.skyDome.material.uniforms.rayleigh.value = drydock ? 2 : 1.4;
     this.cubeCamera.update(renderer,this.skyScene);
     scene.background = this.sky.texture;

@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import { type DeckManager, isSlantedWall, WallSegment } from '@/core/DeckManager';
 import { slantedPanelEnds } from '@/systems/WallPanels';
 import { RAIL_HEIGHT, RAIL_POST_SPACING } from '@/systems/RailingDimensions';
+import { clipDeckSurfaceRail, deckSurfacePolygon } from '@/systems/DeckSurface';
+import type { DeckOutsideBandLayout } from '@/systems/DeckOpenings';
 
 export interface RailGap { minX: number; maxX: number; minZ: number; maxZ: number }
 
 /** Walls replace the adjacent outer rail, including the deck's small side overhang. */
 export function wallRailGaps(walls: readonly WallSegment[]): RailGap[] {
-  const keys = new Set(walls.filter((wall) => isSlantedWall(wall.style)).map((wall) => `${wall.x},${wall.y},${wall.edge}`));
+  const keys = new Set(walls.filter((wall) => wall.shape !== 'curved' && isSlantedWall(wall.style)).map((wall) => `${wall.x},${wall.y},${wall.edge}`));
   return walls.flatMap((wall) => {
+    if (wall.shape === 'curved') return [{ minX: wall.x - 0.5, maxX: wall.x + 0.5,
+      minZ: wall.y - 0.75, maxZ: wall.y + 0.75 }];
     const x = wall.x + (wall.edge === 1 ? 0.5 : wall.edge === 3 ? -0.5 : 0);
     const z = wall.y + (wall.edge === 2 ? 0.5 : wall.edge === 0 ? -0.5 : 0);
     const horizontal = wall.edge === 0 || wall.edge === 2;
@@ -31,10 +35,15 @@ export function wallRailGaps(walls: readonly WallSegment[]): RailGap[] {
 }
 
 /** Guard solid decking beside balcony openings; omit shared cutout edges and existing walls. */
-export function balconyRailSegments(deck: DeckManager, z: number): [THREE.Vector2, THREE.Vector2][] {
-  const gaps = wallRailGaps(deck.getWallSegments(z));
+export function balconyRailSegments(deck: DeckManager, z: number, band?: DeckOutsideBandLayout): [THREE.Vector2, THREE.Vector2][] {
+  const openings = deck.getDeckCutouts(z);
+  if (!openings.length) return [];
+  const gaps = wallRailGaps([...deck.getWallSegments(z), ...deck.getRailings(z).map(({ x, y, edge }) => ({ x, y, edge }))]);
+  const surface = deckSurfacePolygon(deck.getVesselClass(), deck.getWidth(z), deck.getHeight(), z);
   const segments: [THREE.Vector2, THREE.Vector2][] = [];
-  for (const { x, y } of deck.getDeckOpenings(z)) {
+  const exterior = new Set(band?.exteriorCells.map(cell => `${cell.x},${cell.y}`));
+  for (const { x, y } of openings) {
+    if (exterior.has(`${x},${y}`)) continue;
     const edges = [
       { dx: 0, dy: -1, from: [x - 0.5, y - 0.5], to: [x + 0.5, y - 0.5] },
       { dx: 1, dy: 0, from: [x + 0.5, y - 0.5], to: [x + 0.5, y + 0.5] },
@@ -42,11 +51,44 @@ export function balconyRailSegments(deck: DeckManager, z: number): [THREE.Vector
       { dx: -1, dy: 0, from: [x - 0.5, y + 0.5], to: [x - 0.5, y - 0.5] },
     ];
     for (const edge of edges) {
-      if (!deck.isBuildableCell(x + edge.dx, y + edge.dy, z)) continue;
-      segments.push(...visibleRailSegments(new THREE.Vector2(...edge.from), new THREE.Vector2(...edge.to), gaps));
+      if (!deck.isDeckingCell(x + edge.dx, y + edge.dy, z) || deck.hasDeckOpening(x + edge.dx, y + edge.dy, z)) continue;
+      for (const [from, to] of clipDeckSurfaceRail({ x: edge.from[0], y: edge.from[1] }, { x: edge.to[0], y: edge.to[1] }, surface)) {
+        segments.push(...visibleRailSegments(new THREE.Vector2(from.x, from.y), new THREE.Vector2(to.x, to.y), gaps));
+      }
+    }
+  }
+  for (const path of band?.paths ?? []) for (let i = 1; i < path.length; i++) {
+    for (const [from, to] of clipDeckSurfaceRail(path[i - 1], path[i], surface)) {
+      segments.push(...visibleRailSegments(new THREE.Vector2(from.x, from.y), new THREE.Vector2(to.x, to.y), gaps));
     }
   }
   return segments;
+}
+
+/** Order cutout edges into runs so curves use regular post spacing and continuous handrails. */
+export function railSegmentRuns(segments: readonly [THREE.Vector2, THREE.Vector2][]): THREE.CurvePath<THREE.Vector2>[] {
+  const key = (p: THREE.Vector2) => `${Math.round(p.x * 1e6)},${Math.round(p.y * 1e6)}`;
+  const adjacent = new Map<string, number[]>();
+  segments.forEach((edge, i) => edge.forEach(p => {
+    const list = adjacent.get(key(p)) ?? []; list.push(i); adjacent.set(key(p), list);
+  }));
+  const unused = new Set(segments.map((_, i) => i)), runs: THREE.CurvePath<THREE.Vector2>[] = [];
+  while (unused.size) {
+    const first = [...unused].find(i => segments[i].some(p => adjacent.get(key(p))!.length === 1)) ?? unused.values().next().value!;
+    const edge = segments[first];
+    let p = adjacent.get(key(edge[1]))!.length === 1 ? edge[1] : edge[0];
+    const path = new THREE.CurvePath<THREE.Vector2>();
+    for (;;) {
+      const next = adjacent.get(key(p))?.find(i => unused.has(i));
+      if (next === undefined) break;
+      unused.delete(next);
+      const [a, b] = segments[next], to = key(a) === key(p) ? b : a;
+      if (p.distanceToSquared(to) > 1e-12) path.add(new THREE.LineCurve(p, to));
+      p = to;
+    }
+    if (path.curves.length) runs.push(path);
+  }
+  return runs;
 }
 
 /** Subtract exact gate/wall spans rather than dropping whole railing sections. */
@@ -95,17 +137,20 @@ export function connectedRailRuns(path: readonly THREE.Vector2[], gaps: readonly
   return runs;
 }
 
-/** Taper the handrail to deck level over two bays at each open end of a five-or-more-bay run. */
-export function railRunLayout(run: THREE.CurvePath<THREE.Vector2>, keepLevel: (point: THREE.Vector2) => boolean): {
+/** Hull runs taper automatically; placed runs choose upright or deck-level ends, even on short spans. */
+export function railRunLayout(run: THREE.CurvePath<THREE.Vector2>, keepLevel: (point: THREE.Vector2) => boolean,
+  termination: 'auto' | 'regular' | 'sloped' = 'auto'): {
   topRail: THREE.Vector3[]; posts: THREE.Vector3[];
 } {
   const length = run.getLength();
   const sections = Math.max(1, Math.ceil(length / RAIL_POST_SPACING));
   const spacing = length / sections;
+  const taperLength = termination === 'sloped' ? Math.min(spacing * 2, length / 3) : spacing * 2;
   const corners = [0, ...run.getCurveLengths()];
   const closed = run.getPoint(0).distanceToSquared(run.getPoint(1)) < 1e-12;
   const canTaper = (start: boolean): boolean => {
-    if (closed || sections < 5) return false;
+    if (closed || termination === 'regular' || termination === 'auto' && sections < 5) return false;
+    if (termination === 'sloped') return !keepLevel(run.getPoint(start ? 0 : 1));
     const distances = [0, spacing, spacing * 2, ...corners.filter(d => start ? d < spacing * 2 : d > length - spacing * 2)
       .map(d => start ? d : length - d)];
     return distances.every(d => !keepLevel(run.getPoint((start ? d : length - d) / length)));
@@ -114,13 +159,13 @@ export function railRunLayout(run: THREE.CurvePath<THREE.Vector2>, keepLevel: (p
   const pointAt = (distance: number): THREE.Vector3 => {
     distance = THREE.MathUtils.clamp(distance, 0, length);
     const point = run.getPoint(distance / length);
-    const rise = Math.min(1, taperStart ? distance / (spacing * 2) : 1,
-      taperEnd ? (length - distance) / (spacing * 2) : 1);
+    const rise = Math.min(1, taperStart ? distance / taperLength : 1,
+      taperEnd ? (length - distance) / taperLength : 1);
     return new THREE.Vector3(point.x, RAIL_HEIGHT * rise, point.y);
   };
   const distances = [...corners];
-  if (taperStart) distances.push(spacing * 2);
-  if (taperEnd) distances.push(length - spacing * 2);
+  if (taperStart) distances.push(taperLength);
+  if (taperEnd) distances.push(length - taperLength);
   distances.sort((a, b) => a - b);
   return {
     topRail: distances.filter((d, i) => i === 0 || d - distances[i - 1] > 1e-8).map(pointAt),

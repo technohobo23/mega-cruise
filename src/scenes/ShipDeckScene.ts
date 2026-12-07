@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomType } from '@/config/rooms';
-import { DeckManager, DeckOpening, GridRect, SavedWallSegment, StairCell, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
+import { DeckManager, DeckOpening, GridRect, SavedWallSegment, StairCell, StairMode, WallEdge, WallStyle, type WallSegment } from '@/core/DeckManager';
+import type { RailingSegment, RailingStyle, RailingTermination, SavedRailingSegment } from '@/core/DeckManager';
+import { deckCorner } from '@/sim/DeckCorners';
 import { evaluateStairPlacement } from '@/core/StairPlacement';
 import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
@@ -20,11 +22,14 @@ import { createFleetDrydockLayout } from '@/systems/DrydockLayout';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
+import type { ShipLight, ShipLightOptions } from '@/sim/ShipLights';
 
 const SAVE_STORAGE_KEY = 'mega_cruise_save_v2';
 
 interface ShipLayout {
+  lights?: ShipLight[];
   walls: SavedWallSegment[];
+  railings?: SavedRailingSegment[];
   doors: ReturnType<DeckManager['exportAllDoors']>;
   stairs: ReturnType<DeckManager['exportAllStairs']>;
   deckOpenings?: DeckOpening[];
@@ -47,13 +52,19 @@ export class ShipDeckScene {
   private resetting = false;
   private hoveredCell: { x: number; y: number } | null = null;
   private hoverPointer: PointerEvent | null = null;
-  private hoveredEdge: { x: number; y: number; edge: WallEdge } | null = null;
+  private hoveredEdge: WallSegment | null = null;
   private selectedCell: { x: number; y: number } | null = null;
   private toolMode: HudToolMode = 'select';
+  private lightOptions: ShipLightOptions = { style: 'neon_strip', color: '#00e5ff', intensity: 1 };
+  private lightRotation: PlacementRotation = 0;
   private buildRoomType: RoomTypeId = 'bunk';
   private stairMode: StairMode = 'single';
   private stairRotation: PlacementRotation = 0;
   private wallStyle: WallStyle = 'solid';
+  private wallShape: 'curved' | undefined;
+  private railingStyle: RailingStyle = 'metal';
+  private railingTermination: RailingTermination = 'regular';
+  private wallCurveRotation: WallEdge = 0;
   private placementRotation: PlacementRotation = 0;
   private zoneTurns = 0;
   private zoneDragStart: { x: number; y: number } | null = null;
@@ -69,7 +80,7 @@ export class ShipDeckScene {
     width: number;
     height: number;
     rooms: { typeId: RoomTypeId; rotation: PlacementRotation; cells: { dx: number; dy: number; rotation?: PlacementRotation }[] }[];
-    walls: { dx: number; dy: number; edge: WallEdge; style?: WallStyle }[];
+    walls: { dx: number; dy: number; edge: WallEdge; style?: WallStyle; shape?: 'curved' }[];
     doors: { dx: number; dy: number; edge: WallEdge }[];
   } | null = null;
   /** Active drag box while the Copy tool is highlighting zones. */
@@ -91,9 +102,9 @@ export class ShipDeckScene {
     this.renderer = new ShipRenderer(scene, assets);
     this.agents = new ShipAgents(scene, assets);
     this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
-    this.agents.setWallQuery((x, y, edge, z) => this.deckManager.hasWall(x, y, edge, z));
+    this.agents.setWallQuery((x, y, edge, z) => this.deckManager.hasMovementBarrier(x, y, edge, z));
     this.agents.setShowStageQuery(room => this.renderer.getShowStage(room.id));
-    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isWalkableCell(x, y, z));
+    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isDeckingCell(x, y, z) && !this.deckManager.hasDeckOpening(x, y, z));
     this.ocean = new OceanRenderer(scene, assets);
     // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
@@ -102,12 +113,14 @@ export class ShipDeckScene {
         // Restore live data exactly; save import also applies legacy layout migrations.
         this.deckManager.clearAllWallsAndDoors();
         for (const wall of layout.walls)
-          this.deckManager.addWall(wall.x, wall.y, wall.edge, wall.z, wall.style, wall.bowWindow);
+          this.deckManager.addWall(wall.x, wall.y, wall.edge, wall.z, wall.style, wall.bowWindow, wall.shape);
         for (const door of layout.doors)
           this.deckManager.toggleDoor(door.x, door.y, door.edge, door.z);
         for (const stair of layout.stairs)
           this.deckManager.setStair(stair.x, stair.y, stair.graphic, stair.z, stair.rotation);
         this.deckManager.importDeckOpenings(layout.deckOpenings);
+        this.deckManager.importRailings(layout.railings);
+        this.deckManager.importLights(layout.lights);
         this.deckManager.setActiveDeck(layout.activeDeck);
         this.agents.resetAgents();
         this.clearSelectionHover();
@@ -131,6 +144,7 @@ export class ShipDeckScene {
       },
       onRoomsChanged: () => {
         this.redrawRooms();
+        this.redrawSelection();
         this.redrawOverlay();
       },
       hasInteriorWallInRect: (x0, y0, x1, y1, z) =>
@@ -159,6 +173,8 @@ export class ShipDeckScene {
           this.deckManager.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount,
             layout.walls, layout.doors, layout.stairs);
           this.deckManager.importDeckOpenings(layout.deckOpenings);
+          this.deckManager.importRailings(layout.railings);
+          this.deckManager.importLights(layout.lights);
           this.deckManager.setActiveDeck(layout.activeDeck);
         } else if (ship.vesselClassId === 'tiamat') {
           this.deckManager.setActiveDeck(ship.deckCount - 1);
@@ -201,13 +217,16 @@ export class ShipDeckScene {
       onDeckUp: () => this.stepDeck(1),
       onDeckDown: () => this.stepDeck(-1),
       onSelectDeck: (z) => this.selectDeck(z),
-      onSelectTool: (mode, roomType, stairMode, wallStyle) => {
+      onSelectTool: (mode, roomType, stairMode, wallStyle, wallShape, railing, light) => {
         if (mode !== this.toolMode || roomType && roomType !== this.buildRoomType) this.placementRotation = 0;
         this.zoneDragStart = this.zoneDragEnd = null;
         this.toolMode = mode;
         if (roomType) this.buildRoomType = roomType;
         if (stairMode) this.stairMode = stairMode;
         if (wallStyle) this.wallStyle = wallStyle;
+        if (mode === 'wall') this.wallShape = wallShape;
+        if (railing) { this.railingStyle = railing.style; this.railingTermination = railing.termination; }
+        if (light) this.lightOptions = { ...light };
         this.cancelWallPlacement();
         this.cancelDemolishDrag();
         if (mode !== 'copy') {
@@ -301,11 +320,13 @@ export class ShipDeckScene {
       this.redrawHover();
     }
     this.lighting.update(dt, snap, this.shipOffsetX, this.shipOffsetZ);
+    this.renderer.updateLighting(snap.timeOfDay);
+    this.inactiveRenderers.forEach(renderer => renderer.updateLighting(snap.timeOfDay));
     const blocked = parkPathBlockers(snap.rooms);
     const dressedBlocked = parkPathBlockers(snap.rooms, true);
     this.agents.update(dt, snap, this.deckManager.getActiveDeck(), this.deckManager.getWidth(), this.deckManager.getHeight(),
       (sx, sy, tx, ty, z, swimwear) => this.deckManager.findTilePath(sx, sy, tx, ty, z, (swimwear ? blocked : dressedBlocked).get(z)));
-    this.ocean.update(dt, snap, this.deckManager.getWidth(0), this.deckManager.getHeight());
+    this.ocean.update(dt, snap, this.deckManager.getWidth(0), this.deckManager.getHeight(), this.lighting.state);
     this.roomRedrawAccum += dt;
     if (this.roomRedrawAccum >= 0.25) {
       this.roomRedrawAccum = 0;
@@ -514,6 +535,12 @@ export class ShipDeckScene {
       this.sim.notifyLayoutChanged();
       this.redraw();
       this.hud.showToast(`Stairs: ${rotation * 90}° · R to rotate`, 'ok');
+    } else if (this.toolMode === 'wall' && this.wallShape === 'curved') {
+      this.wallCurveRotation = ((this.wallCurveRotation + 1) % 4) as WallEdge;
+      this.hud.showToast(`Curved wall: ${this.wallCurveRotation * 90}° · R to rotate`, 'ok');
+    } else if (this.toolMode === 'light') {
+      this.lightRotation = ((this.lightRotation + 1) % 4) as PlacementRotation;
+      this.hud.showToast(`Light: ${this.lightRotation * 90}° · R to rotate`, 'ok');
     } else if (this.toolMode === 'stairs') {
       this.stairRotation = ((this.stairRotation + 1) % 4) as PlacementRotation;
       this.hud.showToast(`Stairs: ${this.stairRotation * 90}° · R to rotate`, 'ok');
@@ -533,7 +560,7 @@ export class ShipDeckScene {
             ...(cell.rotation === undefined ? {} : { rotation: ((cell.rotation + 1) % 4) as PlacementRotation }),
           })),
         })),
-        walls: clip.walls.map((wall) => ({ ...rotateCell(wall), edge: ((wall.edge + 1) % 4) as WallEdge, ...(wall.style ? { style: wall.style } : {}) })),
+        walls: clip.walls.map((wall) => ({ ...rotateCell(wall), edge: ((wall.edge + 1) % 4) as WallEdge, ...(wall.style ? { style: wall.style } : {}), ...(wall.shape ? { shape: wall.shape } : {}) })),
         doors: clip.doors.map((door) => ({ ...rotateCell(door), edge: ((door.edge + 1) % 4) as WallEdge })),
       };
       this.hud.showToast(`Rotated copied rooms · ${this.clipboard.width}×${this.clipboard.height} · R to rotate`, 'ok');
@@ -558,6 +585,8 @@ export class ShipDeckScene {
         const payload = {
           sim: this.sim.exportSaveData(),
           walls: this.deckManager.exportAllWalls(),
+          railings: this.deckManager.exportAllRailings(),
+          lights: this.deckManager.getLights(),
           doors: this.deckManager.exportAllDoors(),
           stairs: this.deckManager.exportAllStairs(),
           deckOpenings: this.deckManager.exportDeckOpenings(),
@@ -578,6 +607,8 @@ export class ShipDeckScene {
       const parsed = JSON.parse(raw) as {
         sim?: Record<string, unknown>;
         walls?: SavedWallSegment[];
+        railings?: SavedRailingSegment[];
+        lights?: ShipLight[];
         doors?: { x: number; y: number; edge: WallEdge; z: number }[];
         stairs?: StairCell[];
         deckOpenings?: DeckOpening[];
@@ -596,6 +627,8 @@ export class ShipDeckScene {
       const previousTiamatSternVersion = Number(parsed.sim.tiamatSternVersion ?? 0);
       this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows, previousTiamatSternVersion, previousSternVersion);
       this.deckManager.importDeckOpenings(parsed.deckOpenings);
+      this.deckManager.importRailings(parsed.railings);
+      this.deckManager.importLights(parsed.lights);
       this.sim.importSaveData(parsed.sim);
       const loaded = this.sim.getSnapshot();
       if (w !== loaded.hullWidth || h !== loaded.hullHeight) {
@@ -618,8 +651,12 @@ export class ShipDeckScene {
         const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
         deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows, previousTiamatSternVersion, previousSternVersion);
         deck.importDeckOpenings(layout.deckOpenings);
+        deck.importRailings(layout.railings);
+        deck.importLights(layout.lights);
         deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
         layout.walls = deck.exportAllWalls();
+        layout.railings = deck.exportAllRailings();
+        layout.lights = deck.getLights();
         layout.doors = deck.exportAllDoors();
         layout.stairs = deck.exportAllStairs();
         layout.deckOpenings = deck.exportDeckOpenings();
@@ -675,6 +712,8 @@ export class ShipDeckScene {
 
   private captureLayout(): ShipLayout {
     return { walls: this.deckManager.exportAllWalls(), doors: this.deckManager.exportAllDoors(),
+      railings: this.deckManager.exportAllRailings(),
+      lights: this.deckManager.getLights(),
       stairs: this.deckManager.exportAllStairs(), deckOpenings: this.deckManager.exportDeckOpenings(),
       activeDeck: this.deckManager.getActiveDeck() };
   }
@@ -712,6 +751,7 @@ export class ShipDeckScene {
     this.renderer.redrawRooms(this.deckManager, snap);
     // Walls/doors gate enclosure — refresh ceilings whenever room meshes rebuild.
     this.renderer.redrawCeilings(this.deckManager, snap);
+    this.renderer.refreshLighting(this.deckManager, snap.rooms);
     this.refreshRoomLabelFocus();
   }
 
@@ -739,13 +779,32 @@ export class ShipDeckScene {
   }
 
   private redrawHover(): void {
+    if (this.toolMode === 'light' && this.sim.getSnapshot().phase === 'drydock') {
+      const light = this.lightAtPointer();
+      if (light) this.renderer.highlightLight(light, !this.deckManager.canPlaceLight(light));
+      else this.renderer.highlight([]);
+      return;
+    }
     if (this.toolMode !== 'stairs' || !this.hoveredCell) this.hud?.setStairPlacementHint(null);
     if (this.toolMode === 'select') this.refreshRoomLabelFocus();
     if (this.sim.getSnapshot().phase !== 'drydock' && this.toolMode !== 'select') {
       this.renderer.highlight([]);
       return;
     }
+    if (this.toolMode === 'railing') {
+      const edges = this.getWallPreviewSegments();
+      const segments = edges.length ? edges : this.hoveredEdge ? [this.hoveredEdge] : [];
+      const invalid = segments.some(s => !this.deckManager.canPlaceRailing(s.x, s.y, s.edge));
+      this.renderer.highlightRailings(segments.map(({ x, y, edge }) => ({ x, y, edge,
+        style: this.railingStyle, termination: this.railingTermination })), invalid);
+      return;
+    }
     if (this.toolMode === 'wall' || this.toolMode === 'door') {
+      if (this.toolMode === 'wall' && this.wallShape === 'curved') {
+        const curve = this.getCurvePlacement();
+        this.renderer.highlight([], curve ? [curve] : []);
+        return;
+      }
       const segments = this.toolMode === 'wall' ? this.getWallPreviewSegments() : [];
       const edges = segments.length ? segments : this.hoveredEdge ? [this.hoveredEdge] : [];
       this.renderer.highlight([], edges.map((edge) => ({ ...edge, style: this.wallStyle })), this.toolMode === 'door');
@@ -753,9 +812,14 @@ export class ShipDeckScene {
     }
     // Clear tool: ghost the targeted wall/door section (esp. shared walls between adjacent rooms).
     if (this.toolMode === 'demolish') {
+      const light = this.demolishLightAtPointer();
+      if (light) { this.renderer.highlightLight(light, true); return; }
+      const railing = this.hoveredEdge && this.deckManager.getRailing(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+      if (railing) { this.renderer.highlightRailings([railing], true); return; }
       const cells: HighlightCell[] = [];
       const walls = this.hoveredEdge ? [{ ...this.hoveredEdge,
-        style: this.deckManager.getWallStyle(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge) ?? 'solid' }] : [];
+        style: this.hoveredEdge.shape === 'curved' ? this.hoveredEdge.style
+          : this.deckManager.getWallStyle(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge) ?? 'solid' }] : [];
       if (!this.hoveredEdge && this.hoveredCell) {
         cells.push({ ...this.hoveredCell,
           color: this.deckManager.hasDeckOpening(this.hoveredCell.x, this.hoveredCell.y) ? 0x6bcf8e : 0xf27765 });
@@ -789,7 +853,7 @@ export class ShipDeckScene {
         if (skipAccess) continue;
         cells.push({ ...cell, color: invalid ? 0xe57373 : 0x6bcf8e });
       }
-      const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge; style?: WallStyle }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge, style: edge.style });
+      const edgeAtAnchor = (edge: { dx: number; dy: number; edge: WallEdge; style?: WallStyle; shape?: 'curved' }) => ({ x: anchor.x + edge.dx, y: anchor.y + edge.dy, edge: edge.edge, style: edge.style, shape: edge.shape });
       this.renderer.highlight(cells, clip.walls.map(edgeAtAnchor), false, invalid ? [] : placements, clip.doors.map(edgeAtAnchor));
       return;
     }
@@ -927,7 +991,7 @@ export class ShipDeckScene {
       this.wallPreviewEnd.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y) && !this.deckManager.isCornerCell(c.x, c.y)
+    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y)
       && !this.deckManager.isStructureCell(c.x, c.y));
   }
 
@@ -953,8 +1017,38 @@ export class ShipDeckScene {
 
     this.updateHover(pointer);
 
+    if (this.toolMode === 'light') {
+      if (this.sim.getSnapshot().phase !== 'drydock') return;
+      const light = this.lightAtPointer();
+      if (!light) return;
+      if (!pointer.event.shiftKey && !this.deckManager.canPlaceLight(light)) {
+        this.hud.showToast(light.style === 'wall_light' ? 'Wall lights need a bulkhead on the chosen edge. R rotates the mount.' : 'Keep stairs, openings and the Gangway clear.', 'err');
+        return;
+      }
+      let changed = false;
+      this.sim.withBuildAction(() => {
+        changed = pointer.event.shiftKey ? this.deckManager.removeLight(light) : this.deckManager.placeLight(light);
+        if (changed) this.sim.notifyLayoutChanged();
+      });
+      if (changed) { this.redraw(); this.scheduleSave(); soundFx.playBuild(); }
+      this.redrawHover();
+      return;
+    }
+
+    if (this.toolMode === 'railing') {
+      this.handleRailingClick(pointer.event.shiftKey);
+      return;
+    }
     if (this.toolMode === 'wall') {
       const shiftHeld = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
+      const curve = this.hoveredCell && this.deckManager.getCurvedWall(this.hoveredCell.x, this.hoveredCell.y);
+      if (shiftHeld && curve && (this.wallShape === 'curved' || this.hoveredEdge?.shape === 'curved')) {
+        this.sim.withBuildAction(() => this.deckManager.removeCurvedWall(curve.x, curve.y));
+        this.cancelWallPlacement();
+        this.sim.notifyLayoutChanged(); this.redraw(); this.redrawHover();
+        soundFx.playDemolish();
+        return;
+      }
       if (shiftHeld && this.hoveredEdge && this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
         const edge = this.hoveredEdge;
         this.sim.withBuildAction(() => this.deckManager.toggleWall(edge.x, edge.y, edge.edge));
@@ -1155,14 +1249,34 @@ export class ShipDeckScene {
     const z = this.deckManager.getActiveDeck();
     let changed = false;
 
+    // Fixtures are removed first, leaving the room or wall beneath them intact.
+    if (this.hoveredCell) {
+      const light = this.demolishLightAtPointer();
+      if (light) {
+        const key = `light:${light.x},${light.y},${z}`;
+        if (this.demolishedWallKeys.has(key)) return;
+        this.demolishedWallKeys.add(key);
+        this.deckManager.removeLight(light);
+        this.sim.notifyLayoutChanged(); this.redraw(); this.scheduleSave(); this.redrawHover();
+        return;
+      }
+      if (this.demolishedWallKeys.has(`light:${this.hoveredCell.x},${this.hoveredCell.y},${z}`)) return;
+    }
+
     // Prefer the ghost-targeted wall/door so shared edges between adjacent rooms clear cleanly.
     if (this.hoveredEdge) {
       const wk = `${this.hoveredEdge.x},${this.hoveredEdge.y},${this.hoveredEdge.edge},${z}`;
       if (!this.demolishedWallKeys.has(wk)) {
-        if (this.deckManager.hasDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
+        if (this.deckManager.removeRailing(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
+          this.demolishedWallKeys.add(wk);
+          changed = true;
+        } else if (this.deckManager.hasDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
           this.deckManager.removeDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
           this.demolishedWallKeys.add(wk);
           changed = true;
+        } else if (this.hoveredEdge.shape === 'curved') {
+          changed = this.deckManager.removeCurvedWall(this.hoveredEdge.x, this.hoveredEdge.y, z);
+          if (changed) this.demolishedWallKeys.add(wk);
         } else if (this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
           this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
           this.demolishedWallKeys.add(wk);
@@ -1366,7 +1480,7 @@ export class ShipDeckScene {
       walls: this.deckManager
         .getWallSegments(z)
         .filter((s) => inBox(s.x, s.y))
-        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge, ...(s.style ? { style: s.style } : {}) })),
+        .map((s) => ({ dx: s.x - minX, dy: s.y - minY, edge: s.edge, ...(s.style ? { style: s.style } : {}), ...(s.shape ? { shape: s.shape } : {}) })),
       doors: this.deckManager
         .getDoorSegments(z)
         .filter((s) => inBox(s.x, s.y))
@@ -1497,7 +1611,7 @@ export class ShipDeckScene {
       const x = anchor.x + w.dx;
       const y = anchor.y + w.dy;
       if (x < 0 || y < 0 || x >= width || y >= height) continue;
-      this.deckManager.addWall(x, y, w.edge, z, w.style);
+      this.deckManager.addWall(x, y, w.edge, z, w.style, undefined, w.shape);
     }
     for (const d of clip.doors) {
       const x = anchor.x + d.dx;
@@ -1523,11 +1637,56 @@ export class ShipDeckScene {
     );
   }
 
+  private handleRailingClick(remove: boolean): void {
+    if (!this.hoveredEdge || this.sim.getSnapshot().phase !== 'drydock') return;
+    const edge = this.hoveredEdge;
+    if (remove) {
+      this.sim.withBuildAction(() => this.deckManager.removeRailing(edge.x, edge.y, edge.edge));
+      this.cancelWallPlacement();
+    } else if (!this.wallStart) {
+      this.wallStart = { ...edge };
+      this.wallPreviewEnd = { x: edge.x, y: edge.y };
+      this.redrawHover();
+      return;
+    } else {
+      const segments: RailingSegment[] = this.getWallPreviewSegments().map(segment => ({ ...segment,
+        style: this.railingStyle, termination: this.railingTermination }));
+      if (!segments.length || segments.some(s => !this.deckManager.canPlaceRailing(s.x, s.y, s.edge))) {
+        this.hud.showToast('Railings need clear deck edges. Keep walls, doors, stairs and the Gangway clear.', 'err');
+        this.cancelWallPlacement();
+        return;
+      }
+      this.sim.withBuildAction(() => {
+        const previous = segments.length === 1 && this.deckManager.getRailing(segments[0].x, segments[0].y, segments[0].edge);
+        if (previous && previous.style === this.railingStyle && previous.termination === this.railingTermination)
+          this.deckManager.removeRailing(previous.x, previous.y, previous.edge);
+        else for (const segment of segments) this.deckManager.addRailing(segment);
+      });
+      this.cancelWallPlacement();
+    }
+    this.agents.resetAgents();
+    this.sim.notifyLayoutChanged();
+    this.redraw();
+    this.redrawHover();
+    soundFx.playWall();
+  }
+
   private handleWallClick(): void {
     return this.sim.withBuildAction(() => this.handleWallClickInternal());
   }
 
   private handleWallClickInternal(): void {
+    if (this.wallShape === 'curved') {
+      const curve = this.getCurvePlacement();
+      if (!curve) return;
+      const existing = this.deckManager.getCurvedWall(curve.x, curve.y);
+      if (existing?.edge === curve.edge && (existing.style ?? 'solid') === this.wallStyle)
+        this.deckManager.removeCurvedWall(curve.x, curve.y);
+      else this.deckManager.addWall(curve.x, curve.y, curve.edge, this.deckManager.getActiveDeck(), this.wallStyle, undefined, 'curved');
+      this.sim.notifyLayoutChanged(); this.redraw(); this.redrawHover();
+      soundFx.playWall();
+      return;
+    }
     if (!this.wallStart) {
       if (!this.hoveredEdge) return;
       this.wallStart = { ...this.hoveredEdge };
@@ -1545,7 +1704,7 @@ export class ShipDeckScene {
       end.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y) && !this.deckManager.isCornerCell(c.x, c.y)
+    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y)
       && !this.deckManager.isStructureCell(c.x, c.y));
     if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
@@ -1572,6 +1731,25 @@ export class ShipDeckScene {
     this.redrawHover();
   }
 
+  private lightAtPointer(): ShipLight | null {
+    return this.hoveredCell ? { ...this.hoveredCell, z: this.deckManager.getActiveDeck(),
+      ...this.lightOptions, rotation: this.lightRotation } : null;
+  }
+
+  private demolishLightAtPointer(): ShipLight | undefined {
+    const cell = this.hoveredCell;
+    return cell ? this.deckManager.getLights(this.deckManager.getActiveDeck()).find(light => light.x === cell.x && light.y === cell.y
+      && (!this.hoveredEdge || light.rotation === this.hoveredEdge.edge || light.style === 'deck_lamp')) : undefined;
+  }
+
+  private getCurvePlacement(): WallSegment | null {
+    const cell = this.hoveredCell;
+    if (!cell || this.deckManager.hasStair(cell.x, cell.y) || this.deckManager.isReservedAccessCell(cell.x, cell.y)) return null;
+    const corner = deckCorner(this.deckManager.getWidth(), this.deckManager.getHeight(), cell.x, cell.y);
+    const edge: WallEdge = corner ? corner.inwardY > 0 ? corner.inwardX > 0 ? 0 : 1 : corner.inwardX > 0 ? 3 : 2 : this.wallCurveRotation;
+    return { ...cell, edge, style: this.wallStyle, shape: 'curved' };
+  }
+
 
   private updateHover(pointer: GridPointer): void {
     const elevation = deckElevation(this.deckManager.getActiveDeck());
@@ -1582,34 +1760,39 @@ export class ShipDeckScene {
       : null;
     let cell = furniture ?? GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
-    const edgeTool = this.toolMode === 'wall' || this.toolMode === 'door' || this.toolMode === 'demolish';
+    const edgeTool = this.toolMode === 'wall' || this.toolMode === 'railing' || this.toolMode === 'door' || this.toolMode === 'demolish';
     const endOffset = deckEdgeRemainder(this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
     const worldPoint = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation);
     const localPoint = worldPoint?.clone();
     if (localPoint) { localPoint.x -= originX; localPoint.z -= this.shipOffsetZ; }
-    const perimeter = edgeTool && endOffset && localPoint
+    const deckingTool = this.toolMode === 'balcony' || this.toolMode === 'demolish';
+    if (deckingTool && localPoint) cell = { x: Math.floor(localPoint.x + 0.5), y: Math.floor(localPoint.z + 0.5) };
+    const perimeter = edgeTool && (endOffset || this.toolMode === 'railing' || this.toolMode === 'demolish') && localPoint
       ? GridInteraction.perimeterEdge(localPoint, this.deckManager.getWidth(), this.deckManager.getHeight(), endOffset) : null;
     if (perimeter) cell = { x: perimeter.x, y: perimeter.y };
-    if (!cell || !(this.toolMode === 'balcony' || this.toolMode === 'demolish' ? this.deckManager.isDeckCell(cell.x, cell.y)
+    if (!cell || !(deckingTool ? this.deckManager.isDeckingCell(cell.x, cell.y)
       : this.deckManager.isWalkableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }
-    let nextEdge: { x: number; y: number; edge: WallEdge } | null = null;
+    let nextEdge: WallSegment | null = null;
     if (edgeTool && localPoint) {
       const nearest = perimeter ?? GridInteraction.nearestEdge(cell, localPoint);
-      const hasWall = this.deckManager.hasWall(cell.x, cell.y, nearest.edge) || this.deckManager.hasDoor(cell.x, cell.y, nearest.edge);
+      const hasWall = this.deckManager.hasBarrier(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
       // Clear tool: allow wall targeting near shared edges between adjacent rooms (looser than 0.2).
       if (this.toolMode !== 'demolish' || (hasWall && (!hasRoom || nearest.distance < 0.32))) {
         nextEdge = { ...cell, edge: nearest.edge };
       }
+      const curve = this.deckManager.getCurvedWall(cell.x, cell.y);
+      if (curve && this.toolMode === 'demolish') nextEdge = curve;
     }
     const changed = !this.hoveredCell || this.hoveredCell.x !== cell.x || this.hoveredCell.y !== cell.y ||
-      this.hoveredEdge?.edge !== nextEdge?.edge || this.hoveredEdge?.x !== nextEdge?.x || this.hoveredEdge?.y !== nextEdge?.y;
+      this.hoveredEdge?.edge !== nextEdge?.edge || this.hoveredEdge?.x !== nextEdge?.x || this.hoveredEdge?.y !== nextEdge?.y
+      || this.hoveredEdge?.shape !== nextEdge?.shape;
     this.hoveredCell = cell;
     this.hoveredEdge = nextEdge;
-    if (this.toolMode === 'wall' && this.wallStart) this.wallPreviewEnd = { ...cell };
+    if ((this.toolMode === 'wall' || this.toolMode === 'railing') && this.wallStart) this.wallPreviewEnd = { ...cell };
     if (changed) this.redrawHover();
   }
 

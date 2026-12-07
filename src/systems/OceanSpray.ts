@@ -12,7 +12,7 @@ export class OceanSpray {
     for (let i=0; i<seeds.length; i++) seeds[i] = ((Math.sin(i*127.1+311.7)*43758.5453)%1+1)%1;
     geometry.setAttribute('aSeed',new THREE.Float32BufferAttribute(seeds,4));
     this.material = new THREE.ShaderMaterial({
-      uniforms: { uTime:{value:0}, uStrength:{value:0}, uSize:{value:new THREE.Vector2(10,6)}, uBow:{value:7.4}, uHeight:{value:1000}, uSternX:{value:-1.85} },
+      uniforms: { uTime:{value:0}, uStrength:{value:0}, uDaylight:{value:1}, uSize:{value:new THREE.Vector2(10,6)}, uBow:{value:7.4}, uHeight:{value:1000}, uSternX:{value:-1.85} },
       vertexShader: `
         attribute vec4 aSeed;
         uniform float uTime, uStrength, uBow, uHeight, uSternX;
@@ -33,9 +33,10 @@ export class OceanSpray {
         }`,
       fragmentShader: `
         varying float vAlpha;
+        uniform float uDaylight;
         void main() {
           float radius = length(gl_PointCoord-0.5)*2.0;
-          gl_FragColor = vec4(0.72,0.9,0.92,vAlpha*(1.0-smoothstep(0.15,1.0,radius)));
+          gl_FragColor = vec4(vec3(0.72,0.9,0.92)*mix(0.12,1.0,uDaylight),vAlpha*(1.0-smoothstep(0.15,1.0,radius)));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -44,10 +45,11 @@ export class OceanSpray {
     this.root = new THREE.Points(geometry,this.material);
     this.root.name = 'ocean-hull-spray'; this.root.frustumCulled = false;
   }
-  update(time:number, strength:number, width:number, height:number, bow:number, bufferHeight:number, sternX = -1.85):void {
+  update(time:number, strength:number, width:number, height:number, bow:number, bufferHeight:number, sternX = -1.85, daylight = 1):void {
     const u = this.material.uniforms;
     u.uTime.value=time; u.uStrength.value=strength; u.uSize.value.set(width,height); u.uBow.value=bow; u.uHeight.value=bufferHeight;
     u.uSternX.value = sternX;
+    u.uDaylight.value = daylight;
     this.root.visible = strength>0.01;
   }
   dispose():void { this.root.geometry.dispose(); this.material.dispose(); this.root.removeFromParent(); }

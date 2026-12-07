@@ -1,9 +1,15 @@
-/** One automatically fitted, carpet-only quarter-circle at each construction-grid corner. */
+/** A quarter-circle and its inward-facing quadrant, in construction-grid coordinates. */
 export interface DeckCorner {
   x: number;
   y: number;
   inwardX: number;
   inwardY: number;
+}
+
+/** Curved wall orientation: top-left, top-right, bottom-right, bottom-left. */
+export function curvedWallCorner(wall: { x: number; y: number; edge: number }): DeckCorner {
+  return { x: wall.x, y: wall.y, inwardX: wall.edge === 0 || wall.edge === 3 ? 1 : -1,
+    inwardY: wall.edge < 2 ? 1 : -1 };
 }
 
 export function deckCorner(width: number, height: number, x: number, y: number): DeckCorner | null {

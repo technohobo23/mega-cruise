@@ -9,12 +9,14 @@ import { PoolShape, poolShapeForType } from '@/systems/PoolLayout';
 import { BeachPoolModels } from '@/systems/BeachPoolModels';
 import { ParkPoolConnection } from '@/systems/WaterslideLayout';
 import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
+import { CabanaModels } from '@/systems/CabanaModels';
 import { PropVariant } from '@/systems/FurnitureOrientation';
 import { FlowRiderModels } from '@/systems/FlowRiderModels';
 import { ShowLoungeModels } from '@/systems/ShowLoungeModels';
 import { TheaterModels } from '@/systems/TheaterModels';
 import { CasinoModels } from '@/systems/CasinoModels';
 import { FoodVenueModels } from '@/systems/FoodVenueModels';
+import { MedicalBayModels } from '@/systems/MedicalBayModels';
 import { isFoodVenue } from '@/sim/data/foodVenues';
 import type { FoodServiceSection } from '@/systems/FoodVenueLayout';
 
@@ -213,12 +215,8 @@ export class RoomModels {
         plant(-0.36, -0.32);
         break;
       case 'medbay':
-        bed(-0.1, 0, 0.48, 0xa3d9c6);
-        box(0.31, 0.25, -0.2, 0.2, 0.5, 0.25, 0xe8eee1);
-        box(0.31, 0.61, -0.2, 0.22, 0.23, 0.08, 0x264d5c);
-        box(0.31, 0.61, -0.15, 0.16, 0.14, 0.02, 0x6bd9ab);
-        box(-0.1, 0.5, -0.38, 0.18, 0.055, 0.02, 0xd45356);
-        box(-0.1, 0.5, -0.38, 0.055, 0.18, 0.025, 0xd45356);
+        if (variant === 'nurse_station') new MedicalBayModels(a).buildNurseStation(g);
+        else new MedicalBayModels(a).build(g);
         break;
       case 'waterslide':
         this.waterslides.build(g);
@@ -233,6 +231,9 @@ export class RoomModels {
       case 'changing_room':
         new ChangingRoomModels(a).build(g);
         return;
+      case 'cabana':
+        new CabanaModels(a).build(g);
+        break;
       case 'pool':
         for (const px of [-0.27, 0.27]) {
           const lounger = new THREE.Group();

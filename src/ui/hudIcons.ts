@@ -2,7 +2,7 @@
 export type HudIconName =
   | 'trophy' | 'crew' | 'port' | 'flag' | 'sail' | 'sound' | 'muted'
   | 'reset' | 'settings' | 'anchor' | 'ship' | 'select' | 'wall' | 'door'
-  | 'stairs' | 'clear' | 'cabins' | 'food' | 'fun' | 'eye' | 'layers' | 'hygiene'
+  | 'light' | 'railing' | 'stairs' | 'clear' | 'cabins' | 'food' | 'fun' | 'eye' | 'layers' | 'hygiene'
   | 'flow' | 'wrench' | 'star' | 'gift' | 'log' | 'chat'
   | 'boat-starter' | 'boat-party' | 'boat-liner' | 'boat-mega';
 
