@@ -5,6 +5,7 @@ import { deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_R
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
+  DIRT_FULL_SWING,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
@@ -3150,12 +3151,14 @@ export class GameSim {
   }
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
-    const guestScale = Math.max(0.6, this.passengers / 10);
     const uncoveredCabins = getUncoveredCabinIds(this.rooms, this.staff);
     const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
 
-    // Cleanliness decay — under-covered cabins / janitor rooms get dirtier faster.
-    // Crew cabins generate no dirt.
+    // One voyage-day dirt swing (Day Tripper = 24s): covered HK/janitor rooms climb
+    // to 100; uncovered cabins / janitor-eligible service rooms fall to 0.
+    // Cooks do not substitute for janitor dirt coverage (Snack Fed stays cook-only).
+    const daySec = Math.max(1, CRUISE_LENGTHS[this.selectedCruiseLength].secondsPerDay);
+    const dirtSwingPerSec = DIRT_FULL_SWING / daySec;
     for (const room of this.rooms) {
       if (isCrewCabin(room.typeId)) {
         room.cleanliness = 100;
@@ -3163,14 +3166,26 @@ export class GameSim {
         continue;
       }
       const def = ROOM_CATALOG[room.typeId];
+      const tracksCabinDirt = isPassengerCabin(room.typeId);
+      const tracksServiceDirt = isJanitorEligibleRoom(room);
+      if (!tracksCabinDirt && !tracksServiceDirt) continue;
+
+      const uncovered = tracksCabinDirt
+        ? uncoveredCabins.has(room.id)
+        : uncoveredJanitor.has(room.id);
+      const delta = (uncovered ? -dirtSwingPerSec : dirtSwingPerSec) * dt;
+      room.cleanliness = clamp(room.cleanliness + delta, 0, 100);
+
+      // Covered rooms that were clogged clear once the day-swing restores them.
+      if (!uncovered && room.broken && room.cleanliness >= 38) {
+        room.broken = false;
+        this.pushLog(`Room ${room.code} (${def.name}) is clear again under crew coverage.`, 'good');
+      }
+
       const hasManualStaff = this.staff.some((s) => isStaffAssignedToRoom(s, room.id));
-      const uncovered =
-        uncoveredCabins.has(room.id) || uncoveredJanitor.has(room.id);
-      const decayMult = (hasManualStaff ? 0.72 : 1) * (uncovered ? 1.55 : 1);
-      const decay = def.messRate * guestScale * 0.48 * dt * decayMult;
-      room.cleanliness = clamp(room.cleanliness - decay, 0, 100);
       if (
         room.cleanliness <= 4 &&
+        uncovered &&
         !hasManualStaff &&
         (room.typeId === 'toilet' || room.typeId === 'buffet')
       ) {
@@ -3218,16 +3233,15 @@ export class GameSim {
       if (!target) continue;
 
       if (member.role === 'janitor') {
-        target.cleanliness = clamp(target.cleanliness + 9.5 * efficiency * dt, 0, 100);
+        // Sailing dirt is coverage-day swing; janitor presence still unclogs once clean enough.
         if (target.broken && target.cleanliness >= 38) {
           target.broken = false;
           this.pushLog(`${member.name} fixed & unclogged Room ${target.code}!`, 'good');
         }
       } else if (member.role === 'housekeeping') {
-        target.cleanliness = clamp(target.cleanliness + 10.5 * efficiency * dt, 0, 100);
+        // Cabin dirt is HK coverage-day swing (no separate sail scrub rate).
       } else if (member.role === 'short_order_cook') {
-        const foodBoost = target.typeId === 'buffet' ? 1.55 : 1.25;
-        target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
+        // Cooks feed & earn — they do not scrub janitor dirt (Snack can hit 0 clean with a cook).
         const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
         this.funds += cookRev;
         this.voyageOnboardRev += cookRev;
@@ -3253,7 +3267,6 @@ export class GameSim {
         if (target.typeId === 'cocktail_bar' || target.typeId === 'bar') {
           this.stats.hunger = clamp(this.stats.hunger + 0.5 * efficiency * dt, 0, 100);
         }
-        target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
         const culinaryBoost = target.typeId === 'restaurant' ? 15 : isSpecialtyRestaurant(target.typeId) ? 12 : 8;
         const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
@@ -3266,10 +3279,8 @@ export class GameSim {
         this.funds += serviceRev;
         this.voyageOnboardRev += serviceRev;
         this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
-        target.cleanliness = clamp(target.cleanliness + 3.0 * efficiency * dt, 0, 100);
       } else if (member.role === 'medic') {
         this.stats.health = clamp(this.stats.health + 1.8 * efficiency * dt, 0, 100);
-        target.cleanliness = clamp(target.cleanliness + 3.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'dealer') {
         const dealerBonus = 14 * efficiency * portSpendMult * dt;
         this.funds += dealerBonus;
@@ -3282,7 +3293,10 @@ export class GameSim {
         this.stats.boredom = clamp(this.stats.boredom + 1.8 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 1.15 * efficiency * dt, 0, 100);
       } else if (member.role === 'mechanic') {
-        target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
+        // Mechanics still scrub/repair non-coverage rooms; cabin/service dirt is day-swing.
+        if (!isPassengerCabin(target.typeId) && !isJanitorEligibleRoom(target)) {
+          target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
+        }
         if (target.broken && target.cleanliness >= 24) {
           target.broken = false;
           this.pushLog(`Mechanic ${member.name} restored Room ${target.code} while underway!`, 'good');

@@ -989,6 +989,13 @@ export const HOUSEKEEPING_BUDGET = 12;
  */
 export const JANITOR_CELL_BUDGET = 18;
 
+/**
+ * Sailing dirt swing: with adequate HK/janitor coverage a room climbs to 100
+ * over one voyage-day (`CRUISE_LENGTHS.*.secondsPerDay`); uncovered dirt-able
+ * rooms fall to 0 over the same window. Day Tripper = 24s → ~4.17 cleanliness/s.
+ */
+export const DIRT_FULL_SWING = 100;
+
 /** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
 export type CabinIdealCellRange = { min: number; max: number };
 
