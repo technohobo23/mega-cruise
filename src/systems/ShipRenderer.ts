@@ -26,7 +26,7 @@ import { buildTiamatStern } from '@/systems/TiamatStern';
 import { buildTiamatStacks } from '@/systems/TiamatStacks';
 import { buildTiamatBridge } from '@/systems/TiamatBridge';
 import { isVesselDeckCell } from '@/sim/VesselDecks';
-import { TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
+import { sternExtension, TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 
 export type EdgeCell = WallSegment;
 export interface HighlightCell { x: number; y: number; color: number }
@@ -74,6 +74,7 @@ export class ShipRenderer {
   private activeGlazing: EdgeCell[] = [];
   private activeRooms: RoomInstance[] = [];
   private activeDeck = 0;
+  private deckCount = 1;
   /** When true, also roof enclosed rooms on the viewed deck (default: only lower decks). */
   private showAllCeilings = false;
   private tiamat = false;
@@ -116,6 +117,7 @@ export class ShipRenderer {
   redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'>): void {
     this.tiamat = snap.vesselClassId === 'tiamat';
     this.vesselClassId = snap.vesselClassId;
+    this.deckCount = deck.getDeckCount();
     this.bindDeckQueries(deck);
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck(), this.vesselClassId);
@@ -317,14 +319,17 @@ export class ShipRenderer {
     onlyCells?: Set<string>
   ): void {
     const cabinType = isCabinType(typeId) ? typeId : null;
+    // Keep furniture seeds on the original core coordinates when stern rows move a room.
+    const sternRows = sternExtension(this.deckCount, z, undefined, this.vesselClassId);
     const plan: PropPlacement[] = planRoomProps(
       typeId,
-      roomCells,
-      (cell) => doorEdgesForCell(cell.x, cell.y, z, this.hasDoor),
+      roomCells.map(cell => ({ ...cell, x: cell.x - sternRows })),
+      (cell) => doorEdgesForCell(cell.x + sternRows, cell.y, z, this.hasDoor),
       seedKey,
-      (cell, edge) => this.hasWall(cell.x, cell.y, edge, z)
+      (cell, edge) => this.hasWall(cell.x + sternRows, cell.y, edge, z)
     );
     for (const slot of plan) {
+      slot.cell = { ...slot.cell, x: slot.cell.x + sternRows };
       if (onlyCells && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
       if (cabinType && slot.moduleIndex && slot.moduleIndex > 0) {
         this.models.buildCabinAnnex(cabinType, parent, slot.cell.x, slot.cell.y, slot.rotation, slot.moduleIndex);

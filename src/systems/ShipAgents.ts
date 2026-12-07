@@ -8,6 +8,7 @@ import {
 } from '@/sim/staffing';
 import { RoomInstance, SimSnapshot, StaffMember, StaffRole } from '@/sim/types';
 import { isVesselDeckCell } from '@/sim/VesselDecks';
+import { deckWidth, gangwayX } from '@/sim/DeckLayout';
 import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { PeopleRenderer, PersonAppearance, PersonPose, personAppearance } from '@/systems/PeopleRenderer';
 import { PARK_DECK_Y, PARK_ENTRY, parkCrewPost, parkEntryCell, parkPathBlockers, parkPoint } from '@/systems/WaterslideLayout';
@@ -358,7 +359,7 @@ export class ShipAgents {
         }
         if (destination) {
           p.wanderLeft = PASSENGER_ROOM_WANDER_MIN;
-          this.setAgentPathToRoomCell(p, destination, snap.hullWidth, height, findPath);
+          this.setAgentPathToRoomCell(p, destination, deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, findPath);
         } else { p.targetX = p.gx; p.targetY = p.gy; p.waitSec = 1; }
         continue;
       }
@@ -420,7 +421,7 @@ export class ShipAgents {
           p.gy = access?.y ?? startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
         }
-        this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, true);
+        this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, findPath, true);
       }
 
       if (p.waitSec > 0) {
@@ -444,7 +445,7 @@ export class ShipAgents {
               this.popCooldown = 1.1;
             }
           }
-          this.assignNextPassengerTarget(p, accessibleFor(p.z), snap.hullWidth, height, findPath, false);
+          this.assignNextPassengerTarget(p, accessibleFor(p.z), deckWidth(snap.hullWidth, snap.deckCount, p.z, snap.vesselClassId), height, findPath, false);
         }
         continue;
       }
@@ -559,7 +560,7 @@ export class ShipAgents {
     for (const member of snap.staff) {
       const targetRoom = this.resolveCrewStation(member, snap);
       if (!targetRoom || targetRoom.cells.length === 0) continue;
-      const width = snap.hullWidth;
+      const width = deckWidth(snap.hullWidth, snap.deckCount, targetRoom.z, snap.vesselClassId);
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);
@@ -934,7 +935,7 @@ function isPoolCell(snap: SimSnapshot, x: number, y: number, z: number): boolean
 }
 
 function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: number }[] {
-  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = snap.hullWidth;
+  const blocked = parkPathBlockers(snap.rooms, true).get(pool.z), width = deckWidth(snap.hullWidth, snap.deckCount, pool.z, snap.vesselClassId);
   const cells = new Map<string, { x: number; y: number }>();
   for (const cell of pool.cells) for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
     const x = cell.x + dx, y = cell.y + dy, key = `${x},${y}`;
@@ -945,10 +946,11 @@ function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: n
 
 function nearestDryCell(snap: SimSnapshot, fromX: number, fromY: number, z: number): { x: number; y: number } | undefined {
   const blocked = parkPathBlockers(snap.rooms, true).get(z);
+  const width = deckWidth(snap.hullWidth, snap.deckCount, z, snap.vesselClassId);
   let best: { x: number; y: number } | undefined, distance = Infinity;
-  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
+  for (let x = 0; x < width; x++) for (let y = 0; y < snap.hullHeight; y++) {
     const score = Math.hypot(x - fromX, y - fromY);
-    if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
+    if (isVesselDeckCell(snap.vesselClassId, width, snap.hullHeight, snap.deckCount, x, y, z) &&
       !blocked?.has(`${x},${y}`) && score < distance) { best = { x, y }; distance = score; }
   }
   return best;
@@ -971,7 +973,7 @@ function accessCellForDeck(
   snap: SimSnapshot,
   z: number
 ): { x: number; y: number; z: number } {
-  const gw = { x: Math.floor(snap.hullWidth / 2), y: 0 };
+  const gw = { x: gangwayX(snap.hullWidth, snap.deckCount, z, snap.vesselClassId), y: 0 };
   if (z === 0) return { x: gw.x, y: gw.y, z: 0 };
   const stairs = snap.hallwayReport.stairCells.filter((s) => s.z === z);
   if (stairs.length > 0) {
@@ -985,9 +987,10 @@ function accessCellForDeck(
   const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
   const gate = park ? parkEntryCell(park) : gw;
   let best = { x: gw.x, y: gw.y, z }, distance = Infinity;
-  for (let x = 0; x < snap.hullWidth; x++) for (let y = 0; y < snap.hullHeight; y++) {
+  const width = deckWidth(snap.hullWidth, snap.deckCount, z, snap.vesselClassId);
+  for (let x = 0; x < width; x++) for (let y = 0; y < snap.hullHeight; y++) {
     const score = Math.abs(x - gate.x) + Math.abs(y - gate.y);
-    if (isVesselDeckCell(snap.vesselClassId, snap.hullWidth, snap.hullHeight, snap.deckCount, x, y, z) &&
+    if (isVesselDeckCell(snap.vesselClassId, width, snap.hullHeight, snap.deckCount, x, y, z) &&
       !occupied.has(`${x},${y}`) && score < distance) { best = { x, y, z }; distance = score; }
   }
   return best;

@@ -18,19 +18,23 @@ import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { RoomTypeId } from '@/sim/types';
 import { tiamatDeckOutline } from '@/systems/TiamatStructure';
 
-test('adding decks preserves shared X/Y footprint across every Z level', () => {
+test('adding decks inserts a usable stern row into every lower deck and retains aligned stairs', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.setCell(9, 2, { roomType: 'passenger' });
   deck.addDeck();
-  expect([deck.getWidth(0), deck.getWidth(1)]).toEqual([10, 10]);
-  expect(deck.getFootprint(0)).toEqual({ width: 10, height: 6 });
+  expect([deck.getWidth(0), deck.getWidth(1)]).toEqual([11, 10]);
+  expect(deck.getFootprint(0)).toEqual({ width: 11, height: 6 });
   deck.setActiveDeck(1);
   deck.addDeck();
-  expect([deck.getWidth(0), deck.getWidth(1), deck.getWidth(2)]).toEqual([10, 10, 10]);
-  expect(deck.getCell(9, 2, 0)?.roomType).toBe('passenger');
-  expect(deck.findTilePath(0, 3, 9, 3, 0).at(-1)).toEqual({ x: 9, y: 3 });
-  expect(deck.planStairPlacement('column', 9, 3, 0)?.map((c) => c.z)).toEqual([0, 1, 2]);
-  expect(deck.planStairPlacement('up', 9, 3, 1)?.map((c) => c.z)).toEqual([1, 2]);
+  expect([deck.getWidth(0), deck.getWidth(1), deck.getWidth(2)]).toEqual([12, 11, 10]);
+  expect(deck.getCell(11, 2, 0)?.roomType).toBe('passenger');
+  expect(deck.findTilePath(0, 3, 11, 3, 0).at(-1)).toEqual({ x: 11, y: 3 });
+  const column = deck.planStairPlacement('column', 11, 3, 0)!;
+  expect(column.map(c => [c.x, c.z])).toEqual([[11, 0], [10, 1], [9, 2]]);
+  for (const cell of column) deck.setStair(cell.x, cell.y, cell.graphic, cell.z);
+  expect(deck.computeShipAccessConnectivity([]).stairsConnectAllDecks).toBe(true);
+  expect(deck.planStairPlacement('up', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
+  expect(deck.planStairPlacement('column', 0, 3, 0)).toBeNull();
 });
 
 test('added decks stay empty and preserve existing bow glazing choices and deletions', () => {
@@ -99,7 +103,7 @@ test('updated bow defaults preserve player walls and saved window deletions', ()
   expect(restored.getWallStyle(9, 1, 1, 0)).toBeNull();
 });
 
-test('automatic bow glazing moves with shared hull widening, save/load, and deletion', () => {
+test('automatic bow glazing follows stern growth, hull widening, save/load, and deletion', () => {
   const deck = new DeckManager(10, 6, 1);
   deck.addDeck();
   expect(deck.getWallSegments(1)).toEqual([]);
@@ -108,20 +112,19 @@ test('automatic bow glazing moves with shared hull widening, save/load, and dele
   deck.addWall(4, 2, 0, 1, 'glass');
   deck.toggleWall(9, 2, 1, 1);
   deck.addDeck();
-  // Shared footprint: bow stays at x=9; adding a deck never restores deleted glazing.
-  expect(deck.getWallStyle(9, 0, 1, 1)).toBe('slanted_tinted_glass');
-  expect(deck.hasWall(9, 2, 1, 1)).toBe(false);
-  expect(deck.getWallStyle(4, 2, 0, 1)).toBe('glass');
+  expect(deck.getWallStyle(10, 0, 1, 1)).toBe('slanted_tinted_glass');
+  expect(deck.hasWall(10, 2, 1, 1)).toBe(false);
+  expect(deck.getWallStyle(5, 2, 0, 1)).toBe('glass');
   deck.resizeFootprint(12, 7);
-  expect(deck.getWidth(0)).toBe(12);
+  expect(deck.getWidth(0)).toBe(14);
   expect(deck.getWidth(2)).toBe(12);
-  expect(deck.getWallStyle(11, 6, 1, 1)).toBe('slanted_tinted_glass');
+  expect(deck.getWallStyle(12, 6, 1, 1)).toBe('slanted_tinted_glass');
   const restored = new DeckManager(1, 1, 1);
   restored.importAllWalls(12, 7, 3, deck.exportAllWalls());
   expect(restored.exportAllWalls()).toEqual(deck.exportAllWalls());
-  expect(restored.getWidth(0)).toBe(12);
-  expect(restored.getWidth(1)).toBe(12);
-  expect(restored.hasWall(11, 2, 1, 1)).toBe(false);
+  expect(restored.getWidth(0)).toBe(14);
+  expect(restored.getWidth(1)).toBe(13);
+  expect(restored.hasWall(12, 2, 1, 1)).toBe(false);
 });
 
 
@@ -145,21 +148,21 @@ test('glass variants block passage and room merging; replacements retain one can
   expect(deck.hasDoor(5, 2, 3, 0)).toBe(false);
 });
 
-test('simulation keeps shared deck width after adding a deck and rejects out-of-bounds cells', () => {
+test('simulation exposes the lower stern row after adding a deck and rejects cells beyond each deck', () => {
   const deck = new DeckManager(10, 6, 1);
   const sim = new GameSim({ onResizeFootprint: (w, h) => deck.resizeFootprint(w, h), onAddDeck: () => { deck.addDeck(); } });
   expect(sim.stampVesselDeck().ok).toBe(true);
-  expect(sim.getDeckWidth(0)).toBe(10);
+  expect(sim.getDeckWidth(0)).toBe(11);
   expect(sim.getDeckWidth(1)).toBe(10);
-  expect(sim.placeZoneRect('hallway', 8, 2, 9, 3, 0).ok).toBe(true);
+  expect(sim.placeZoneRect('hallway', 9, 2, 10, 3, 0).ok).toBe(true);
   expect(sim.placeRoom('hallway', 10, 2, 1).ok).toBe(false);
   expect(sim.placeRoomCells('hallway', [{ x: 10, y: 3 }], 1).ok).toBe(false);
   expect(sim.computeAllRoomEnv()).toHaveProperty(sim.getSnapshot().rooms[0].id);
   const restored = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   restored.importSaveData(sim.exportSaveData());
-  expect(restored.getDeckWidth(0)).toBe(10);
+  expect(restored.getDeckWidth(0)).toBe(11);
   expect(restored.getDeckWidth(1)).toBe(10);
-  expect(restored.getSnapshot().rooms[0].cells).toEqual([{ x: 8, y: 2 }, { x: 8, y: 3 }, { x: 9, y: 2 }, { x: 9, y: 3 }]);
+  expect(restored.getSnapshot().rooms[0].cells).toEqual([{ x: 9, y: 2 }, { x: 9, y: 3 }, { x: 10, y: 2 }, { x: 10, y: 3 }]);
 });
 
 

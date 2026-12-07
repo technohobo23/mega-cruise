@@ -1,7 +1,7 @@
 import type { RoomInstance, VesselClassId } from '@/sim/types';
 
 export const STERN_BALCONY_ROWS = 1;
-export const STERN_BALCONY_VERSION = 2;
+export const STERN_BALCONY_VERSION = 3;
 export const DECK_CLEAR_HEIGHT = 0.7;
 export const DECK_PLATE_THICKNESS = 0.14;
 export const DECK_HEIGHT = DECK_CLEAR_HEIGHT + DECK_PLATE_THICKNESS;
@@ -29,16 +29,15 @@ export function tiamatSternProfile(height: number, z: number) {
     radius: Math.min(z >= TIAMAT_STERN.canyonStartDeck ? 1.6 : 2.2, height * 0.2, -originalStern - 0.6) };
 }
 
-/**
- * Shared X/Y footprint: every deck uses the same width. Per-level stern/balcony growth
- * is visual-only (Tiamat meshes / window rake), never a mismatched grid size.
- */
-export const sternExtension = (_decks: number, _z: number, _rows = STERN_BALCONY_ROWS, _vessel?: VesselClassId): number => 0;
-export const deckWidth = (width: number, _decks?: number, _z?: number, _vessel?: VesselClassId): number => width;
-/** Integer column alignment — constant across Z so the shared grid stays registered. */
-export const deckColumnOffsetX = (_z: number, _vessel?: VesselClassId): number => 0;
-export const gangwayX = (width: number, _decks?: number, _z = 0, _vessel?: VesselClassId): number =>
-  Math.floor(width / 2);
+/** The core is the top deck; each lower level gains one usable stern row. Tiamat keeps its authored grid. */
+export const sternExtension = (decks: number, z: number, rows = STERN_BALCONY_ROWS, vessel?: VesselClassId): number =>
+  vessel === 'tiamat' ? 0 : rows * Math.max(0, decks - 1 - z);
+export const deckWidth = (width: number, decks = 1, z = 0, vessel?: VesselClassId): number =>
+  width + sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
+/** Align original core columns across the inserted stern rows, independently of window rake. */
+export const deckColumnOffsetX = (z: number, vessel?: VesselClassId): number => vessel === 'tiamat' ? 0 : z * STERN_BALCONY_ROWS;
+export const gangwayX = (width: number, decks = 1, z = 0, vessel?: VesselClassId): number =>
+  Math.floor(width / 2) + sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
 export const boardingWorldX = (width: number, decks: number, vessel?: VesselClassId): number =>
   gangwayX(width, decks, 0, vessel) + deckColumnOffsetX(0, vessel);
 
@@ -46,9 +45,10 @@ export function savedSternBalconyRows(save: Record<string, unknown>): number {
   return typeof save.sternBalconyRows === 'number' ? save.sternBalconyRows : save.sternBalconyVersion === 1 ? 2 : 0;
 }
 
-/** No per-level grid shift under the shared-footprint rule. */
-export function savedDeckShift(_save: Record<string, unknown>, _vessel: VesselClassId, _decks: number, _z: number): number {
-  return 0;
+/** Version 2 also wrote sternBalconyRows=1 while using a shared grid; distinguish it by version. */
+export function savedDeckShift(save: Record<string, unknown>, vessel: VesselClassId, decks: number, z: number): number {
+  return Number(save.sternBalconyVersion ?? 0) >= STERN_BALCONY_VERSION ? 0
+    : sternExtension(decks, z, STERN_BALCONY_ROWS, vessel);
 }
 
 export function translateDeckRooms(rooms: readonly RoomInstance[], shift: (z: number) => number): RoomInstance[] {

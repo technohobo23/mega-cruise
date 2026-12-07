@@ -4,7 +4,7 @@ import { DeckManager, GridRect, SavedWallSegment, StairMode, WallEdge, WallStyle
 import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
-import { savedSternBalconyRows, STERN_BALCONY_ROWS, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
+import { savedSternBalconyRows, STERN_BALCONY_VERSION, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import { OverlayMode, OwnedShip, PlacementRotation, RoomTypeId, VesselClassId } from '@/sim/types';
 import { CameraController } from '@/systems/CameraController';
@@ -519,8 +519,9 @@ export class ShipDeckScene {
       const d = Number(parsed.sim.deckCount ?? STARTING_FOOTPRINT.decks);
       this.deckManager.setVesselClass((parsed.sim.vesselClassId as VesselClassId) ?? 'coastal_bucket');
       const previousSternRows = savedSternBalconyRows(parsed.sim);
+      const previousSternVersion = Number(parsed.sim.sternBalconyVersion ?? 0);
       const previousTiamatSternVersion = Number(parsed.sim.tiamatSternVersion ?? 0);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows, previousTiamatSternVersion);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows, previousTiamatSternVersion, previousSternVersion);
       this.sim.importSaveData(parsed.sim);
       const loaded = this.sim.getSnapshot();
       if (w !== loaded.hullWidth || h !== loaded.hullHeight) {
@@ -538,10 +539,10 @@ export class ShipDeckScene {
         const layout = this.shipLayouts.get(ship.id);
         if (!previous || !layout) continue;
         const currentGrid = ship.vesselClassId === 'tiamat' ? previousTiamatSternVersion === TIAMAT_STERN_VERSION
-          : previousSternRows === STERN_BALCONY_ROWS;
+          : previousSternVersion === STERN_BALCONY_VERSION;
         if (currentGrid && previous.hullWidth === ship.hullWidth) continue;
         const deck = new DeckManager(previous.hullWidth, ship.hullHeight, ship.deckCount, ship.vesselClassId);
-        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows, previousTiamatSternVersion);
+        deck.importAllWalls(previous.hullWidth, ship.hullHeight, ship.deckCount, layout.walls, layout.doors, layout.stairs, false, previousSternRows, previousTiamatSternVersion, previousSternVersion);
         deck.resizeFootprint(ship.hullWidth, ship.hullHeight);
         layout.walls = deck.exportAllWalls();
         layout.doors = deck.exportAllDoors();

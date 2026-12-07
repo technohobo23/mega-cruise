@@ -58,26 +58,26 @@ test('player stairs link decks from the gangway; empty mid-bow is not a stair sh
   expect(reachable(1).size).toBe(0);
 
   // Paired up/down stairs open an unobstructed path from D0 → D1.
-  deck.setStair(2, 2, 'up', 0);
+  deck.setStair(3, 2, 'up', 0);
   expect(ship().stairsConnectAllDecks).toBe(true);
   expect(reachable(1).has('2,2')).toBe(true);
-  expect(reachable(0).has('2,2')).toBe(true);
+  expect(reachable(0).has('3,2')).toBe(true);
 
   // Walling off the stair from the gangway on D0 blocks vertical access.
-  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(2, 2, edge, 0);
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(3, 2, edge, 0);
   expect(ship().stairsConnectAllDecks).toBe(false);
   expect(reachable(1).size).toBe(0);
 
   // Remove the bulkheads (clearAllWallsAndDoors also wipes stairs).
-  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(2, 2, edge, 0);
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(3, 2, edge, 0);
   expect(ship().stairsConnectAllDecks).toBe(true);
 
-  deck.clearStair(2, 2, 0);
+  deck.clearStair(3, 2, 0);
   deck.clearStair(2, 2, 1);
   expect(ship().stairsConnectAllDecks).toBe(false);
 
   // Column through both decks also links.
-  deck.setStair(4, 1, 'column', 0);
+  deck.setStair(5, 1, 'column', 0);
   deck.setStair(4, 1, 'column', 1);
   expect(ship().stairsConnectAllDecks).toBe(true);
   expect(reachable(1).has('4,1')).toBe(true);
@@ -85,15 +85,15 @@ test('player stairs link decks from the gangway; empty mid-bow is not a stair sh
 
 test('footprint, vessel and layout import invalidate corridor graphs', () => {
   const deck = new DeckManager(10, 6, 2);
-  deck.setStair(2, 2, 'column', 0);
+  deck.setStair(3, 2, 'column', 0);
   deck.setStair(2, 2, 'column', 1);
   const reachable = () => deck.computeHallwayConnectivity([], 1).reachableHallwayKeys;
   expect(reachable().has('2,2')).toBe(true);
 
-  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(2, 2, edge, 0);
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.addWall(3, 2, edge, 0);
   expect(reachable().has('2,2')).toBe(false);
 
-  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(2, 2, edge, 0);
+  for (const edge of [0, 1, 2, 3] as WallEdge[]) deck.toggleWall(3, 2, edge, 0);
   expect(reachable().has('2,2')).toBe(true);
   expect(reachable().has('11,2')).toBe(false);
   deck.resizeFootprint(12, 6);

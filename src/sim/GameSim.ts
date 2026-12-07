@@ -1,6 +1,6 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
-import { STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION } from '@/sim/DeckLayout';
+import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -323,6 +323,7 @@ export class GameSim {
           !Array.isArray(ship.rooms) || !Array.isArray(ship.staff)) continue;
         this.inactiveShips.set(ship.id, structuredClone({ ...ship,
           hullWidth: resolveSavedHullWidth(ship.vesselClassId, ship.hullWidth),
+          rooms: translateDeckRooms(ship.rooms, z => savedDeckShift(raw, ship.vesselClassId, ship.deckCount, z)),
           staff: ship.staff.map(normalizeStaffMember), completedRefits: ship.completedRefits ?? [],
         }));
         berths.add(ship.berth);
@@ -340,6 +341,7 @@ export class GameSim {
     this.totalLoansTaken = Number(raw.totalLoansTaken ?? 0);
     this.survivedOutbreak = Boolean(raw.survivedOutbreak);
     this.rooms = Array.isArray(raw.rooms) ? structuredClone(raw.rooms as RoomInstance[]) : [];
+    this.rooms = translateDeckRooms(this.rooms, z => savedDeckShift(raw, this.vesselClassId, this.deckCount, z));
     this.staff = Array.isArray(raw.staff)
       ? (raw.staff as StaffMember[]).map((s) => normalizeStaffMember(s))
       : [];
@@ -733,15 +735,13 @@ export class GameSim {
     return newlyUnlocked;
   }
 
-  getGangwayCell(_z = 0): { x: number; y: number } {
-    void _z;
-    return { x: Math.floor(this.hullWidth / 2), y: 0 };
+  getGangwayCell(z = 0): { x: number; y: number } {
+    return { x: gangwayX(this.hullWidth, this.deckCount, z, this.vesselClassId), y: 0 };
   }
 
-  /** Shared X footprint for every deck (optional z kept for call-site compat). */
-  getDeckWidth(_z?: number): number {
-    void _z;
-    return this.hullWidth;
+  /** Each lower deck gains a stern row; Tiamat retains its authored footprint. */
+  getDeckWidth(z = 0): number {
+    return deckWidth(this.hullWidth, this.deckCount, z, this.vesselClassId);
   }
 
   getHallwayReport(): HallwayReport {
@@ -1281,21 +1281,20 @@ export class GameSim {
     return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; ${outdoor.typeId === 'flowrider' ? 'the surf simulator' : 'its launch tower'} needs open sky.` : null;
   }
 
-  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], _vessel: VesselClassId): RoomInstance[] {
-    void _vessel;
+  private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], vessel: VesselClassId): RoomInstance[] {
     let result = [...rooms];
     for (const room of rooms) {
       const def = ROOM_CATALOG[room.typeId], fixed = def.fixedFootprint;
       if (!fixed) continue;
       const w = (room.rotation ?? 0) % 2 ? fixed.height : fixed.width;
       const h = (room.rotation ?? 0) % 2 ? fixed.width : fixed.height;
-      // Shared X/Y footprint: every deck uses the same width.
-      const deckW = width;
+      // Use this level's full footprint, including its stern terrace.
+      const deckW = deckWidth(width, decks, room.z, vessel);
       const x = Math.max(0, Math.min(deckW - w, Math.min(...room.cells.map(c => c.x))));
       const y = Math.max(0, Math.min(height - h, Math.min(...room.cells.map(c => c.y))));
       const cells = Array.from({ length: w * h }, (_, i) => ({ x: x + i % w, y: y + Math.floor(i / w) }));
       const blocked = w > deckW || h > height || room.z !== decks - 1 || cells.some(c =>
-        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === Math.floor(width / 2) && c.y === 0) ||
+        (active ? this.isAccessReserved(c.x, c.y, room.z) : room.z === 0 && c.x === gangwayX(width, decks, room.z, vessel) && c.y === 0) ||
         result.some(other => other.id !== room.id && other.z === room.z && other.cells.some(p => p.x === c.x && p.y === c.y))) ||
         (active && this.deckCallbacks.hasInteriorWallInRect?.(x, y, x + w - 1, y + h - 1, room.z));
       if (blocked) {
@@ -2178,9 +2177,10 @@ export class GameSim {
       return { ok: false, message: `Need $${deckCost.toLocaleString()} to stamp a new deck.` };
     }
     this.funds -= deckCost;
+    this.rooms = translateDeckRooms(this.rooms, () => STERN_BALCONY_ROWS);
     this.deckCount += 1;
     this.deckCallbacks.onAddDeck();
-    this.pushLog(`Added Deck ${this.deckCount} with an open shared footprint (-$${deckCost})!`, 'good');
+    this.pushLog(`Added Deck ${this.deckCount}; each lower deck gained a stern row (-$${deckCost})!`, 'good');
     this.checkMilestones();
     this.emit();
     return { ok: true };

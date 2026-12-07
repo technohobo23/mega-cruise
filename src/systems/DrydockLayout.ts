@@ -2,6 +2,7 @@ import { bowLength } from '@/systems/ShipHull';
 import type { FleetShip } from '@/sim/types';
 import { MAX_BERTHS, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
+import { deckWidth } from '@/sim/DeckLayout';
 
 export interface DockRect { minX: number; minZ: number; maxX: number; maxZ: number }
 export interface DockLock { centerZ: number; width: number; outerX: number }
@@ -52,7 +53,7 @@ export function createDrydockLayout(width: number, height: number, berthCount = 
 /** All berths fit the fleet's largest hull; each ship is centered in its own basin. */
 export function createFleetDrydockLayout(fleet: readonly FleetShip[]) {
   // Size the working yard normally, then allow just enough length for Tiamat's full hull.
-  const width = Math.max(...fleet.map((ship) => ship.vesselClassId === 'tiamat' ? VESSEL_CLASSES.mega_leviathan.maxWidth : ship.hullWidth));
+  const width = Math.max(...fleet.map((ship) => ship.vesselClassId === 'tiamat' ? VESSEL_CLASSES.mega_leviathan.maxWidth : deckWidth(ship.hullWidth, ship.deckCount, 0, ship.vesselClassId)));
   const height = Math.max(...fleet.map((ship) => ship.vesselClassId === 'tiamat' ? VESSEL_CLASSES.mega_leviathan.maxHeight : ship.hullHeight));
   const berthCount = Math.min(MAX_BERTHS, Math.max(...fleet.map((ship) => ship.berth)) + 2);
   const minimumLength = Math.max(0, ...fleet.filter(ship => ship.vesselClassId === 'tiamat').map(ship => {
@@ -62,7 +63,7 @@ export function createFleetDrydockLayout(fleet: readonly FleetShip[]) {
   const layout = createDrydockLayout(width, height, berthCount, minimumLength);
   const ships = fleet.map((ship) => {
     const basin = layout.basins[ship.berth];
-    const shipWidth = ship.hullWidth;
+    const shipWidth = deckWidth(ship.hullWidth, ship.deckCount, 0, ship.vesselClassId);
     const bounds = ship.vesselClassId === 'tiamat' ? tiamatHullBounds(shipWidth, ship.hullHeight)
       : { minX: -1.85, maxX: shipWidth + bowLength(ship.hullHeight) };
     return { ...ship, width: shipWidth,
