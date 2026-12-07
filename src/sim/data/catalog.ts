@@ -414,9 +414,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'short_order_cook',
     operatingRoles: ['short_order_cook'],
-    unstaffedMultiplier: 0.35,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Drops to 35% without crew — hire 1 Short Order Cook per 4 cells!',
+    description:
+      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Janitor optional for dirt, not for throughput.',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
