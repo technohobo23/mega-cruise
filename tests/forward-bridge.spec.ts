@@ -128,7 +128,7 @@ test('fleet renders liner bridges forward, keeps small bridges aft, and follows 
   });
   await expect.poll(async () => (await inspect()).find(s => s.id === 'ship-4')?.name).toBe('forward-bridge');
   const fleet = await inspect();
-  for (const id of ['ship-1', 'ship-2']) expect(fleet.find(s => s.id === id)).toMatchObject({ name: 'stern-bridge', weather: false });
+  for (const id of ['ship-1', 'ship-2']) expect(fleet.find(s => s.id === id)).toMatchObject({ name: 'stern-bridge', weather: true });
   expect(fleet.find(s => s.id === 'ship-3')).toMatchObject({ name: 'forward-bridge', weather: true, exteriorOnly: true });
   expect(fleet.find(s => s.id === 'ship-3')!.x).toBeCloseTo(deckOffsetX(2) + 16 + 0.35);
   expect(fleet.find(s => s.id === 'ship-3')!.y).toBeCloseTo(deckElevation(3));

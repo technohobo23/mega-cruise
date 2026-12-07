@@ -1,6 +1,8 @@
 import { PlacementRotation, RoomTypeId } from '@/sim/types';
 import { isCabinType } from '@/systems/CabinMaterials';
 import { showLoungeStage, showStageOccupies } from '@/systems/ShowLoungeLayout';
+import { isFoodVenue } from '@/sim/data/foodVenues';
+import { foodServiceSize, type FoodServiceSection } from '@/systems/FoodVenueLayout';
 
 /** Matches DeckManager / wall edge indexing: 0=-Y, 1=+X, 2=+Y, 3=-X. */
 export type WallEdge = 0 | 1 | 2 | 3;
@@ -68,6 +70,9 @@ export type PropVariant =
   | 'snack_counter'
   | 'round_table'
   | 'buffet_counter'
+  | 'food_counter'
+  | 'food_service'
+  | 'food_table'
   | 'slots';
 
 export type FurnitureKind = 'directed' | 'undirected' | 'none';
@@ -111,7 +116,9 @@ export interface PropPlacement {
   /** Cabin annex index (1 = vanity, 2 = lounge), including crew cabin furnishings. */
   moduleIndex?: 0 | 1 | 2;
   /** Continuous room-wide stage; its selection anchor remains a real room cell. */
-  stage?: { position: { x: number; y: number }; width: number; depth: number };
+  stage?: { position: { x: number; y: number }; width: number; depth: number; area?: number };
+  /** One main kitchen, with connected purpose-built sections instead of repeated kiosks. */
+  foodService?: FoodServiceSection;
 }
 
 /** FNV-ish hash shared with people appearance — stable across sessions. */
@@ -167,7 +174,7 @@ export function cellEligibleForFurniture(
   if (annex) return isCabinType(typeId) && cellIndex > 0 && cellIndex <= 2;
   if (isCabinType(typeId)) return cellIndex === 0;
   if (typeId === 'pool' || typeId === 'changing_room') return true;
-  if (USES_ROOM_PLAN.has(typeId)) return true;
+  if (USES_ROOM_PLAN.has(typeId) || isFoodVenue(typeId)) return true;
   if (cellCount <= 2) return true;
   return cellIndex % 2 === 0;
 }
@@ -560,6 +567,67 @@ function planSnack(
   return [...counters.placements, ...planIntermittentTables(remaining, seedKey)];
 }
 
+/** Kitchens face into the room; dining tiles keep entrances and circulation clear. */
+function planFoodVenue(
+  typeId: RoomTypeId,
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
+): PropPlacement[] {
+  // A wall may contain gaps or an inside corner. Split it into straight, contiguous runs.
+  const runsAlong = (built?: BuiltWallQuery) => availableWalls(roomCells, doorEdgesFor, new Set(), built)
+    .flatMap(wall => {
+      const horizontal = wall.edge % 2 === 0;
+      const byLine = new Map<number, IndexedCell[]>();
+      for (const entry of wall.cells) {
+        const line = horizontal ? entry.cell.y : entry.cell.x;
+        if (!byLine.has(line)) byLine.set(line, []);
+        byLine.get(line)!.push(entry);
+      }
+      const runs: { edge: WallEdge; cells: IndexedCell[] }[] = [];
+      for (const entries of byLine.values()) {
+        entries.sort((a, b) => horizontal ? a.cell.x - b.cell.x : a.cell.y - b.cell.y);
+        let previous: IndexedCell | undefined;
+        for (const entry of entries) {
+          if (!previous || Math.abs(entry.cell.x - previous.cell.x) + Math.abs(entry.cell.y - previous.cell.y) !== 1)
+            runs.push({ edge: wall.edge, cells: [] });
+          runs[runs.length - 1].cells.push(entry);
+          previous = entry;
+        }
+      }
+      return runs;
+    });
+  const desired = foodServiceSize(roomCells.length);
+  let runs = runsAlong(hasBuiltWall);
+  if (hasBuiltWall && Math.max(0, ...runs.map(run => run.cells.length)) < desired) {
+    const perimeter = runsAlong();
+    if (Math.max(0, ...perimeter.map(run => run.cells.length)) > Math.max(0, ...runs.map(run => run.cells.length)))
+      runs = perimeter;
+  }
+  const longest = Math.max(0, ...runs.map(run => run.cells.length));
+  const chosen = runs.length ? pickStable(runs.filter(run => run.cells.length === longest), `${seedKey}:kitchen`) : null;
+  const count = Math.min(desired, longest);
+  const start = chosen ? Math.floor((chosen.cells.length - count) / 2) : 0;
+  const main = Math.floor((count - 1) / 2);
+  const format: FoodServiceSection['format'] = count <= 1 ? 'kiosk' : roomCells.length <= 8 ? 'counter' : 'kitchen';
+  const counters: PropPlacement[] = chosen ? chosen.cells.slice(start, start + count).map((entry, index) => ({
+    ...entry, variant: index === main ? 'food_counter' : 'food_service',
+    rotation: rotationToWall(typeId, chosen.edge),
+    foodService: { format, index, count, role: index === main ? 'main'
+      : index === count - 1 && count >= 4 ? 'wash' : index < main ? 'prep' : 'pickup' },
+  })) : [];
+  const taken = new Set(counters.map(slot => takenKey(slot.cell)));
+  const remaining = indexRoom(roomCells, doorEdgesFor).filter(entry =>
+    isDoorClear(entry, roomCells.length === 1) && !taken.has(takenKey(entry.cell)));
+  const tables = planIntermittentTables(remaining, seedKey, 'food_table');
+  if (!tables.length && remaining.length) {
+    const entry = pickStable(remaining, `${seedKey}:dining`);
+    tables.push({ ...entry, variant: 'food_table', rotation: pickStable([0, 1, 2, 3], `${seedKey}:dining-turn`) });
+  }
+  return [...counters, ...tables];
+}
+
 /**
  * Longest axis-aligned chord of door-clear cells (a full row or column span).
  */
@@ -782,11 +850,14 @@ export function planRoomProps(
     return planToilet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
   if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, hasBuiltWall, roomRotation);
+  if (typeId === 'theater') return planShowLounge(roomCells, doorEdgesFor, hasBuiltWall, roomRotation)
+    .map(slot => slot.stage ? { ...slot, stage: { ...slot.stage, area: roomCells.length } } : slot);
   if (typeId === 'snack') return planSnack(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  if (isFoodVenue(typeId)) return planFoodVenue(typeId, roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
 
-  // Legacy per-cell path for cocktail bar, theater, medbay, pool, etc.
+  // Legacy per-cell path for cocktail bar, medbay, pool, etc.
   const placements: PropPlacement[] = [];
   roomCells.forEach((cell, cellIndex) => {
     const doorEdges = [...doorEdgesFor(cell, cellIndex)];

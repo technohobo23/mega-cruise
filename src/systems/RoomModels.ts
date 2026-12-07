@@ -10,6 +10,11 @@ import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 import { PropVariant } from '@/systems/FurnitureOrientation';
 import { FlowRiderModels } from '@/systems/FlowRiderModels';
 import { ShowLoungeModels } from '@/systems/ShowLoungeModels';
+import { TheaterModels } from '@/systems/TheaterModels';
+import { CasinoModels } from '@/systems/CasinoModels';
+import { FoodVenueModels } from '@/systems/FoodVenueModels';
+import { isFoodVenue } from '@/sim/data/foodVenues';
+import type { FoodServiceSection } from '@/systems/FoodVenueLayout';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
@@ -17,10 +22,12 @@ export class RoomModels {
   private readonly cabins: CabinModels;
   private readonly waterslides: WaterslideModels;
   private readonly pools: PoolModels;
+  private readonly casino: CasinoModels;
   constructor(private readonly a: ThreeAssets) {
     this.cabins = new CabinModels(a);
     this.waterslides = new WaterslideModels(a);
     this.pools = new PoolModels(a);
+    this.casino = new CasinoModels(a);
   }
 
   buildWaterslide(parent: THREE.Group, cells: readonly { x: number; y: number }[], rotation: PlacementRotation, connected = false): void {
@@ -51,12 +58,28 @@ export class RoomModels {
     z: number,
     rotation: PlacementRotation = 0,
     variant: PropVariant = 'default',
-    stageSize?: { width: number; depth: number }
+    stageSize?: { width: number; depth: number; area?: number },
+    foodService?: FoodServiceSection
   ): void {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = -rotation * Math.PI / 2;
     parent.add(g);
+    if (isFoodVenue(type)) {
+      new FoodVenueModels(this.a).build(type, g, variant === 'food_table', foodService);
+      return;
+    }
+    if (type === 'theater') {
+      const theater = new TheaterModels(this.a);
+      if (variant === 'show_seats') theater.seats(g);
+      else theater.stage(g, stageSize?.width ?? 0.78, stageSize?.depth ?? 0.84, stageSize?.area ?? 1);
+      return;
+    }
+    if (type === 'slots' || variant === 'slots' || type === 'blackjack') {
+      if (type === 'blackjack') this.casino.blackjack(g);
+      else this.casino.slots(g);
+      return;
+    }
     if (type === 'show_lounge') {
       const lounge = new ShowLoungeModels(this.a);
       if (variant === 'show_seats') lounge.seats(g);
@@ -152,18 +175,6 @@ export class RoomModels {
       }
       for (const px of [-0.42, 0.42]) box(px, 0.77, -0.3, 0.025, 0.42, 0.025, 0xc0bc9a, 0.4);
       box(0, 0.98, -0.24, 0.92, 0.045, 0.36, 0xf4e0b0);
-    } else if (variant === 'slots' || (type === 'slots' && variant === 'default')) {
-      // Cabinets + stools pulled further toward −Z so back-to-back banks nearly kiss.
-      // Keep cabinets short of the plaster ceiling plane (DECK_CLEAR_HEIGHT − 0.02).
-      for (const px of [-0.22, 0.22]) {
-        box(px, 0.20, -0.36, 0.31, 0.40, 0.34, 0x34314e);
-        box(px, 0.52, -0.4, 0.31, 0.28, 0.24, 0x595076);
-        box(px, 0.53, -0.26, 0.24, 0.16, 0.02, 0x36b9b1);
-        for (let i = 0; i < 3; i++) box(px - 0.075 + i * 0.075, 0.53, -0.24, 0.05, 0.10, 0.015, i === 1 ? 0xffcf62 : 0xfcf4d8);
-        box(px, 0.68, -0.4, 0.29, 0.04, 0.22, 0xe9b65f, 0.4);
-        cylinder(px, 0.17, 0.12, 0.055, 0.34, 0xdeb565, 0.6);
-        cylinder(px, 0.35, 0.12, 0.2, 0.055, 0x9b5478);
-      }
     } else switch (type) {
       case 'bunk':
       case 'staff_cabin':
@@ -194,16 +205,6 @@ export class RoomModels {
         chair(0, -0.37, 0x3f7974, Math.PI);
         chair(0, 0.37, 0x3f7974);
         plant(-0.36, -0.32);
-        break;
-      case 'blackjack':
-        cylinder(0, 0.23, 0, 0.3, 0.46, 0x6b4938);
-        box(0, 0.48, 0, 0.83, 0.09, 0.52, 0x9b7549);
-        box(0, 0.535, 0, 0.74, 0.02, 0.44, 0x327e64);
-        for (const px of [-0.23, 0, 0.23]) {
-          box(px, 0.553, -0.03, 0.08, 0.008, 0.12, 0xfff7e4);
-          cylinder(px + 0.06, 0.56, 0.1, 0.05, 0.03, 0xd65a56);
-          chair(px, 0.35, 0x865369);
-        }
         break;
       case 'medbay':
         bed(-0.1, 0, 0.48, 0xa3d9c6);
@@ -246,12 +247,6 @@ export class RoomModels {
         cylinder(0, 0.145, 0.03, 0.13, 0.025, 0xf0efe6);
         cylinder(0, 0.075, 0.03, 0.025, 0.14, 0xc6d2d1, 0.5);
         break;
-      case 'theater':
-        box(0, 0.1, -0.28, 0.89, 0.2, 0.3, 0x6f413e);
-        box(0, 0.63, -0.4, 0.85, 0.87, 0.08, 0x9f4157);
-        box(0, 0.65, -0.345, 0.49, 0.56, 0.04, 0x222d43);
-        for (const px of [-0.29, 0, 0.29]) for (const pz of [0.07, 0.36]) chair(px, pz, 0xad5163);
-        break;
       case 'brig':
         box(0, 0.08, 0, 0.82, 0.15, 0.8, 0x667e82);
         for (let i = 0; i < 6; i++) box(-0.36 + i * 0.145, 0.54, 0.35, 0.025, 0.93, 0.025, 0xa9bbba, 0.7);
@@ -268,9 +263,6 @@ export class RoomModels {
       case 'toilet':
         box(0, 0.32, -0.28, 0.3, 0.64, 0.18, 0xf4f1de);
         break;
-      case 'slots':
-        box(0, 0.22, -0.13, 0.31, 0.44, 0.36, 0x34314e);
-        break;
     }
     if (!g.children.length) return;
     const scaleKey = `${type}:${variant}`;
@@ -280,10 +272,7 @@ export class RoomModels {
       const bounds = new THREE.Box3().setFromObject(g);
       const height = bounds.max.y - g.getWorldPosition(new THREE.Vector3()).y;
       // Keep the cell and placement origin intact; only the furniture shrinks.
-      // Slots leave extra headroom so cabinet tops sit under the plaster ceiling.
-      const isSlots = variant === 'slots' || type === 'slots';
-      const headroom = isSlots ? 0.12 : 0.02;
-      scale = Math.min(0.85, (DECK_CLEAR_HEIGHT - headroom) / Math.max(height, 0.01));
+      scale = Math.min(0.85, (DECK_CLEAR_HEIGHT - 0.02) / Math.max(height, 0.01));
       this.furnitureScales.set(scaleKey, scale);
     }
     g.scale.setScalar(scale);

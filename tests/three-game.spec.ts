@@ -6,11 +6,12 @@ import { createDrydockLayout } from '@/systems/DrydockLayout';
 import { bowLength } from '@/systems/ShipHull';
 import { DECK_CLEAR_HEIGHT, DECK_HEIGHT, DECK_PLATE_THICKNESS, deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
 import type { WallStyle } from '@/core/DeckManager';
+import type { PlacementRotation } from '@/sim/types';
 
 const STORAGE_KEY = 'mega_cruise_save_v2';
 type Cell = { x: number; y: number; rotation?: number };
 type SavedRoom = { id: string; code: string; typeId: string; rotation?: number; x: number; y: number; z: number; cells: Cell[]; cleanliness: number; broken: boolean };
-type SavedStair = { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down'; rotation?: number };
+type SavedStair = { x: number; y: number; z: number; graphic: 'column' | 'up_down' | 'up' | 'down'; rotation?: PlacementRotation };
 type SavedGame = { sim: { v: number; funds: number; rooms: SavedRoom[]; staff?: unknown[]; hullWidth: number; hullHeight: number; deckCount: number; [key: string]: unknown }; walls: { x: number; y: number; z: number; edge: number; style?: WallStyle; bowWindow?: boolean }[]; doors: { x: number; y: number; z: number; edge: number }[]; stairs?: SavedStair[]; bowGlazingVersion?: number };
 type ProbedWindow = Window & {
   __THREE_DEVTOOLS__?: EventTarget;
@@ -73,6 +74,8 @@ function starterSave(): SavedGame {
     walls: [], doors: [], stairs: [], bowGlazingVersion: 1,
   };
 }
+
+
 
 test('renders Three.js, zones rooms, inspects and saves the playable layout across reload', async ({ page }) => {
   const errors: string[] = [];
@@ -729,7 +732,7 @@ test('perimeter walls replace rails on every visible deck and demolition restore
   expect(errors).toEqual([]);
 });
 
-test('railing ends beside slanted glazing and the gangway have posts matching their tapered handrails on every visible deck', async ({ page }) => {
+test('gangway railings end at full height while ends beside slanted glazing stay tapered on every visible deck', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -781,9 +784,9 @@ test('railing ends beside slanted glazing and the gangway have posts matching th
       new THREE.Vector3(data.x + x, deckElevation(deck) + height, data.z + z - 0.1),
       new THREE.Vector3(0, 0, 1), 0, 0.2).intersectObjects(meshes).length > 0;
     try {
-      // Both rails finish at the deck; no upright projects above the tapered tip.
+      // Full-height end posts frame the gangway; glazing ends still taper to the deck.
       for (const height of [0.1, 0.28]) {
-        for (const x of [6.5, 7.5]) expect(hasPost(x, -0.72, 0, height), `gangway end x=${x}, height=${height}`).toBe(false);
+        for (const x of [6.5, 7.5]) expect(hasPost(x, -0.72, 0, height), `gangway end x=${x}, height=${height}`).toBe(true);
         expect(hasPost(7, -0.72, 0, height), 'gangway remains open').toBe(false);
         for (let deck = 0; deck <= selectedDeck; deck++) {
           for (const z of [-0.72, 7.72]) {
@@ -996,6 +999,51 @@ test('hallway zones and drag-to-extend survive the merge into the 3D build tools
   expect((await saved(page))!.sim.rooms.find((room) => room.id === corridor.id)?.cells).toEqual(corridor.cells);
 });
 
+test('room previews, drag placement, clicks and pasted rooms replace hallway carpet across reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await observeFurniture(page);
+  const initial = starterSave();
+  initial.sim.rooms = [room(1, 'hallway', 1, 1, 0, 8, 4)];
+  await seed(page, initial);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  const previewColors = () => page.evaluate(() => (window as ProbedWindow).__shipProbe!.scene
+    .getObjectByName('ship-preview')!.children.filter(child => child.type === 'Mesh')
+    .map(child => (child as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.getHex()));
+  await page.locator('[data-bottom-menu="cabins"]').click();
+  await page.locator('[data-build-room="bunk"]').click();
+  const start = project(page, 1, 1), end = project(page, 2, 2);
+  await page.mouse.move(start.x, start.y);
+  await expect.poll(previewColors).not.toContain(0xe57373);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await expect.poll(previewColors).toHaveLength(4);
+  expect(await previewColors()).not.toContain(0xe57373);
+  await page.mouse.up();
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter(room => room.typeId === 'bunk').length).toBe(1);
+  await page.locator('#dock-tool-copy').click();
+  await drag(page, project(page, 1, 1), project(page, 2, 2));
+  await expect(page.locator('#hud-toast')).toContainText('Copied');
+  const paste = project(page, 6, 1);
+  await page.mouse.move(paste.x, paste.y);
+  await expect.poll(previewColors).toEqual([0x6bcf8e, 0x6bcf8e, 0x6bcf8e, 0x6bcf8e]);
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter(room => room.typeId === 'bunk').length).toBe(2);
+  await zone(page, 'cabins', 'bunk', 4, 3);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.filter(room => room.typeId === 'bunk').length).toBe(3);
+  const result = (await saved(page))!;
+  const hallway = result.sim.rooms.find(room => room.typeId === 'hallway')!;
+  expect(hallway.id).toBe('room-1');
+  expect(hallway.cells).toHaveLength(23);
+  const occupied = result.sim.rooms.flatMap(room => room.cells.map(cell => `${room.z}:${cell.x},${cell.y}`));
+  expect(new Set(occupied).size).toBe(occupied.length);
+  await page.reload();
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  expect((await saved(page))?.sim.rooms).toEqual(result.sim.rooms);
+  expect(errors).toEqual([]);
+});
+
 test('box copy and paste retain complete room footprints, bulkheads, and doors', async ({ page }) => {
   const save = starterSave();
   save.walls = [{ x: 0, y: 1, edge: 0, z: 0, style: 'glass' }];
@@ -1099,6 +1147,7 @@ test('R rotates selected beds and desks independently, Shift+R rotates the room,
   for (let i = 0; i < allTurned.props.length; i++) {
     expect(allTurned.props[i].position).toEqual(after.props[i].position);
     expect(Math.sin(allTurned.props[i].rotation - after.props[i].rotation)).toBeCloseTo(-1);
+    expect(Math.cos(allTurned.props[i].rotation - after.props[i].rotation)).toBeCloseTo(0);
   }
   const result = (await saved(page))!;
   expect(result.sim.funds).toBe(initial.sim.funds);
@@ -1161,6 +1210,111 @@ test('R rotates hovered furniture without clicking, prioritizes hover, and falls
   expect((await saved(page))!.sim.rooms).toEqual(result.sim.rooms);
 });
 
+for (const interaction of ['selected', 'hovered'] as const) test(`Shift+R rotates all ${interaction} room contents while walls, doors and footprints remain fixed`, async ({ page }) => {
+  await observeFurniture(page);
+  const initial = starterSave();
+  initial.sim.rooms = [room(1, 'bunk', 3, 1, 0, 3, 2), room(2, 'bunk', 0, 4, 0, 1, 1)];
+  initial.walls = [{ x: 3, y: 1, z: 0, edge: 0, style: 'window_wall' }, { x: 8, y: 4, z: 0, edge: 1 }];
+  initial.doors = [{ x: 5, y: 2, z: 0, edge: 2 }];
+  await seed(page, initial);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  const furniture = () => page.evaluate(() => (window as ProbedWindow).__shipProbe!.scene.getObjectByName('deck-rooms-0')!
+    .children.filter(prop => prop.userData.furnitureCell).map(prop => ({ name: prop.name,
+      cell: prop.userData.furnitureCell as Cell, position: prop.position.toArray(), rotation: prop.rotation.y })));
+  const before = await furniture(), target = project(page, 3, 1);
+  if (interaction === 'selected') {
+    await page.mouse.click(target.x, target.y);
+    await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+    await page.locator('#top-funds').hover();
+  } else await page.mouse.move(target.x, target.y);
+  for (const [turn, rotation] of [1, 2, 3, 0].entries()) {
+    await page.keyboard.press('Shift+r');
+    await expect.poll(async () => (await saved(page))?.sim.rooms[0].rotation).toBe(rotation);
+    const current = (await saved(page))!, after = await furniture();
+    expect(current.sim.rooms[0]).toEqual({ ...initial.sim.rooms[0], rotation });
+    expect(current.sim.rooms[1]).toEqual(initial.sim.rooms[1]);
+    expect(current.sim.funds).toBe(initial.sim.funds);
+    expect(current.walls).toEqual(initial.walls);
+    expect(current.doors).toEqual(initial.doors);
+    expect(after).toHaveLength(before.length);
+    after.forEach((prop, index) => {
+      expect(prop.position).toEqual(before[index].position);
+      expect(prop.cell).toEqual(before[index].cell);
+      const own = initial.sim.rooms[0].cells.some(cell => cell.x === prop.cell.x && cell.y === prop.cell.y);
+      const expected = before[index].rotation - (own ? (turn + 1) * Math.PI / 2 : 0);
+      expect(Math.cos(prop.rotation - expected)).toBeCloseTo(1);
+      expect(Math.sin(prop.rotation - expected)).toBeCloseTo(0);
+    });
+  }
+  const result = (await saved(page))!, rendered = await furniture();
+  await page.reload();
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  expect((await saved(page))?.sim.rooms).toEqual(result.sim.rooms);
+  expect((await saved(page))?.walls).toEqual(initial.walls);
+  expect((await saved(page))?.doors).toEqual(initial.doors);
+  expect(await furniture()).toEqual(rendered);
+});
+
+test('R keeps the selected piece when hovering empty floor in a different room', async ({ page }) => {
+  const initial = starterSave();
+  initial.sim.rooms = [room(1, 'bunk', 0, 1), room(2, 'bunk', 3, 1, 0, 3, 3)];
+  initial.walls = [{ x: 0, y: 1, z: 0, edge: 0 }];
+  await seed(page, initial);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  const piece = project(page, 0, 1), empty = project(page, 5, 1);
+  await page.mouse.click(piece.x, piece.y);
+  await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+  await page.mouse.move(empty.x, empty.y);
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await saved(page))?.sim.rooms[0].cells[0].rotation).toBe(1);
+  expect((await saved(page))?.sim.rooms[1]).toEqual(initial.sim.rooms[1]);
+  expect((await saved(page))?.walls).toEqual(initial.walls);
+  expect((await saved(page))?.doors).toEqual(initial.doors);
+});
+
+test('R refreshes the hovered furnishing after the camera moves beneath a stationary pointer', async ({ page }) => {
+  await observeFurniture(page);
+  const initial = starterSave();
+  initial.sim.rooms = [room(1, 'bunk', 3, 1, 0, 1, 1), room(2, 'bunk', 6, 1, 0, 1, 1)];
+  await seed(page, initial);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  const target = project(page, 3, 1);
+  await page.mouse.move(target.x, target.y);
+  await page.evaluate(() => {
+    const camera = (window as ProbedWindow).__shipProbe!.camera;
+    camera.position.x += 3;
+    camera.updateMatrixWorld(true);
+  });
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await saved(page))?.sim.rooms[1].cells[0].rotation).toBe(1);
+  expect((await saved(page))?.sim.rooms[0]).toEqual(initial.sim.rooms[0]);
+});
+
+for (const interaction of ['selected', 'hovered'] as const) test(`R on an empty ${interaction} room tile does not rotate other furniture`, async ({ page }) => {
+  await observeFurniture(page);
+  const initial = starterSave();
+  initial.sim.rooms = [room(1, 'bunk', 3, 1, 0, 3, 3)];
+  await seed(page, initial);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as ProbedWindow).__shipProbe);
+  const furniture = () => page.evaluate(() => (window as ProbedWindow).__shipProbe!.scene.getObjectByName('deck-rooms-0')!
+    .children.filter(prop => prop.userData.furnitureCell).map(prop => ({ position: prop.position.toArray(), rotation: prop.rotation.y })));
+  const before = await furniture(), empty = project(page, 5, 1);
+  if (interaction === 'selected') {
+    await page.mouse.click(empty.x, empty.y);
+    await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+    await page.locator('#top-funds').hover();
+  } else await page.mouse.move(empty.x, empty.y);
+  await page.keyboard.press('r');
+  await expect.poll(furniture).toEqual(before);
+  expect((await saved(page))?.sim.rooms).toEqual(initial.sim.rooms);
+  expect((await saved(page))?.walls).toEqual(initial.walls);
+  expect((await saved(page))?.doors).toEqual(initial.doors);
+});
+
 for (const interaction of ['clicking', 'hovering'] as const) test(`${interaction} a raised slot cabinet rotates that furnishing instead of the floor behind it`, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -1175,7 +1329,7 @@ for (const interaction of ['clicking', 'hovering'] as const) test(`${interaction
     const group = scene.getObjectByName('deck-rooms-0')!;
     const candidates = group.children.filter(prop => prop.userData.furnitureCell).map(prop => {
       // Cabinet top, above the deck plane: floor-only picking lands in another tile.
-      const world = prop.localToWorld(prop.position.clone().set(0.22, 0.68, -0.4));
+      const world = prop.localToWorld(prop.position.clone().set(0.213, 0.5, -0.3));
       const direction = camera.getWorldDirection(world.clone());
       const floor = world.clone().addScaledVector(direction, -(world.y - group.position.y) / direction.y);
       const screen = world.clone().project(camera);
@@ -1640,7 +1794,7 @@ for (const interaction of ['selected', 'hovered'] as const) test(`R rotates stai
   expect(errors).toEqual([]);
 });
 
-test('up/down stairs place paired graphics and red-block when a neighbor deck has a room', async ({ page }) => {
+test('single stairs place paired graphics and red-block when a neighbor deck has a room', async ({ page }) => {
   const save = starterSave();
   save.sim.rooms = [room(1, 'bunk', 3, 2, 1, 1, 1)];
   save.sim.deckCount = 2;
@@ -1648,19 +1802,19 @@ test('up/down stairs place paired graphics and red-block when a neighbor deck ha
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#dock-tool-stairs').click();
-  await page.locator('[data-build-stair="up_down"]').click();
+  await page.locator('[data-build-stair="single"]').click();
   // Deck 0 targeting (4,2) aligns with the occupied (3,2) on the shorter deck above.
   await page.mouse.click(project(page, 4, 2, 11).x, project(page, 4, 2, 11).y);
   await expect(page.locator('#hud-toast')).toContainText(/Blocked/i);
   expect((await saved(page))?.stairs ?? []).toHaveLength(0);
-  // Clear path: place up/down at empty (1,1) — deck 0 gets up_down, deck 1 gets down.
+  // Clear path: a single stair at empty (1,1) pairs an up flight with a down landing.
   await page.locator('#dock-tool-stairs').click();
-  await page.locator('[data-build-stair="up_down"]').click();
+  await page.locator('[data-build-stair="single"]').click();
   await page.mouse.click(project(page, 1, 1, 11).x, project(page, 1, 1, 11).y);
   await expect.poll(async () => (await saved(page))?.stairs?.length).toBe(2);
   expect((await saved(page))!.stairs).toEqual(
     expect.arrayContaining([
-      { x: 1, y: 1, z: 0, graphic: 'up_down' },
+      { x: 1, y: 1, z: 0, graphic: 'up' },
       { x: 0, y: 1, z: 1, graphic: 'down' },
     ])
   );

@@ -20,7 +20,7 @@ export interface SavedWallSegment extends WallSegment { z: number }
 type WallPanel = { style: WallStyle; bowWindow?: boolean };
 
 /** Player stairs placement mode from the Stairs dock popup. */
-export type StairMode = 'column' | 'up_down' | 'up' | 'down';
+export type StairMode = 'single' | 'column';
 
 /** Per-cell stair graphic written by a placement mode (may differ across decks). */
 export type StairGraphic = 'column' | 'up_down' | 'up' | 'down';
@@ -745,10 +745,10 @@ export class DeckManager {
     this.stairs[z].set(`${x},${y}`, { graphic, ...(rotation ? { rotation } : {}) });
   }
 
-  /** Rotate the selected stair and its connected flights on aligned deck cells. */
-  rotateStair(x: number, y: number, z = this.activeDeck): PlacementRotation | null {
+  /** Rotate connected flights together; placement can supply a facing for a newly joined flight. */
+  rotateStair(x: number, y: number, z = this.activeDeck, targetRotation?: PlacementRotation): PlacementRotation | null {
     if (!this.hasStair(x, y, z)) return null;
-    const rotation = ((this.getStairRotation(x, y, z) + 1) % 4) as PlacementRotation;
+    const rotation = targetRotation ?? ((this.getStairRotation(x, y, z) + 1) % 4) as PlacementRotation;
     const linked = new Set<number>([z]);
     const pending = [z];
     const alignedX = (level: number) => x + deckColumnOffsetX(z, this.vesselClassId) - deckColumnOffsetX(level, this.vesselClassId);
@@ -781,15 +781,24 @@ export class DeckManager {
 
   /**
    * Cells a stair placement mode would write, relative to the targeted deck cell.
-   * Returns null when the mode cannot apply (e.g. Up with no higher deck).
-   * Up/Down writes whichever neighbors exist (needs at least one).
+   * Single stairs connect upward, or downward from the top deck.
+   * Returns null when the affected cells are unavailable or there is no neighboring deck.
    */
   planStairPlacement(
     mode: StairMode, x: number, y: number, z = this.activeDeck
   ): { x: number; y: number; z: number; graphic: StairGraphic }[] | null {
     if (!this.isBuildableCell(x, y, z)) return null;
     const plan = this.stairPlacementPlan(mode, x, y, z);
-    return plan?.every(c => this.isBuildableCell(c.x, c.y, c.z) && !this.isStructureCell(c.x, c.y, c.z)) ? plan : null;
+    if (!plan?.every(c => this.isBuildableCell(c.x, c.y, c.z) && !this.isStructureCell(c.x, c.y, c.z))) return null;
+    // Adding an upward flight to a down landing must retain the existing lower link.
+    return plan.map<StairCell>(cell => {
+      const existing = this.getStairGraphic(cell.x, cell.y, cell.z);
+      if (!existing || cell.graphic === 'column') return cell;
+      if (existing === 'column') return { ...cell, graphic: existing };
+      const up = DeckManager.stairGoesUp(existing) || DeckManager.stairGoesUp(cell.graphic);
+      const down = DeckManager.stairGoesDown(existing) || DeckManager.stairGoesDown(cell.graphic);
+      return { ...cell, graphic: up && down ? 'up_down' : cell.graphic };
+    });
   }
 
   private stairPlacementPlan(
@@ -810,24 +819,13 @@ export class DeckManager {
       }
       return aligned(cells);
     }
-    if (mode === 'up_down') {
-      const cells: { x: number; y: number; z: number; graphic: StairGraphic }[] = [
-        { x, y, z, graphic: 'up_down' },
-      ];
-      if (z + 1 < deckCount) cells.push({ x, y, z: z + 1, graphic: 'down' });
-      if (z - 1 >= 0) cells.push({ x, y, z: z - 1, graphic: 'up' });
-      // Need at least one vertical neighbor — single-deck ships use Stair Column instead.
-      if (cells.length < 2) return null;
-      return aligned(cells);
-    }
-    if (mode === 'up') {
-      if (z + 1 >= deckCount) return null;
+    if (z + 1 < deckCount) {
       return aligned([
         { x, y, z, graphic: 'up' },
         { x, y, z: z + 1, graphic: 'down' },
       ]);
     }
-    // down
+    // On the top deck, the same tool connects to the deck below.
     if (z - 1 < 0) return null;
     return aligned([
       { x, y, z, graphic: 'down' },

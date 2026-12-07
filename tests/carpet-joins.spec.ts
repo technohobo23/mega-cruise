@@ -7,7 +7,7 @@ import { ThreeAssets } from '@/systems/ThreeAssets';
 
 class GeometryAssets extends ThreeAssets {
   override surface<T extends THREE.Material>(key: string, create: () => T): T {
-    return key.startsWith('deck/')
+    return key.startsWith('deck/') || key.startsWith('casino/art/')
       ? super.surface<THREE.Material>(key, () => new THREE.MeshStandardMaterial()) as T
       : super.surface(key, create);
   }

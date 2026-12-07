@@ -1,4 +1,5 @@
 import { CRUISE_LENGTHS, ROOM_CATALOG } from '@/sim/data/catalog';
+import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getAssignedRoomIds, getEligibleRoomsForRole } from '@/sim/staffing';
 import type {
   CruiseLengthId,
@@ -97,7 +98,7 @@ function estimateStaffMeterBoosts(
         break;
       case 'bartender': {
         boredom += 1.2 * efficiency;
-        const hasCocktail = eligible.some((r) => r.typeId === 'cocktail_bar' && !r.broken);
+        const hasCocktail = eligible.some((r) => (r.typeId === 'cocktail_bar' || r.typeId === 'bar') && !r.broken);
         if (hasCocktail) hunger += 0.5 * efficiency;
         break;
       }
@@ -159,7 +160,7 @@ function structuralMeterRates(input: {
     const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
     const areaCap = room.cells.length * def.servePerCell * eff;
     if (def.category === 'food') {
-      foodServe += areaCap * (def.id === 'restaurant' ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
+      foodServe += areaCap * (def.id === 'restaurant' || isSpecialtyRestaurant(def.id) ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
     }
     if (def.category === 'fun') funServe += areaCap;
     if (def.category === 'utility') utilServe += areaCap;

@@ -228,7 +228,7 @@ test('players place and reload a standalone changing room beside a pool', async 
   }, sim.exportSaveData());
   await page.goto('/');
   await page.waitForFunction(() => Boolean((window as ChangingWindow).__changingProbe));
-  await page.locator('[data-bottom-menu="fun"]').click();
+  await page.locator('[data-bottom-menu="ops"]').click();
   await expect(page.locator('[data-build-room="changing_room"]')).toContainText('Changing Room');
   await page.locator('[data-build-room="changing_room"]').click();
   const point = await page.evaluate(elevation => {
@@ -244,7 +244,7 @@ test('players place and reload a standalone changing room beside a pool', async 
   await page.locator('#dock-tool-select').click();
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Changing Room');
-  await expect(page.locator('#room-inspector')).toContainText('Props face walls automatically');
+  await expect(page.locator('#room-inspector')).toContainText('R: rotate hovered or selected furniture');
   const before = (await savedRooms()).find(r => r.typeId === 'changing_room')!;
   await page.keyboard.press('r');
   expect((await savedRooms()).find(r => r.typeId === 'changing_room')!.rotation ?? 0).toBe(before.rotation ?? 0);

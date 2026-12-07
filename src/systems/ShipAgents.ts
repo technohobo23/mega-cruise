@@ -741,7 +741,7 @@ export class ShipAgents {
         }
       }
 
-      if (member.role === 'entertainer' && targetRoom.typeId === 'show_lounge' && !targetRoom.broken) {
+      if (member.role === 'entertainer' && (targetRoom.typeId === 'show_lounge' || targetRoom.typeId === 'theater') && !targetRoom.broken) {
         const stage = this.showStageQuery ? this.showStageQuery(targetRoom) : showLoungeStage(targetRoom.cells,
           targetRoom.rotation ?? 0, cell => doorEdgesForCell(cell.x, cell.y, targetRoom.z, this.hasDoor),
           (cell, edge) => this.hasWall(cell.x, cell.y, edge, targetRoom.z));

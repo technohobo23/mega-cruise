@@ -3,6 +3,7 @@ import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { bridgePlacement } from '@/systems/BridgeLayout';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
+import { buildBridgeFlag } from '@/systems/BridgeFlag';
 
 export { hasForwardBridge } from '@/systems/BridgeLayout';
 
@@ -101,5 +102,6 @@ export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
   assets.batch(rails);
 
   buildBridgeWeather(bridge, assets, beam);
+  buildBridgeFlag(bridge, assets, -0.35, 0.66, -height * 0.37, 1.1);
   return bridge;
 }

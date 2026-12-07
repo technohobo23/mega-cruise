@@ -46,7 +46,7 @@ test('the funnel island blocks construction and routes around its top-deck footp
   expect(sim.placeRoom('hallway', 18, 5, 10).ok).toBe(true);
   const deck = new DeckManager(70, 12, 12, 'tiamat');
   expect(deck.isBuildableCell(18, 5, 11)).toBe(true); // Retain the physical deck beneath the platform.
-  expect(deck.planStairPlacement('up', 18, 5, 10)).toBeNull();
+  expect(deck.planStairPlacement('single', 18, 5, 10)).toBeNull();
   const path = deck.findTilePath(14, 0, 23, 11, 11);
   expect(path.length).toBeGreaterThan(0);
   expect(path.every(cell => !deck.isStructureCell(cell.x, cell.y, 11))).toBe(true);

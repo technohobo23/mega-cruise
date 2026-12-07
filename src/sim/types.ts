@@ -10,7 +10,20 @@ export type RoomCategory = 'cabin' | 'food' | 'fun' | 'utility' | 'ops' | 'hallw
  */
 export type RoomCountMode = 'per_room' | 'per_cell';
 
+export type FoodVenueId =
+  | 'hot_dog_stand'
+  | 'pizza_stand'
+  | 'sushi_bar'
+  | 'bar'
+  | 'hibachi'
+  | 'steakhouse'
+  | 'mexican_restaurant'
+  | 'italian_restaurant'
+  | 'thai_restaurant'
+  | 'chinese_restaurant';
+
 export type RoomTypeId =
+  | FoodVenueId
   | 'bunk'
   | 'staff_cabin'
   | 'snack'

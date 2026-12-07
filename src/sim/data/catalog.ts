@@ -9,6 +9,7 @@ import {
   TechId,
   TierUnlockDef,
 } from '@/sim/types';
+import { FOOD_VENUES, FOOD_VENUE_IDS } from '@/sim/data/foodVenues';
 
 export const STARTING_FOOTPRINT = { width: 10, height: 6, decks: 1 };
 
@@ -22,7 +23,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     summary: 'Build your first deck: leave a hallway from the Gangway, add Cabins, Food, Toilets & Slots, and profit on Voyage #1.',
     unlocks: [
       'Passenger Cabin (Lv 1: Single) & Crew Cabin',
-      'Food Area (Lv 1: Snack Bar → Cocktail Bar) & Restroom (Toilet)',
+      'Hot Dog Stand, Pizza Stand, Sushi Bar, Bar & Restroom (Toilet)',
       'Entertainment (Lv 1: unattended Slot Floor or live Show Lounge)',
       'Starter Crew: Janitor, Short Order Cook, Bartender, Entertainer & Builder',
       '1-Day Harbor Trip (Bait Bay)',
@@ -37,6 +38,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     summary: 'Unlocks the Tier-2 upgrade ceiling (buy each license in Ship Upgrades), Smart Manager AI, Lido Pools, and 2-Day cruises.',
     unlocks: [
       'Click-to-Upgrade Lv 2 Rooms: Double Cabin, Seafood Buffet, Blackjack',
+      'Specialty Restaurants: Hibachi, Steak House, Mexican, Italian, Thai & Chinese',
       'New Zones: Pool, Pool Deck, top-deck Waterslide Park & Security Brig',
       'Smart Manager Auto-Crew AI + Casino Dealers',
       'Ship Mechanics for underway repairs',
@@ -156,6 +158,7 @@ export const SHIP_CLASSES: { stars: number; name: string; minReputation: number 
 ];
 
 export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
+  ...FOOD_VENUES,
   bunk: {
     id: 'bunk',
     name: 'Passenger Cabin (Lv 1: Single)',
@@ -757,6 +760,7 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'bunk',
   'staff_cabin',
   'snack',
+  ...FOOD_VENUE_IDS,
   'cocktail_bar',
   'toilet',
   'slots',
@@ -974,14 +978,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 400,
     wagePerDay: 160,
     requiredTier: 1,
-    perkSummary: 'Snack Bars & Buffets — keeps casual food flying and mess under control.',
+    perkSummary: 'Snack Bars, food stands, Sushi Bars, specialty restaurants & Buffets — cooks meals and keeps the kitchen clean.',
   },
   bartender: {
     label: 'Bartender',
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Cocktail Bar & Pool Deck — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
+    perkSummary: 'Bars, Cocktail Bars & Pool Deck — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
   },
   entertainer: {
     label: 'Entertainer',
@@ -1018,14 +1022,14 @@ export const STAFF_ROLE_INFO: Record<
     wagePerDay: 420,
     requiredTier: 3,
     requiredTech: 'unlock_restaurant',
-    perkSummary: 'Michelin Restaurant only — required to open fine dining; huge margins & Happiness.',
+    perkSummary: 'Michelin dining, Sushi Bars & specialty restaurants — opens fine dining and boosts kitchen revenue & Happiness.',
   },
   waiter: {
     label: 'Waiter',
     hireCost: 650,
     wagePerDay: 250,
     requiredTier: 1,
-    perkSummary: 'Hireable from Day 1 — pairs with Chef for +15% Michelin combo; lightly covers large Slot Floors too.',
+    perkSummary: 'Hireable from Day 1 — adds a service bonus at Michelin and specialty restaurants; lightly covers large Slot Floors too.',
   },
   medic: {
     label: 'Ship Medic',

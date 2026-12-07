@@ -34,7 +34,7 @@ test('adding decks inserts a usable stern row into every lower deck and retains 
   expect(column.map(c => [c.x, c.z])).toEqual([[11, 0], [10, 1], [9, 2]]);
   for (const cell of column) deck.setStair(cell.x, cell.y, cell.graphic, cell.z);
   expect(deck.computeShipAccessConnectivity([]).stairsConnectAllDecks).toBe(true);
-  expect(deck.planStairPlacement('up', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
+  expect(deck.planStairPlacement('single', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
   expect(deck.planStairPlacement('column', 0, 3, 0)).toBeNull();
 });
 

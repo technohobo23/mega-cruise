@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { GameSim } from '@/sim/GameSim';
 
-test('whole-room rotation preserves independent furniture offsets and the room footprint', () => {
+test('rotating all furnishings in place preserves independent offsets and the room footprint', () => {
   let redraws = 0, saves = 0;
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {},
     onRoomsChanged: () => redraws++, onSaveRequested: () => saves++ });

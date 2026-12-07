@@ -72,19 +72,18 @@ test('doorways and irregular footprints keep the full stage inside clear room ce
   }
 });
 
-test('R on any lounge furniture rotates the whole layout, preserves the footprint and survives reload', () => {
+test('rotating lounge contents preserves the footprint and survives reload', () => {
   const assets = new GeometryAssets(), renderer = new ShipRenderer(new THREE.Scene(), assets);
   const deck = new DeckManager(10, 6, 1);
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {},
     onRoomsChanged: () => renderer.redrawRooms(deck, sim.getSnapshot()) });
   try {
     const room = lounge();
-    room.cells[0].rotation = 3; // Older individual offsets cannot break up the layout.
     sim.importSaveData({ ...sim.exportSaveData(), rooms: [room], nextRoomSeq: 2 });
     const original = structuredClone(sim.getSnapshot().rooms[0]);
     const funds = sim.getSnapshot().funds;
     for (const rotation of [1, 2, 3, 0]) {
-      expect(sim.rotateFurniture(room.id, 3, 3)).toEqual({ ok: true });
+      expect(sim.rotateRoomContents(room.id)).toEqual({ ok: true });
       const current = sim.getSnapshot().rooms[0];
       expect(current.rotation).toBe(rotation);
       expect(current.cells.map(({ x, y }) => ({ x, y }))).toEqual(original.cells.map(({ x, y }) => ({ x, y })));
@@ -172,7 +171,7 @@ test('detailed stage, seating and performing entertainers fit below the ceiling'
 type ProbedWindow = Window & { __THREE_DEVTOOLS__?: EventTarget;
   __loungeProbe?: { scene: THREE.Scene; camera: THREE.Camera } };
 
-test('live lounge: hiring adds a performer and R rotates the complete room across reload', async ({ page }, testInfo) => {
+test('live lounge: R rotates a selected stage, Shift+R rotates the contents, and walls stay fixed across reload', async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const room = lounge(4, 4);
@@ -222,9 +221,21 @@ test('live lounge: hiring adds a performer and R rotates the complete room acros
   });
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Show Lounge');
-  await expect(page.locator('#room-inspector')).toContainText('stage stays centered');
+  await expect(page.locator('#room-inspector')).toContainText('Shift+R: rotate all room contents');
+  await page.locator('#top-funds').hover();
+  const beforePiece = await page.evaluate(() => (window as ProbedWindow).__loungeProbe!.scene.getObjectByName('deck-rooms-0')!
+    .children.filter(prop => prop.userData.furnitureCell).map(prop => ({ name: prop.name,
+      cell: prop.userData.furnitureCell, position: prop.position.toArray(), rotation: prop.rotation.y })));
+  await page.keyboard.press('r');
+  await expect.poll(async () => (await live()).rotation).toBe(-Math.PI / 2);
+  const pieceState = await page.evaluate(() => (window as ProbedWindow).__loungeProbe!.scene.getObjectByName('deck-rooms-0')!
+    .children.filter(prop => prop.userData.furnitureCell).map(prop => ({ name: prop.name,
+      cell: prop.userData.furnitureCell, position: prop.position.toArray(), rotation: prop.rotation.y })));
+  expect(pieceState.filter(prop => prop.name !== 'show-lounge-stage')).toEqual(beforePiece.filter(prop => prop.name !== 'show-lounge-stage'));
+  for (let turn = 0; turn < 3; turn++) await page.keyboard.press('r');
+  await expect.poll(async () => (await live()).rotation).toBeCloseTo(0);
   for (const rotation of [1, 2, 3, 0, 1]) {
-    await page.keyboard.press('r');
+    await page.keyboard.press('Shift+r');
     await expect.poll(async () => (await live()).rotation).toBe(-rotation * Math.PI / 2);
     const state = await live();
     expect(rotation % 2 ? state.position[2] : state.position[0]).toBe(2.5);
@@ -232,6 +243,11 @@ test('live lounge: hiring adds a performer and R rotates the complete room acros
   }
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!).sim.rooms
     .find((room: { id: string }) => room.id === 'room-show').rotation)).toBe(1);
+  expect(await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('mega_cruise_save_v2')!);
+    return { walls: saved.walls, doors: saved.doors,
+      cells: saved.sim.rooms.find((room: { id: string }) => room.id === 'room-show').cells.map(({ x, y }: { x: number; y: number }) => ({ x, y })) };
+  })).toEqual({ walls: [], doors: [], cells: room.cells });
   await page.reload();
   await page.waitForFunction(() => Boolean((window as ProbedWindow).__loungeProbe));
   await expect.poll(async () => (await live()).rotation).toBe(-Math.PI / 2);

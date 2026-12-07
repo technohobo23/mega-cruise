@@ -3,12 +3,19 @@ import { RoomTypeId } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 import { CabinMaterials, isCabinType } from '@/systems/CabinMaterials';
 import { cruiseCarpet } from '@/systems/CarpetMaterials';
+import { isFoodVenue } from '@/sim/data/foodVenues';
+import { foodVenueFloor } from '@/systems/FoodVenueFloors';
 
 const FLOOR_COLORS: Record<RoomTypeId, [string, string]> = {
   bunk: ['#567b83', '#668c92'], staff_cabin: ['#657b69', '#738a76'],
   cabin: ['#478888', '#589a96'], deluxe_cabin: ['#816586', '#9a809c'],
   snack: ['#eedbc0', '#a96e59'], cocktail_bar: ['#405969', '#597481'],
   buffet: ['#e7d7b9', '#cfbf9e'], restaurant: ['#e7deca', '#8da6a0'],
+  hot_dog_stand: ['#f1dfbd', '#ba5746'], pizza_stand: ['#eedbb8', '#af5140'],
+  sushi_bar: ['#d0c4a3', '#778c75'], bar: ['#594331', '#83684b'],
+  hibachi: ['#51423b', '#a18464'], steakhouse: ['#664635', '#916c4e'],
+  mexican_restaurant: ['#d6a46e', '#479a9c'], italian_restaurant: ['#e6d8b6', '#a96952'],
+  thai_restaurant: ['#8b7050', '#bfad78'], chinese_restaurant: ['#e1c8a0', '#af6551'],
   toilet: ['#e1ebe2', '#a7c5bd'], medbay: ['#dce8db', '#b0d0bd'],
   slots: ['#564363', '#6d5477'], blackjack: ['#325f55', '#3b7365'],
   pool: ['#3da5b1', '#6cc8ce'], show_lounge: ['#6f3b87', '#9c5bb2'],
@@ -64,6 +71,7 @@ export class DeckMaterials {
   }
 
   room(type: RoomTypeId): THREE.MeshStandardMaterial {
+    if (isFoodVenue(type)) return foodVenueFloor(this.assets, type);
     if (type === 'pool') return this.teak;
     if (isCabinType(type)) return this.cabins.floor(type);
     if (type === 'hallway') return cruiseCarpet(this.assets, 'promenade');
@@ -84,7 +92,8 @@ export class DeckMaterials {
     const colors = FLOOR_COLORS[type];
     ctx.fillStyle = colors[0];
     ctx.fillRect(0, 0, 128, 128);
-    if (['snack', 'toilet', 'medbay', 'restaurant', 'buffet', 'waterslide'].includes(type)) {
+    if (['snack', 'hot_dog_stand', 'pizza_stand', 'mexican_restaurant', 'italian_restaurant',
+      'chinese_restaurant', 'toilet', 'medbay', 'restaurant', 'buffet', 'waterslide'].includes(type)) {
       for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) {
         ctx.fillStyle = colors[(x + y) % 2];
         ctx.fillRect(x * 32 + 1, y * 32 + 1, 30, 30);

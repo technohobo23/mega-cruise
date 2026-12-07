@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { openDeckPlate } from '@/systems/DeckOpenings';
 import { DeckManager, isSlantedWall, StairCell, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
+import { isFoodVenue } from '@/sim/data/foodVenues';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot, VesselClassId } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
@@ -30,6 +31,8 @@ import { buildTiamatStacks } from '@/systems/TiamatStacks';
 import { buildTiamatBridge } from '@/systems/TiamatBridge';
 import { deckColumnOffsetX, sternExtension, TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 import type { ShowStageLayout } from '@/systems/ShowLoungeLayout';
+import type { FlagId } from '@/sim/types';
+import { updateBridgeFlag } from '@/systems/BridgeFlag';
 
 type FloorRect = { x0: number; x1: number; y0: number; y1: number };
 type StairCutaway = { x: number; y: number; halfX: number; halfY: number };
@@ -93,6 +96,7 @@ export class ShipRenderer {
   private showAllCeilings = false;
   private tiamat = false;
   private vesselClassId: VesselClassId = 'coastal_bucket';
+  private activeFlag: FlagId = 'domestic';
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private hasWall: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private slantedGlassCells = new Set<string>();
@@ -135,7 +139,7 @@ export class ShipRenderer {
     return this.showAllCeilings;
   }
 
-  redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'>): void {
+  redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'> & Partial<Pick<SimSnapshot, 'activeFlag'>>): void {
     this.tiamat = snap.vesselClassId === 'tiamat';
     this.vesselClassId = snap.vesselClassId;
     this.deckCount = deck.getDeckCount();
@@ -143,11 +147,19 @@ export class ShipRenderer {
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck(), this.vesselClassId);
     this.prepareHullView(deck);
+    this.setFlag(snap.activeFlag ?? this.activeFlag);
+    updateBridgeFlag(this.hull, this.assets, this.activeFlag);
     this.buildFloor(deck);
     this.redrawRooms(deck, snap);
     this.redrawCeilings(deck, snap);
     this.redrawWalls(deck);
     this.gangway.visible = !this.exteriorOnly && deck.getActiveDeck() === 0 && snap.phase === 'drydock';
+  }
+
+  setFlag(id: FlagId): void {
+    if (id === this.activeFlag) return;
+    this.activeFlag = id;
+    for (const hull of this.hullViews.values()) updateBridgeFlag(hull, this.assets, id);
   }
 
   private bindDeckQueries(deck: DeckManager): void {
@@ -361,13 +373,14 @@ export class ShipRenderer {
     onlyCells?: Set<string>,
     blockedCells: ReadonlySet<string> = this.slantedGlassCells
   ): ShowStageLayout | null {
+    const theater = typeId === 'theater';
     const cabinType = isCabinType(typeId) ? typeId : null;
     const rotations = new Map(roomCells.map(cell => [`${cell.x},${cell.y}`, cell.rotation ?? rotation]));
     // Keep furniture seeds on the original core coordinates when stern rows move a room.
     const sternRows = sternExtension(this.deckCount, z, undefined, this.vesselClassId);
     const plan: PropPlacement[] = planRoomProps(
       typeId,
-      roomCells.filter(cell => typeId !== 'show_lounge' || !blockedCells.has(`${z}:${cell.x},${cell.y}`))
+      roomCells.filter(cell => (typeId !== 'show_lounge' && !theater && !isFoodVenue(typeId)) || !blockedCells.has(`${z}:${cell.x},${cell.y}`))
         .map(cell => ({ ...cell, x: cell.x - sternRows })),
       (cell) => doorEdgesForCell(cell.x + sternRows, cell.y, z, this.hasDoor),
       seedKey,
@@ -378,17 +391,20 @@ export class ShipRenderer {
     for (const slot of plan) {
       slot.cell = { ...slot.cell, x: slot.cell.x + sternRows };
       if (blockedCells.has(`${z}:${slot.cell.x},${slot.cell.y}`)) continue;
-      if (onlyCells && typeId !== 'show_lounge' && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
-      if (slot.stage) showStage = { ...slot.stage, cell: slot.cell, rotation: slot.rotation,
-        position: { x: slot.stage.position.x + sternRows, y: slot.stage.position.y } };
-      const propRotation = (typeId === 'show_lounge' ? slot.rotation
+      if (onlyCells && typeId !== 'show_lounge' && !theater && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
+      const showOffset = ((rotations.get(`${slot.cell.x},${slot.cell.y}`) ?? rotation) - rotation + 4) % 4;
+      const propRotation = (typeId === 'show_lounge' || theater ? (slot.rotation + showOffset) % 4
         : (slot.rotation + (rotations.get(`${slot.cell.x},${slot.cell.y}`) ?? rotation)) % 4) as PlacementRotation;
+      // A stage is one multi-tile piece. Turning its design keeps its occupied rectangle fixed.
+      const stageSize = slot.stage && showOffset % 2 ? { ...slot.stage, width: slot.stage.depth, depth: slot.stage.width } : slot.stage;
+      if (stageSize) showStage = { ...stageSize, cell: slot.cell, rotation: propRotation,
+        position: { x: stageSize.position.x + sternRows, y: stageSize.position.y } };
       const firstChild = parent.children.length;
       if (cabinType && slot.moduleIndex && slot.moduleIndex > 0) {
         this.models.buildCabinAnnex(cabinType, parent, slot.cell.x, slot.cell.y, propRotation, slot.moduleIndex);
       } else {
         this.models.build(typeId, parent, slot.stage ? slot.stage.position.x + sternRows : slot.cell.x,
-          slot.stage?.position.y ?? slot.cell.y, propRotation, slot.variant, slot.stage);
+          slot.stage?.position.y ?? slot.cell.y, propRotation, slot.variant, stageSize, slot.foodService);
       }
       const prop = parent.children[firstChild];
       if (prop) {
@@ -418,6 +434,11 @@ export class ShipRenderer {
       });
       if (parts.length) this.furnitureTargets.push({ cell, deck: Number(parent.userData.deck), bounds, parts });
     }
+  }
+
+  /** Uses the rendered prop plan, including empty and glass-cleared room tiles. */
+  hasFurniture(x: number, y: number, deck: number): boolean {
+    return this.furnitureTargets.some(target => target.deck === deck && target.cell.x === x && target.cell.y === y);
   }
 
   /** Select the visible furnishing, including its raised surfaces, on the active deck. */
@@ -761,11 +782,12 @@ export class ShipRenderer {
       minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
     const path = shape.getPoints(32).map(p => new THREE.Vector2(p.x, -p.y));
     const runs = connectedRailRuns(path, gaps);
-    // Aft terraces and Tiamat's stern canyon retain their level handrails and full-height posts.
+    // Aft terraces, Tiamat's stern canyon and the gangway retain full-height rail ends.
     const sternLimit = this.tiamat ? (deck >= TIAMAT_STERN.canyonStartDeck ? TIAMAT_STERN.canyonLength - 0.5 : -0.5)
       : sternExtension(this.deckCount, deck, undefined, this.vesselClassId) - 0.5;
     for (const run of runs) {
-      const layout = railRunLayout(run, point => point.x <= sternLimit);
+      const layout = railRunLayout(run, point => point.x <= sternLimit || (gateX !== null
+        && Math.abs(point.y - SHIP_RAIL_Z) < 1e-6 && Math.abs(point.x - gateX) <= BOARDING_WIDTH / 2 + 1e-6));
       for (let i = 1; i < layout.topRail.length; i++) {
         const from = layout.topRail[i - 1].clone().add(new THREE.Vector3(offsetX, elevation, 0));
         const to = layout.topRail[i].clone().add(new THREE.Vector3(offsetX, elevation, 0));

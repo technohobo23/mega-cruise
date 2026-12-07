@@ -3,6 +3,7 @@ import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { bridgePlacement } from '@/systems/BridgeLayout';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
+import { buildBridgeFlag } from '@/systems/BridgeFlag';
 
 /** The bridge sits one level above the top deck, supported only by that deck's stern apron. */
 export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, height: number, deckCount: number): THREE.Group {
@@ -143,5 +144,6 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
   }
   const weather = buildBridgeWeather(bridge, assets, depth, 0.52);
   weather.position.y = 0.745;
+  buildBridgeFlag(bridge, assets, 0.25, 0.743, -depth * 0.32, 0.9);
   return bridge;
 }

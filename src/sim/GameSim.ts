@@ -1,4 +1,5 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
+import type { DeckManager } from '@/core/DeckManager';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
 import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
 import {
@@ -17,6 +18,7 @@ import {
 } from '@/sim/data/catalog';
 import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
+import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
@@ -66,7 +68,27 @@ import {
   VoyageSummary,
 } from '@/sim/types';
 
+export interface BuildLayoutState {
+  walls: ReturnType<DeckManager['exportAllWalls']>;
+  doors: ReturnType<DeckManager['exportAllDoors']>;
+  stairs: ReturnType<DeckManager['exportAllStairs']>;
+  deckOpenings?: ReturnType<DeckManager['exportDeckOpenings']>;
+  activeDeck: number;
+}
+
+interface BuildState {
+  context: string;
+  rooms: RoomInstance[];
+  staff: Pick<StaffMember, 'id' | 'assignedRoomId' | 'assignedRoomIds' | 'activeRoomId'>[];
+  funds: number;
+  reputation: number;
+  milestones: string[];
+  layout?: BuildLayoutState;
+}
+
 export interface DeckSyncCallbacks {
+  captureBuildLayout?: () => BuildLayoutState;
+  restoreBuildLayout?: (layout: BuildLayoutState) => void;
   onResizeFootprint: (width: number, height: number) => void;
   onAddDeck: () => void;
   onRoomsChanged?: () => void;
@@ -216,10 +238,104 @@ export class GameSim {
   private drydockTickAccumSec = 0;
 
   private listeners = new Set<Listener>();
+  private buildHistory: { before: BuildState; after: BuildState }[] = [];
+  private buildActionDepth = 0;
+  private pendingBuild: BuildState | null = null;
 
   constructor(private readonly deckCallbacks: DeckSyncCallbacks) {
     this.syncTierUnlocks(false);
     this.seedStarterShip();
+  }
+
+  private buildContext(): string {
+    return `${this.activeShipId}:${this.vesselClassId}:${this.hullWidth}:${this.hullHeight}:${this.deckCount}:${this.voyageNumber}`;
+  }
+
+  private captureBuildState(): BuildState {
+    return {
+      context: this.buildContext(), rooms: structuredClone(this.rooms),
+      staff: this.staff.map(({ id, assignedRoomId, assignedRoomIds, activeRoomId }) =>
+        ({ id, assignedRoomId, assignedRoomIds: [...assignedRoomIds], activeRoomId })),
+      funds: this.funds, reputation: this.reputation, milestones: [...this.completedMilestones],
+      layout: this.deckCallbacks.captureBuildLayout?.(),
+    };
+  }
+
+  /** Nested edits (blueprint pastes and clear drags) share one of the ten undo slots. */
+  beginBuildAction(): void {
+    if (this.buildActionDepth++ === 0) {
+      this.pendingBuild = this.phase === 'drydock' ? this.captureBuildState() : null;
+    }
+  }
+
+  endBuildAction(): void {
+    if (this.buildActionDepth === 0 || --this.buildActionDepth > 0) return;
+    const before = this.pendingBuild;
+    this.pendingBuild = null;
+    if (!before || this.phase !== 'drydock' || before.context !== this.buildContext()) return;
+    const after = this.captureBuildState();
+    // Failed placements, selection and preview changes never consume an undo slot.
+    const layoutKey = (layout?: BuildLayoutState) => layout && JSON.stringify({ ...layout, activeDeck: 0 });
+    if (JSON.stringify(before.rooms) === JSON.stringify(after.rooms) && layoutKey(before.layout) === layoutKey(after.layout)) return;
+    this.buildHistory.push({ before, after });
+    if (this.buildHistory.length > 10) this.buildHistory.shift();
+  }
+
+  withBuildAction<T>(action: () => T): T {
+    this.beginBuildAction();
+    try { return action(); }
+    finally { this.endBuildAction(); }
+  }
+
+  undoBuildAction(): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to undo build moves.' };
+    if (this.buildActionDepth > 0) return { ok: false, message: 'Finish the current move first.' };
+    const entry = this.buildHistory[this.buildHistory.length - 1];
+    if (!entry || entry.before.context !== this.buildContext()) {
+      this.buildHistory = [];
+      return { ok: false, message: 'No build moves to undo.' };
+    }
+    const { before, after } = entry;
+    const funds = this.funds + before.funds - after.funds;
+    if (funds < 0) return { ok: false, message: 'Not enough funds to undo this move.' };
+    this.buildHistory.pop();
+    // Preserve subsequent loans, hires, purchases and crew maintenance.
+    const currentRooms = new Map(this.rooms.map(room => [room.id, room]));
+    const afterRooms = new Map(after.rooms.map(room => [room.id, room]));
+    this.rooms = structuredClone(before.rooms).map(room => {
+      const current = currentRooms.get(room.id), changed = afterRooms.get(room.id);
+      if (current && changed) {
+        if (room.cleanliness === changed.cleanliness) room.cleanliness = current.cleanliness;
+        if (room.broken === changed.broken) room.broken = current.broken;
+      }
+      return room;
+    });
+    const roomIds = new Set(this.rooms.map(room => room.id));
+    for (const member of this.staff) {
+      const previous = before.staff.find(staff => staff.id === member.id);
+      const changed = after.staff.find(staff => staff.id === member.id);
+      if (previous && changed) {
+        if (previous.assignedRoomId !== changed.assignedRoomId && member.assignedRoomId === changed.assignedRoomId)
+          member.assignedRoomId = previous.assignedRoomId;
+        if (JSON.stringify(previous.assignedRoomIds) !== JSON.stringify(changed.assignedRoomIds) &&
+          JSON.stringify(member.assignedRoomIds) === JSON.stringify(changed.assignedRoomIds))
+          member.assignedRoomIds = [...previous.assignedRoomIds];
+        if (previous.activeRoomId !== changed.activeRoomId && member.activeRoomId === changed.activeRoomId)
+          member.activeRoomId = previous.activeRoomId;
+      }
+      member.assignedRoomIds = member.assignedRoomIds.filter(id => roomIds.has(id));
+      if (member.assignedRoomId && !roomIds.has(member.assignedRoomId)) member.assignedRoomId = null;
+      if (member.activeRoomId && !roomIds.has(member.activeRoomId)) member.activeRoomId = null;
+    }
+    this.funds = funds;
+    this.reputation += before.reputation - after.reputation;
+    for (const id of after.milestones) if (!before.milestones.includes(id)) this.completedMilestones.delete(id);
+    this.voyageDispatchLock.clear();
+    if (before.layout) this.deckCallbacks.restoreBuildLayout?.(before.layout);
+    this.deckCallbacks.onRoomsChanged?.();
+    this.pushLog('Undid the last build move.', 'info');
+    this.emit();
+    return { ok: true };
   }
 
   /** Call whenever walls change on the deck so hallway connectivity & overlays refresh live. */
@@ -297,6 +413,8 @@ export class GameSim {
 
   importSaveData(raw: Record<string, unknown>): boolean {
     if (!raw || raw.v !== 1 || typeof raw.funds !== 'number') return false;
+    this.buildHistory = [];
+    this.pendingBuild = null;
     this.phase = 'drydock';
     this.voyageNumber = Number(raw.voyageNumber ?? 0);
     this.sailedVoyages = Math.max(
@@ -397,6 +515,10 @@ export class GameSim {
   }
 
   private emit(): void {
+    if (this.phase !== 'drydock' || (this.buildHistory.length > 0 &&
+      this.buildHistory[this.buildHistory.length - 1].before.context !== this.buildContext())) {
+      this.buildHistory = [];
+    }
     const snap = this.getSnapshot();
     for (const fn of this.listeners) fn(snap);
     if (this.phase === 'drydock') {
@@ -499,6 +621,12 @@ export class GameSim {
     return this.rooms.find(
       (r) => r.z === z && r.cells.some((c) => c.x === x && c.y === y)
     );
+  }
+
+  /** Hallway carpet is replaceable floor when constructing another room type. */
+  getRoomBlockingPlacement(typeId: RoomTypeId, x: number, y: number, z: number): RoomInstance | undefined {
+    const room = this.getRoomAt(x, y, z);
+    return room?.typeId === 'hallway' && typeId !== 'hallway' ? undefined : room;
   }
 
   /**
@@ -967,11 +1095,11 @@ export class GameSim {
       );
     }
     if (!hallway.stairsConnectAllDecks) {
-      const decks = hallway.unreachableDeckZs.map((z) => `D${z}`).join(', ');
+      const decks = hallway.unreachableDeckZs.map((z) => `Deck ${z + 1}`).join(', ');
       blockers.push(
         this.deckCount <= 1
           ? 'Place stairs so every deck links to the Gangway.'
-          : `Decks ${decks || 'above D0'} need unobstructed player stairs linking down to the Gangway.`
+          : `${decks || 'Upper decks'} need unobstructed player stairs linking down to the Gangway.`
       );
     }
     if (closedNotes.length > 0) warnings.push(closedNotes[0]);
@@ -1589,6 +1717,20 @@ export class GameSim {
     origin?: { x: number; y: number },
     rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
+    return this.withBuildAction(() => this.placeZoneRectInternal(typeId, x0, y0, x1, y1, z, expandCabin, origin, rotation));
+  }
+
+  private placeZoneRectInternal(
+    typeId: RoomTypeId,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    z: number,
+    expandCabin = false,
+    origin?: { x: number; y: number },
+    rotation: PlacementRotation = 0
+  ): { ok: boolean; message?: string } {
     const minX = Math.min(x0, x1);
     const maxX = Math.max(x0, x1);
     const minY = Math.min(y0, y1);
@@ -1626,7 +1768,7 @@ export class GameSim {
           if (isHallway) continue;
           return { ok: false, message: this.accessBlockMessage(z, false) };
         }
-        const occupant = this.getRoomAt(x, y, z);
+        const occupant = this.getRoomBlockingPlacement(typeId, x, y, z);
         if (occupant && occupant !== extendTarget) {
           return { ok: false, message: `Tile (${x}, ${y}) is already occupied — drag over empty floor.` };
         }
@@ -1662,6 +1804,7 @@ export class GameSim {
           message: `Need $${totalCost.toLocaleString()} for ${cells.length} new tiles (Loans always available!).`,
         };
       }
+      this.removeHallwayCells(cells, z);
       this.funds -= totalCost;
       // New cells retain the orientation shown by the construction ghost.
       extendTarget.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y, rotation })));
@@ -1701,6 +1844,7 @@ export class GameSim {
       if (this.funds < totalCost) {
         return { ok: false, message: `Need $${totalCost.toLocaleString()} for ${cells.length} tiles (Loans always available!).` };
       }
+      this.removeHallwayCells(cells, z);
       this.funds -= totalCost;
       adjacentSame.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y })));
       const serveCap = adjacentSame.cells.length * def.servePerCell;
@@ -1729,6 +1873,7 @@ export class GameSim {
       return { ok: false, message: `Need $${totalCost.toLocaleString()} (take a Bank Loan anytime!).` };
     }
 
+    this.removeHallwayCells(cells, z);
     this.funds -= totalCost;
     const room = this.createRoomInternal(typeId, cells[0].x, cells[0].y, z, rotation);
     room.cells = cells;
@@ -1757,6 +1902,17 @@ export class GameSim {
     expandCabin = false,
     rotation: PlacementRotation = 0
   ): { ok: boolean; message?: string } {
+    return this.withBuildAction(() => this.placeRoomInternal(typeId, x, y, z, expandCabin, rotation));
+  }
+
+  private placeRoomInternal(
+    typeId: RoomTypeId,
+    x: number,
+    y: number,
+    z: number,
+    expandCabin = false,
+    rotation: PlacementRotation = 0
+  ): { ok: boolean; message?: string } {
     const footprint = ROOM_CATALOG[typeId].fixedFootprint;
     if (footprint) {
       const width = rotation % 2 ? footprint.height : footprint.width;
@@ -1777,7 +1933,7 @@ export class GameSim {
     if (this.isAccessReserved(x, y, z)) {
       return { ok: false, message: this.accessBlockMessage(z, typeId === 'hallway') };
     }
-    if (this.getRoomAt(x, y, z)) {
+    if (this.getRoomBlockingPlacement(typeId, x, y, z)) {
       return { ok: false, message: 'Tile already occupied. Use Demolish or pick an empty tile.' };
     }
     const def = ROOM_CATALOG[typeId];
@@ -1790,6 +1946,7 @@ export class GameSim {
       if (this.funds < tileCost) {
         return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
       }
+      this.removeHallwayCells([{ x, y }], z);
       this.funds -= tileCost;
       adjacentSame.cells.push({ x, y, rotation });
       const newCap = adjacentSame.cells.length * def.servePerCell;
@@ -1823,6 +1980,7 @@ export class GameSim {
     if (this.funds < buildCost) {
       return { ok: false, message: `Need $${buildCost} (have $${Math.round(this.funds)} — take a Bank Loan anytime!).` };
     }
+    this.removeHallwayCells([{ x, y }], z);
     this.funds -= buildCost;
     const room = this.createRoomInternal(typeId, x, y, z, rotation);
     this.pushLog(
@@ -1844,6 +2002,15 @@ export class GameSim {
    * Charges the same as a fresh room of this type so cloning isn't a free-money glitch.
    */
   placeRoomCells(
+    typeId: RoomTypeId,
+    cells: { x: number; y: number; rotation?: PlacementRotation }[],
+    z: number,
+    rotation: PlacementRotation = 0
+  ): { ok: boolean; message?: string; roomId?: string } {
+    return this.withBuildAction(() => this.placeRoomCellsInternal(typeId, cells, z, rotation));
+  }
+
+  private placeRoomCellsInternal(
     typeId: RoomTypeId,
     cells: { x: number; y: number; rotation?: PlacementRotation }[],
     z: number,
@@ -1876,7 +2043,7 @@ export class GameSim {
       if (this.isAccessReserved(c.x, c.y, z)) {
         return { ok: false, message: this.accessBlockMessage(z, false) };
       }
-      if (this.getRoomAt(c.x, c.y, z)) {
+      if (this.getRoomBlockingPlacement(typeId, c.x, c.y, z)) {
         return {
           ok: false,
           message: `Tile (${c.x}, ${c.y}) is already occupied — paste over empty floor.`,
@@ -1901,6 +2068,7 @@ export class GameSim {
       return { ok: false, message: `Need $${totalCost.toLocaleString()} to paste (take a Bank Loan anytime!).` };
     }
 
+    this.removeHallwayCells(placeCells, z);
     this.funds -= totalCost;
     const anchor = placeCells[0];
     const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z, rotation);
@@ -1921,14 +2089,33 @@ export class GameSim {
     return { ok: true, roomId: room.id };
   }
 
+  /** Commit carpet removal only after the entire placement passes validation. */
+  private removeHallwayCells(cells: readonly { x: number; y: number }[], z: number): void {
+    const covered = new Set(cells.map(cell => `${cell.x},${cell.y}`));
+    for (let i = this.rooms.length - 1; i >= 0; i--) {
+      const room = this.rooms[i];
+      if (room.typeId !== 'hallway' || room.z !== z) continue;
+      room.cells = room.cells.filter(cell => !covered.has(`${cell.x},${cell.y}`));
+      if (room.cells.length === 0) {
+        this.rooms.splice(i, 1);
+      } else if (!room.cells.some(cell => cell.x === room.x && cell.y === room.y)) {
+        room.x = room.cells[0].x;
+        room.y = room.cells[0].y;
+      }
+    }
+  }
+
   /** Rotate one furniture tile without changing the rest of its room. */
   rotateFurniture(roomId: string, x: number, y: number): { ok: boolean; message?: string } {
+    return this.withBuildAction(() => this.rotateFurnitureInternal(roomId, x, y));
+  }
+
+  private rotateFurnitureInternal(roomId: string, x: number, y: number): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate furniture.' };
     const room = this.rooms.find(candidate => candidate.id === roomId);
     if (!room) return { ok: false, message: 'Room not found.' };
     const cell = room.cells.find(candidate => candidate.x === x && candidate.y === y);
     if (!cell) return { ok: false, message: 'Select furniture inside this room.' };
-    if (room.typeId === 'show_lounge') return this.rotateRoom(roomId);
     if (ROOM_CATALOG[room.typeId].fixedFootprint || room.typeId === 'hallway' || room.typeId === 'swimming_pool') {
       return { ok: false, message: 'This room has no individual furniture to rotate.' };
     }
@@ -1938,11 +2125,25 @@ export class GameSim {
     return { ok: true };
   }
 
+  /** Rotate room contents without changing the footprint or any walls and doors. */
+  rotateRoomContents(roomId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate furniture.' };
+    const room = this.rooms.find(candidate => candidate.id === roomId);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    if (ROOM_CATALOG[room.typeId].fixedFootprint)
+      return { ok: false, message: 'Rotate this attraction before placing it.' };
+    return this.rotateRoom(roomId);
+  }
+
   /**
    * Rotate furnishings in place, or resize a fixed attraction's footprint to its
    * next orientation after checking deck bounds, access, other rooms and walls.
    */
   rotateRoom(roomId: string): { ok: boolean; message?: string } {
+    return this.withBuildAction(() => this.rotateRoomInternal(roomId));
+  }
+
+  private rotateRoomInternal(roomId: string): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate rooms.' };
     const room = this.rooms.find((candidate) => candidate.id === roomId);
     if (!room) return { ok: false, message: 'Room not found.' };
@@ -2001,6 +2202,10 @@ export class GameSim {
    *  Slot Floor → Blackjack Tables → Grand Theater).
    */
   upgradeRoomZone(roomId: string, targetTypeId?: RoomTypeId): { ok: boolean; message?: string } {
+    return this.withBuildAction(() => this.upgradeRoomZoneInternal(roomId, targetTypeId));
+  }
+
+  private upgradeRoomZoneInternal(roomId: string, targetTypeId?: RoomTypeId): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Return to Drydock to upgrade rooms.' };
     }
@@ -2071,6 +2276,10 @@ export class GameSim {
    * (not a single cell). Returns the removed room id when successful.
    */
   removeRoom(x: number, y: number, z: number): { ok: boolean; message?: string; roomId?: string } {
+    return this.withBuildAction(() => this.removeRoomInternal(x, y, z));
+  }
+
+  private removeRoomInternal(x: number, y: number, z: number): { ok: boolean; message?: string; roomId?: string } {
     if (this.phase !== 'drydock') {
       return { ok: false, message: 'Can only remodel in Drydock.' };
     }
@@ -2618,7 +2827,7 @@ export class GameSim {
       };
     }
     if (!hallway.stairsConnectAllDecks) {
-      const decks = hallway.unreachableDeckZs.map((z) => `D${z}`).join(', ');
+      const decks = hallway.unreachableDeckZs.map((z) => `Deck ${z + 1}`).join(', ');
       return {
         ok: false,
         message: `Place unobstructed stairs connecting ${decks || 'every deck'} to the Gangway before setting sail.`,
@@ -2987,7 +3196,7 @@ export class GameSim {
       } else if (member.role === 'housekeeping') {
         target.cleanliness = clamp(target.cleanliness + 10.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'short_order_cook') {
-        const foodBoost = target.typeId === 'buffet' ? 1.55 : target.typeId === 'snack' ? 1.25 : 1.0;
+        const foodBoost = target.typeId === 'buffet' ? 1.55 : 1.25;
         target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
         const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
         this.funds += cookRev;
@@ -2999,7 +3208,7 @@ export class GameSim {
         }
       } else if (member.role === 'bartender') {
         const barBoost =
-          target.typeId === 'cocktail_bar'
+          target.typeId === 'cocktail_bar' || target.typeId === 'bar'
             ? 10
             : target.typeId === 'theater'
               ? 12
@@ -3011,19 +3220,19 @@ export class GameSim {
         this.voyageOnboardRev += barRev;
         this.stats.boredom = clamp(this.stats.boredom + 1.2 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 0.8 * efficiency * dt, 0, 100);
-        if (target.typeId === 'cocktail_bar') {
+        if (target.typeId === 'cocktail_bar' || target.typeId === 'bar') {
           this.stats.hunger = clamp(this.stats.hunger + 0.5 * efficiency * dt, 0, 100);
         }
         target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
-        const culinaryBoost = target.typeId === 'restaurant' ? 15 : 4;
+        const culinaryBoost = target.typeId === 'restaurant' ? 15 : isSpecialtyRestaurant(target.typeId) ? 12 : 8;
         const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
         this.funds += chefRev;
         this.voyageOnboardRev += chefRev;
         this.stats.hunger = clamp(this.stats.hunger + 1.9 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 0.9 * efficiency * dt, 0, 100);
       } else if (member.role === 'waiter') {
-        const serviceRev = (target.typeId === 'restaurant' ? 10 : 5) * efficiency * portSpendMult * dt;
+        const serviceRev = (target.typeId === 'restaurant' || isSpecialtyRestaurant(target.typeId) ? 10 : 5) * efficiency * portSpendMult * dt;
         this.funds += serviceRev;
         this.voyageOnboardRev += serviceRev;
         this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
@@ -3216,7 +3425,7 @@ export class GameSim {
     }
     if (role === 'bartender') {
       return (
-        eligible.find((r) => r.typeId === 'cocktail_bar') ??
+        eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
         eligible.find((r) => r.typeId === 'theater') ??
         eligible.find((r) => r.typeId === 'pool') ??
         eligible[0]
@@ -3239,7 +3448,7 @@ export class GameSim {
     }
     if (role === 'chef' || role === 'waiter') {
       return (
-        eligible.find((r) => r.typeId === 'restaurant') ??
+        eligible.find((r) => r.typeId === 'restaurant' || isSpecialtyRestaurant(r.typeId) || r.typeId === 'sushi_bar') ??
         eligible.find((r) => r.typeId === 'slots') ??
         eligible[0]
       );
@@ -3273,7 +3482,7 @@ export class GameSim {
       const staffMult = staffing[room.id]?.multiplier ?? 1;
       const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
       const areaCap = room.cells.length * def.servePerCell * eff;
-      if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
+      if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' || isSpecialtyRestaurant(def.id) ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
