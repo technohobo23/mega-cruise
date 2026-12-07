@@ -448,10 +448,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'chef',
     operatingRoles: ['chef'],
-    comboRole: 'waiter',
+    /** Floor service: spend bump only — Fed stays chef coverage. */
+    spendRoles: ['waiter'],
+    spendStaffBonus: 1.12,
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Max-tier Food (Tier 3): $190/diner! REQUIRES Executive Chef (1 per 4 cells) — pair with Waiter for +15% combo!',
+    description:
+      'Max-tier Food (Tier 3): $190/diner! Needs Executive Chefs (1 per 4 cells) — Fed scales with coverage (none → closed). Station a Waiter for service spend (+12%). Uncovered filthy kitchens go non-op after ~1 voyage day. Janitor optional for dirt.',
     chaosHint: 'Unlocks Executive Chefs, Waiters & Celebrity Chef Meltdowns.',
   },
   blackjack: {
