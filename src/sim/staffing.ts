@@ -134,12 +134,16 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
 
   const cellsOff = Math.abs(delta);
   const p = CABIN_SIZE_PENALTY;
-  const perHappy = delta < 0 ? p.undersizeHappyPerCell : p.oversizeHappyPerCell;
+  const undersize = delta < 0;
+  const perHappy = undersize ? p.undersizeHappyPerCell : p.oversizeHappyPerCell;
   const happyDrag = Math.min(p.happyDragPerCabinCap, cellsOff * perHappy);
   const fareMult = Math.max(p.fareMultFloor, 1 - cellsOff * p.fareMultPerCellOff);
-  const spendMult = Math.max(p.spendMultFloor, 1 - cellsOff * p.spendMultPerCellOff);
+  // Undersize: flat 50% cabin spend. Oversize: soft per-cell drain (unchanged).
+  const spendMult = undersize
+    ? p.undersizeSpendMult
+    : Math.max(p.spendMultFloor, 1 - cellsOff * p.spendMultPerCellOff);
   const label = ROOM_CATALOG[room.typeId].shortLabel;
-  const shape = delta < 0 ? 'cramped' : 'oversized';
+  const shape = undersize ? 'cramped' : 'oversized';
   const farePct = Math.round((1 - fareMult) * 100);
   const spendPct = Math.round((1 - spendMult) * 100);
   const spendNote =
