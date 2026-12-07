@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import * as THREE from 'three';
 import { DeckManager, type SavedWallSegment, type StairCell } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
-import { STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, deckShellOffsetX, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import type { OwnedShip, RoomInstance } from '@/sim/types';
 import { deckOffsetX } from '@/systems/ThreeAssets';
@@ -24,14 +24,14 @@ for (const vessel of Object.values(VESSEL_CLASSES)) {
         expect(sim.getDeckWidth(z)).toBe(deck.getWidth(z));
         expect(sim.getGangwayCell(z)).toEqual(deck.getGangwayCell(z));
         if (vessel.id === 'tiamat') continue;
-        expect(deck.isBuildableCell(0, 1, z)).toBe(true);
+        expect(deck.isBuildableCell(0, 1, z)).toBe(z % 2 === 0);
         expect(deck.isBuildableCell(deck.getWidth(z) - 1, 1, z)).toBe(true);
         expect(deck.isBuildableCell(deck.getWidth(z), 1, z)).toBe(false);
         if (z > 0) {
-          // The upper stern sits inside the lower outline, while the original slanted bow stays aligned.
-          expect(deckOffsetX(z, vessel.id)).toBeGreaterThan(deckOffsetX(z - 1, vessel.id));
-          expect(deck.getWidth(z) + deckOffsetX(z, vessel.id))
-            .toBeLessThan(deck.getWidth(z - 1) + deckOffsetX(z - 1, vessel.id));
+          // The fractional setback belongs to the two ends; interior grids stay aligned.
+          expect(deckShellOffsetX(z, vessel.id) - deckShellOffsetX(z - 1, vessel.id)).toBe(0.5);
+          expect(deck.getWidth(z) + deckShellOffsetX(z, vessel.id))
+            .toBe(deck.getWidth(z - 1) + deckShellOffsetX(z - 1, vessel.id) - 0.5);
         }
       }
     }
@@ -65,7 +65,7 @@ test('shared-grid saves migrate active and berthed interiors and access cells on
     expect(deck.exportAllWalls()).toEqual([{ ...wall, x: wall.x + extension }]);
     expect(deck.exportAllDoors()).toEqual([{ ...door, x: door.x + extension }]);
     expect(deck.exportAllStairs()).toEqual(stairs.map(stair => ({ ...stair,
-      x: stair.x + (ship.vesselClassId === 'tiamat' ? 0 : ship.deckCount - 1 - stair.z) })));
+      x: stair.x + extension - deckColumnOffsetX(stair.z, ship.vesselClassId) })));
     if (ship.vesselClassId !== 'tiamat') expect(deck.computeShipAccessConnectivity(ship.rooms).stairsConnectAllDecks).toBe(true);
     const saved = deck.exportAllWalls(), savedDoors = deck.exportAllDoors(), savedStairs = deck.exportAllStairs();
     deck.importAllWalls(ship.hullWidth, ship.hullHeight, ship.deckCount, saved, savedDoors, savedStairs);
@@ -121,7 +121,8 @@ test('saved fleet stern rows render correctly after loading, switching ships and
     expect(floors).toHaveLength(vessel.maxDecks);
     for (let z = 0; z < floors.length; z++) {
       expect(floors[z].x).toBeCloseTo(deckOffsetX(z, vessel.id));
-      if (vessel.id !== 'tiamat') expect(floors[z].count).toBe((vessel.baseWidth + extension - z) * vessel.baseHeight);
+      if (vessel.id !== 'tiamat') expect(floors[z].count).toBe((vessel.baseWidth + extension - z) * vessel.baseHeight
+        - (z % 2 ? vessel.baseHeight + 4 : 4));
     }
     await expect.poll(async () => page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!).sim.activeShipId)).toBe(id);
     const loaded = await page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!));

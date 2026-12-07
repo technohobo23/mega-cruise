@@ -45,4 +45,18 @@ export class GridInteraction {
     const distance = Math.min(...distances);
     return { edge: distances.indexOf(distance) as WallEdge, distance };
   }
+
+  /** End strips belong to the exterior frame, while interior walls use the full-square grid. */
+  static perimeterEdge(point: THREE.Vector3, width: number, height: number, endOffset: number):
+    { x: number; y: number; edge: WallEdge; distance: number } | null {
+    const local = point.clone();
+    local.x -= endOffset;
+    const x = Math.max(0, Math.min(width - 1, Math.floor(local.x + 0.5)));
+    const y = Math.max(0, Math.min(height - 1, Math.floor(local.z + 0.5)));
+    if (local.x < -0.78 || local.x > width - 0.22 || local.z < -0.78 || local.z > height - 0.22) return null;
+    const nearest = this.nearestEdge({ x, y }, local);
+    const exterior = nearest.edge === 0 && y === 0 || nearest.edge === 1 && x === width - 1
+      || nearest.edge === 2 && y === height - 1 || nearest.edge === 3 && x === 0;
+    return exterior && Math.abs(nearest.distance) <= 0.28 ? { x, y, ...nearest } : null;
+  }
 }

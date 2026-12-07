@@ -30,11 +30,11 @@ import { tiamatDeckOutline } from '@/systems/TiamatStructure';
 import { buildTiamatStern } from '@/systems/TiamatStern';
 import { buildTiamatStacks } from '@/systems/TiamatStacks';
 import { buildTiamatBridge } from '@/systems/TiamatBridge';
-import { deckColumnOffsetX, sternExtension, TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, deckEdgeRemainder, deckShellOffsetX, sternExtension, TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 import type { ShowStageLayout } from '@/systems/ShowLoungeLayout';
 import type { FlagId } from '@/sim/types';
 import { updateBridgeFlag } from '@/systems/BridgeFlag';
-import { cornerFloor, deckCorner, deckCorners, isCornerExteriorEdge } from '@/sim/DeckCorners';
+import { cornerArc, cornerFloor, deckCorner, deckCorners, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { buildCornerPiece, cornerPanelJoin, cornerStyles } from '@/systems/CornerPieces';
 
 type FloorRect = { x0: number; x1: number; y0: number; y1: number };
@@ -489,19 +489,52 @@ export class ShipRenderer {
     const whole: { x: number; y: number }[] = [], positions: number[] = [], uvs: number[] = [];
     const corners: number[] = [], cornerUvs: number[] = [];
     const z = Number(parent.userData.deck ?? this.activeDeck);
+    const edge = deckEdgeRemainder(z, this.vesselClassId);
+    const boundary = this.boundDeck && !this.tiamat ? deckCorners(this.boundDeck.getWidth(z), this.boundDeck.getHeight())
+      .flatMap(corner => cornerArc(corner).map(p => ({ x: p.x + edge, y: p.y }))) : null;
+    if (boundary && this.boundDeck) {
+      const cx = (this.boundDeck.getWidth(z) - 1) / 2 + edge, cy = (this.boundDeck.getHeight() - 1) / 2;
+      boundary.sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+    }
     for (const cell of cells) {
       const corner = this.boundDeck && deckCorner(this.boundDeck.getWidth(z), this.boundDeck.getHeight(), cell.x, cell.y);
-      if (corner) {
-        const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
+      if (corner && (!boundary || material !== this.materials.teak)) {
+        // A fitted corner carpet follows the curved facade, including the half
+        // strip beyond the last full square on alternating decks.
+        const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5 + edge,
+          y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
+        const fitted = boundary ?? cornerFloor(corner);
         for (const piece of pieces) {
-          const polygon = clipFloorPolygon(cornerFloor(corner), piece);
+          const polygon = clipFloorPolygon(fitted, piece);
           if (!THREE.ShapeUtils.isClockWise(polygon.map(p => new THREE.Vector2(p.x, p.y)))) polygon.reverse();
           for (let i = 1; i < polygon.length - 1; i++) for (const p of [polygon[0], polygon[i], polygon[i + 1]]) {
             corners.push(p.x, y, p.y);
-            cornerUvs.push(p.x - cell.x + 0.5, 0.5 - (p.y - cell.y));
+            cornerUvs.push(p.x - cell.x - edge + 0.5, 0.5 - (p.y - cell.y));
           }
         }
         continue;
+      }
+      if (boundary) {
+        const rect = { x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 };
+        if (edge && material !== this.materials.teak && cell.x === 1 && this.boundDeck
+          && (cell.y === 0 || cell.y === this.boundDeck.getHeight() - 1)
+          && cells.some(c => c.x === 0 && c.y === cell.y)) rect.x0 += edge;
+        const polygon = clipFloorPolygon(boundary, rect);
+        // Interior tiles stay unit squares. Only the curved/half edge strips
+        // and stair surrounds need individual triangles.
+        const full = rect.x1 - rect.x0 === 1 && polygon.length >= 4 && [[rect.x0, rect.y0], [rect.x0, rect.y1], [rect.x1, rect.y0], [rect.x1, rect.y1]]
+          .every(([x, y]) => polygon.some(p => Math.abs(p.x - x) < 1e-7 && Math.abs(p.y - y) < 1e-7));
+        if (!full) {
+          for (const piece of this.stairFloorPieces(rect, cutaways)) {
+            const clipped = clipFloorPolygon(polygon, piece);
+            if (!THREE.ShapeUtils.isClockWise(clipped.map(p => new THREE.Vector2(p.x, p.y)))) clipped.reverse();
+            for (let i = 1; i < clipped.length - 1; i++) for (const p of [clipped[0], clipped[i], clipped[i + 1]]) {
+              corners.push(p.x, y, p.y);
+              cornerUvs.push(p.x - cell.x + 0.5, 0.5 - (p.y - cell.y));
+            }
+          }
+          continue;
+        }
       }
       const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
       if (pieces.length === 1 && pieces[0].x0 === cell.x - 0.5 && pieces[0].x1 === cell.x + 0.5
@@ -589,19 +622,24 @@ export class ShipRenderer {
       if (!deck.isWalkableCell(x, y, z)) continue;
       cells.push({ x, y });
     }
+    // The other half square is at the bow; it has no full construction cell.
+    if (deckEdgeRemainder(z, this.vesselClassId)) for (let y = 0; y < height; y++) cells.push({ x: width, y });
     this.addTiles(floor, cells, this.materials.teak, 0, cutaways);
     if (this.exteriorOnly) return;
     // Thin grid seams keep construction readable without dominating the deck artwork.
     const vertices: number[] = [];
+    const edge = deckEdgeRemainder(z, this.vesselClassId);
     for (const { x, y } of cells) {
-      if (deck.isCornerCell(x, y, z)) continue;
-      vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
-        x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
+      if (deck.isCornerCell(x, y, z) || (edge && (x === 1 || x === width) && (y === 0 || y === height - 1))) continue;
+      const left = Math.max(x - 0.5, edge - 0.5), right = Math.min(x + 0.5, width - 0.5 + edge);
+      if (left >= right) continue;
+      vertices.push(left, 0.008, y - 0.5, right, 0.008, y - 0.5,
+        left, 0.008, y - 0.5, left, 0.008, y + 0.5);
       if (!deck.isWalkableCell(x + 1, y, z) || deck.isCornerCell(x + 1, y, z)) {
-        vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
+        vertices.push(right, 0.008, y - 0.5, right, 0.008, y + 0.5);
       }
       if (!deck.isWalkableCell(x, y + 1, z) || deck.isCornerCell(x, y + 1, z)) {
-        vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+        vertices.push(left, 0.008, y + 0.5, right, 0.008, y + 0.5);
       }
     }
     const geometry = new THREE.BufferGeometry();
@@ -663,7 +701,7 @@ export class ShipRenderer {
     return graphic === 'down' || graphic === 'up_down' || graphic === 'column';
   }
 
-  /** Project the lower flight into this deck's frame, including the slanted bow offset. */
+  /** Project the lower flight into this deck's aligned construction grid. */
   private stairCutawayPosition(stair: StairCell): { x: number; y: number } {
     const below = stair.z - 1;
     return { x: stair.x + deckColumnOffsetX(stair.z, this.vesselClassId) - deckColumnOffsetX(below, this.vesselClassId)
@@ -767,10 +805,12 @@ export class ShipRenderer {
     // Identical scale on every level: lower each plate onto the existing wall height.
     for (let z = 1; z <= activeDeck; z++) {
       const plate = outline(z);
-      this.punchStairCutawayHoles(plate, this.stairCutaways(deckManager, z));
+      const edge = deckEdgeRemainder(z, this.vesselClassId);
+      this.punchStairCutawayHoles(plate, this.stairCutaways(deckManager, z).map(cut => ({ ...cut, x: cut.x - edge })));
       // Leave room for the teak finish, avoiding coplanar plate/floor flicker.
       this.shell(plate, deckElevation(z) - DECK_PLATE_THICKNESS,
-        DECK_PLATE_THICKNESS - 0.01, this.tiamat ? 0xf0f4f5 : 0xd6c39d, false, deckOffsetX(z, this.vesselClassId), deckManager.getDeckOpenings(z));
+        DECK_PLATE_THICKNESS - 0.01, this.tiamat ? 0xf0f4f5 : 0xd6c39d, false, deckShellOffsetX(z, this.vesselClassId),
+        deckManager.getDeckOpenings(z).map(cell => ({ ...cell, x: cell.x - edge })));
     }
     if (this.tiamat) {
       for (let z = 0; z <= activeDeck; z++) {
@@ -784,7 +824,7 @@ export class ShipRenderer {
     // Keep the exposed foredeck enclosed even when an upper cutaway is selected.
     this.outlineRails(shape, deckElevation(0), deckManager.getGangwayCell().x, deckManager.getWallSegments(0), baseOffset);
     for (let z = 1; z <= activeDeck; z++) {
-      this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckOffsetX(z, this.vesselClassId), height, z);
+      this.outlineRails(outline(z), deckElevation(z), null, deckManager.getWallSegments(z), deckShellOffsetX(z, this.vesselClassId), height, z);
     }
     for (let z = 0; z <= activeDeck; z++) this.balconyRails(deckManager, z);
     // The wheelhouse belongs to the top deck; lower cutaways have no bridge geometry.
@@ -908,13 +948,24 @@ export class ShipRenderer {
       this.walls.add(level);
       // Retain the authored wall/window shell, including facades inset from the grid edge.
       const segments = deck.getWallSegments(z);
-      this.wallRun(level, segments.filter(segment => {
+      const facade = new THREE.Group();
+      facade.name = `deck-facade-${z}`;
+      facade.userData.deck = z;
+      facade.position.x = deckEdgeRemainder(z, this.vesselClassId);
+      level.add(facade);
+      const exterior = (segment: EdgeCell) => segment.edge === 0 && segment.y === 0
+        || segment.edge === 1 && segment.x === deck.getWidth(z) - 1
+        || segment.edge === 2 && segment.y === deck.getHeight() - 1
+        || segment.edge === 3 && segment.x === 0;
+      const straight = segments.filter(segment => {
         const corner = deckCorner(deck.getWidth(z), deck.getHeight(), segment.x, segment.y);
         return !corner || !isCornerExteriorEdge(corner, segment.edge);
-      }));
-      for (const segment of deck.getDoorSegments(z)) this.wall(level, segment, true, false, undefined, undefined, segments);
+      });
+      this.wallRun(level, straight.filter(segment => !exterior(segment)));
+      this.wallRun(facade, straight.filter(exterior));
+      for (const segment of deck.getDoorSegments(z)) this.wall(exterior(segment) ? facade : level, segment, true, false, undefined, undefined, segments);
       for (const corner of deckCorners(deck.getWidth(z), deck.getHeight())) {
-        if (deck.isWalkableCell(corner.x, corner.y, z)) buildCornerPiece(level, this.assets, this.panels, corner, cornerStyles(deck, corner, z));
+        if (deck.isWalkableCell(corner.x, corner.y, z)) buildCornerPiece(facade, this.assets, this.panels, corner, cornerStyles(deck, corner, z));
       }
       this.assets.batch(level);
     }
@@ -937,6 +988,14 @@ export class ShipRenderer {
     const z = segment.y + (segment.edge === 2 ? 0.5 : segment.edge === 0 ? -0.5 : 0);
     const group = new THREE.Group();
     group.position.set(x, 0, z);
+    if (ghost && this.boundDeck) {
+      const deck = Number(parent.userData.deck ?? this.activeDeck);
+      const exterior = segment.edge === 0 && segment.y === 0
+        || segment.edge === 1 && segment.x === this.boundDeck.getWidth(deck) - 1
+        || segment.edge === 2 && segment.y === this.boundDeck.getHeight() - 1
+        || segment.edge === 3 && segment.x === 0;
+      if (exterior) group.position.x += deckEdgeRemainder(deck, this.vesselClassId);
+    }
     group.rotation.y = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][segment.edge];
     parent.add(group);
     const a = this.assets;

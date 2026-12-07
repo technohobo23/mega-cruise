@@ -14,7 +14,7 @@ test('suspended basin stays between the wings, the canyon remains open, and the 
     const stern = buildTiamatStern(parent, assets, 12, 11, 70);
     parent.updateMatrixWorld(true);
     const pool = stern.getObjectByName('tiamat-stern-pool-terrace')!;
-    const bounds = new THREE.Box3().setFromObject(pool);
+    const bounds = new THREE.Box3().setFromObject(pool.getObjectByName('tiamat-stern-beach-pool')!);
     expect(bounds.min.z).toBeGreaterThanOrEqual(TIAMAT_STERN.wingWidth - 0.55);
     expect(bounds.max.z).toBeLessThanOrEqual(12 - TIAMAT_STERN.wingWidth - 0.45);
     expect(bounds.min.y).toBeGreaterThan(deckElevation(8));
@@ -119,14 +119,14 @@ test('the crossway provides a solid, unobstructed navigation connection between 
   const path = deck.findTilePath(x, 2, x, 9, z);
   expect(path.at(-1)).toEqual({ x, y: 9 });
   expect(path.every(cell => cell.x === x && deck.isBuildableCell(cell.x, cell.y, z))).toBe(true);
-  expect(path.some(cell => cell.y === 5)).toBe(true);
+  expect(path.some(cell => cell.x === x && cell.y === 5)).toBe(true);
   expect(deck.isBuildableCell(x, 5, z - 1)).toBe(false);
   expect(deck.isBuildableCell(x, 5, z + 1)).toBe(false);
   const assets = new ThreeAssets(), parent = new THREE.Group();
   try {
     buildTiamatStern(parent, assets, 12, z, 70);
     parent.updateMatrixWorld(true);
-    for (const y of [4, 5, 6, 7]) for (const dx of [-0.499, 0.499]) for (const dz of [-0.499, 0.499]) {
+    for (const y of [3, 4, 5, 6, 7, 8]) for (const dx of [-0.499, 0.499]) for (const dz of [-0.499, 0.499]) {
       const hits = new THREE.Raycaster(new THREE.Vector3(x + deckOffsetX(z, 'tiamat') + dx, 10, y + dz),
         new THREE.Vector3(0, -1, 0)).intersectObject(parent, true);
       expect(hits[0].point.y).toBeCloseTo(deckElevation(z) + 0.003, 3);

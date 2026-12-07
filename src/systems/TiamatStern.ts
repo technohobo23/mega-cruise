@@ -121,16 +121,6 @@ function sternArch(parent: THREE.Group, assets: ThreeAssets, height: number): vo
   assets.batch(group);
 }
 
-function roundedRect(x0: number, x1: number, z0: number, z1: number, radius: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.moveTo(x0 + radius, -z0); shape.lineTo(x1 - radius, -z0);
-  shape.quadraticCurveTo(x1, -z0, x1, -z0 - radius); shape.lineTo(x1, -z1 + radius);
-  shape.quadraticCurveTo(x1, -z1, x1 - radius, -z1); shape.lineTo(x0 + radius, -z1);
-  shape.quadraticCurveTo(x0, -z1, x0, -z1 + radius); shape.lineTo(x0, -z0 - radius);
-  shape.quadraticCurveTo(x0, -z0, x0 + radius, -z0); shape.closePath();
-  return shape;
-}
-
 function slab(parent: THREE.Group, shape: THREE.Shape, elevation: number, thickness: number, material: THREE.Material): THREE.Mesh {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 16 });
   geometry.rotateX(-Math.PI / 2);
@@ -143,7 +133,19 @@ function poolTerrace(parent: THREE.Group, assets: ThreeAssets, height: number, d
   const center = (height - 1) / 2, half = height / 2 - TIAMAT_STERN.wingWidth;
   const z0 = center - half, z1 = center + half, elevation = deckElevation(TIAMAT_CROSSWAY.deck);
   // Straight landings extend all the way to both wing edges; there is no rounded gap at either joint.
-  const footprint = roundedRect(TIAMAT_CROSSWAY.minX, TIAMAT_CROSSWAY.maxX, z0, z1, 0);
+  // Full-square landings bridge the rounded wing returns on the shared grid.
+  const { minX, maxX, walkColumn } = TIAMAT_CROSSWAY;
+  const landing = walkColumn - 0.5;
+  const footprint = new THREE.Shape();
+  footprint.moveTo(minX, -z0);
+  footprint.lineTo(landing, -z0);
+  footprint.lineTo(landing, -(z0 - 1));
+  footprint.lineTo(maxX, -(z0 - 1));
+  footprint.lineTo(maxX, -(z1 + 1));
+  footprint.lineTo(landing, -(z1 + 1));
+  footprint.lineTo(landing, -z1);
+  footprint.lineTo(minX, -z1);
+  footprint.closePath();
   const pool = beachPoolShape(center, half);
   // Cut the basin out of both the deck finish and its supporting slab.
   footprint.holes.push(new THREE.Path(pool.getPoints(20).reverse()));

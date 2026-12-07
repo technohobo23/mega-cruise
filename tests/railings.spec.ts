@@ -4,7 +4,8 @@ import { DeckManager } from '@/core/DeckManager';
 import { connectedRailRuns, railRunLayout } from '@/systems/ShipRails';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT, RAIL_POST_SPACING } from '@/systems/RailingDimensions';
 import { ShipRenderer } from '@/systems/ShipRenderer';
-import { ThreeAssets, deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
+import { ThreeAssets, deckElevation } from '@/systems/ThreeAssets';
+import { deckShellOffsetX } from '@/sim/DeckLayout';
 
 const openRun = (length: number) => connectedRailRuns([new THREE.Vector2(0, 0), new THREE.Vector2(length, 0)], [])[0];
 
@@ -82,7 +83,7 @@ test('removing front glass restores the railing while the neighboring panel stay
       if (object instanceof THREE.Mesh && !Array.isArray(object.material)
         && (object.material as THREE.MeshStandardMaterial).color.getHex() === 0xd0b682) meshes.push(object);
     });
-    return new THREE.Raycaster(new THREE.Vector3(9.5 + deckOffsetX(2), deckElevation(2) + 0.5, z),
+    return new THREE.Raycaster(new THREE.Vector3(9.5 + deckShellOffsetX(2), deckElevation(2) + 0.5, z),
       new THREE.Vector3(0, -1, 0), 0, 0.6).intersectObjects(meshes).length > 0;
   };
   try {
@@ -116,7 +117,7 @@ test('rendered and batched five-section rails slope on both sides and decks whil
       if (color === 0xe2e4d7) posts.push(object);
     });
     const sample = (meshes: THREE.Mesh[], x: number, z: number, level: number) => {
-      const hits = new THREE.Raycaster(new THREE.Vector3(x + deckOffsetX(level), deckElevation(level) + 0.5, z),
+      const hits = new THREE.Raycaster(new THREE.Vector3(x + deckShellOffsetX(level), deckElevation(level) + 0.5, z),
         new THREE.Vector3(0, -1, 0), 0, 0.6).intersectObjects(meshes);
       expect(hits.length, `rail at ${x},${z} on deck ${level}`).toBeGreaterThan(0);
       return hits[0].point.y - deckElevation(level);
@@ -127,7 +128,7 @@ test('rendered and batched five-section rails slope on both sides and decks whil
         [7.3, RAIL_HEIGHT], [7.9, RAIL_MID_HEIGHT], [8.5, 0]]) {
         expect(sample(top, x, z, level)).toBeCloseTo(expected + 0.01, 2);
         for (const [height, present] of [[expected - 0.03, expected > 0], [expected + 0.03, false]] as const) {
-          const hits = new THREE.Raycaster(new THREE.Vector3(x + deckOffsetX(level), deckElevation(level) + height, z - 0.05),
+          const hits = new THREE.Raycaster(new THREE.Vector3(x + deckShellOffsetX(level), deckElevation(level) + height, z - 0.05),
             new THREE.Vector3(0, 0, 1), 0, 0.1).intersectObjects(posts);
           expect(hits.length > 0, `post at ${x},${z}, height ${height} on deck ${level}`).toBe(present);
         }
@@ -135,7 +136,7 @@ test('rendered and batched five-section rails slope on both sides and decks whil
       // Between uprights the middle rail follows the same slope and also finishes at the deck.
       for (const x of [5.8, 8.2]) expect(sample(posts, x, z, level)).toBeCloseTo(RAIL_HEIGHT / 8 + 0.01, 2);
       expect(sample(top, -0.55, z, level)).toBeCloseTo(RAIL_HEIGHT + 0.01, 5);
-      const sternPost = new THREE.Raycaster(new THREE.Vector3(-0.5 + deckOffsetX(level), deckElevation(level) + 0.28, z - 0.05),
+      const sternPost = new THREE.Raycaster(new THREE.Vector3(-0.5 + deckShellOffsetX(level), deckElevation(level) + 0.28, z - 0.05),
         new THREE.Vector3(0, 0, 1), 0, 0.1).intersectObjects(posts);
       expect(sternPost.length, `stern end post on deck ${level}`).toBeGreaterThan(0);
     }

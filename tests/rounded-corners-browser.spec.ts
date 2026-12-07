@@ -53,6 +53,22 @@ async function point(page: Page, x: number, y: number, z = 0) {
 
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!));
 
+test('browser: walls remain editable on both half-square ends and on interior grid edges', async ({ page }) => {
+  await openShip(page, 2);
+  await page.keyboard.press('e');
+  await expect(page.locator('#dock-deck-num')).toHaveText('Deck 2/2');
+  for (const target of [{ x: 10, y: 2, cellX: 9, edge: 1 }, { x: 0, y: 2, cellX: 0, edge: 3 },
+    { x: 3.48, y: 2, cellX: 3, edge: 1 }]) {
+    await page.locator('#dock-tool-wall').click();
+    await page.locator('[data-build-wall="solid"]').click();
+    const p = await point(page, target.x, target.y, 1);
+    await page.mouse.click(p.x, p.y);
+    await page.mouse.click(p.x, p.y);
+    await expect.poll(async () => (await saved(page)).walls.some((wall: { x: number; y: number; z: number; edge: number }) =>
+      wall.z === 1 && wall.x === target.cellX && wall.y === 2 && wall.edge === target.edge)).toBe(true);
+  }
+});
+
 test('browser: corner previews block cabins, accept fitted carpet on all four corners and persist on reload', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -115,7 +131,9 @@ test('browser: multideck curved glass pieces fit automatically at every corner a
     const scene = (window as ProbeWindow).__cornerProbe!.scene;
     return [0, 1, 2].map(z => {
       const level = scene.getObjectByName(`deck-walls-${z}`)!;
-      return level.children.filter(c => c.name.startsWith('rounded-corner-')).map(c => ({
+      const fitted: THREE.Object3D[] = [];
+      level.traverse(c => { if (c.name.startsWith('rounded-corner-')) fitted.push(c); });
+      return fitted.map(c => ({
         name: c.name, styles: c.userData.corner.styles, meshes: level.children.filter(child => child.type === 'Mesh').length,
       }));
     });

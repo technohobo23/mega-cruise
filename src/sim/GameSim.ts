@@ -1,7 +1,7 @@
 import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import type { DeckManager } from '@/core/DeckManager';
 import { computeDeckOverlayData } from '@/sim/DeckOverlays';
-import { deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
+import { deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION, TIAMAT_BRIDGE, TIAMAT_STERN_VERSION, translateDeckRooms } from '@/sim/DeckLayout';
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
@@ -1380,6 +1380,9 @@ export class GameSim {
     if (typeId !== 'hallway' && cells.some(c => deckCorner(this.getDeckWidth(z), this.hullHeight, c.x, c.y)
       && this.getRoomAt(c.x, c.y, z)?.typeId !== typeId)) {
       return 'Rounded ship corners are fixed structure. Only hallway carpet can be placed on corner tiles.';
+    }
+    if (typeId !== 'hallway' && cells.some(c => isPartialDeckCell(c.x, z, this.vesselClassId, c.y, this.hullHeight))) {
+      return 'The half squares at the bow and stern are edge strips. Place the room on full squares.';
     }
     if (cells.some(c => isVesselStructureCell(this.vesselClassId, this.deckCount, c.x, c.y, z, this.getDeckWidth(z)))) {
       if (cells.some(c => c.x >= this.getDeckWidth(z) - TIAMAT_BRIDGE.aftColumns)) {
