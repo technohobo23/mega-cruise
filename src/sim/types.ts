@@ -375,7 +375,7 @@ export interface StaffMember {
    */
   assignedRoomId: string | null;
   /**
-   * Multi-room stations for Housekeeping (cabin weight budget) and Janitor
+   * Multi-room stations for Housekeeping (cabin cell budget) and Janitor
    * (cell budget). Other roles keep at most one id here.
    */
   assignedRoomIds: string[];

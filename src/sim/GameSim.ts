@@ -31,7 +31,7 @@ import {
   getUncoveredCabinIds,
   getUncoveredJanitorRoomIds,
   housekeepingBudgetRemaining,
-  housekeepingWeightForRoom,
+  housekeepingCellCostForRoom,
   isCrewCabin,
   isJanitorEligibleRoom,
   isPassengerCabin,
@@ -2664,8 +2664,8 @@ export class GameSim {
   }
 
   /**
-   * Housekeeping multi-select: toggle a cabin on/off while weight budget remains.
-   * Returns false when the cabin won’t fit in the remaining budget.
+   * Housekeeping multi-select: toggle a cabin on/off while cell budget remains.
+   * Cost = cabin footprint (cells). Returns false when it won’t fit.
    */
   toggleHousekeepingRoom(
     staffId: string,
@@ -2684,12 +2684,12 @@ export class GameSim {
     if (idx >= 0) {
       ids.splice(idx, 1);
     } else {
-      const weight = housekeepingWeightForRoom(room.typeId);
+      const cells = housekeepingCellCostForRoom(room);
       const remaining = housekeepingBudgetRemaining(member, this.rooms);
-      if (weight > remaining) {
+      if (cells > remaining) {
         return {
           ok: false,
-          message: `Need ${weight} weight (have ${remaining} left). Deselect a cabin or hire another housekeeper.`,
+          message: `Need ${cells} cells (have ${remaining} left). Deselect a cabin or hire another housekeeper.`,
         };
       }
       ids.push(roomId);
@@ -2702,12 +2702,12 @@ export class GameSim {
     else this.voyageDispatchLock.delete(member.id);
     const used = ids.reduce((s, id) => {
       const r = this.rooms.find((x) => x.id === id);
-      return s + (r ? housekeepingWeightForRoom(r.typeId) : 0);
+      return s + (r ? housekeepingCellCostForRoom(r) : 0);
     }, 0);
     this.pushLog(
       ids.length === 0
         ? `${member.name} cleared cabin coverage.`
-        : `${member.name} covers ${ids.length} cabin(s) · weight ${used}/${HOUSEKEEPING_BUDGET}.`,
+        : `${member.name} covers ${ids.length} cabin(s) · ${used}/${HOUSEKEEPING_BUDGET} cells.`,
       'info'
     );
     this.deckCallbacks.onRoomsChanged?.();

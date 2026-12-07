@@ -1,5 +1,5 @@
 /**
- * Staff eligibility, housekeeping weight budget, janitor cell budget,
+ * Staff eligibility, housekeeping cell budget, janitor cell budget,
  * and cabin size-fit helpers.
  */
 
@@ -7,7 +7,6 @@ import {
   CABIN_IDEAL_CELLS,
   CABIN_SIZE_PENALTY,
   HOUSEKEEPING_BUDGET,
-  HOUSEKEEPING_CABIN_WEIGHT,
   JANITOR_CELL_BUDGET,
   ROOM_CATALOG,
   STAFF_ROLE_INFO,
@@ -96,8 +95,9 @@ export function isJanitorEligibleRoom(room: Pick<RoomInstance, 'typeId'>): boole
   return JANITOR_CATEGORIES.has(ROOM_CATALOG[room.typeId].category);
 }
 
-export function housekeepingWeightForRoom(typeId: RoomTypeId): number {
-  return HOUSEKEEPING_CABIN_WEIGHT[typeId] ?? 0;
+/** Housekeeping coverage cost = cabin footprint in cells. */
+export function housekeepingCellCostForRoom(room: Pick<RoomInstance, 'cells'>): number {
+  return Math.max(1, room.cells.length);
 }
 
 /** Janitor coverage cost = room footprint in cells. */
@@ -186,14 +186,14 @@ export function isStaffAssignedToRoom(member: StaffMember, roomId: string): bool
   return getAssignedRoomIds(member).includes(roomId);
 }
 
-export function housekeepingWeightUsed(
+export function housekeepingCellsUsed(
   member: StaffMember,
   rooms: readonly RoomInstance[]
 ): number {
   let used = 0;
   for (const id of getAssignedRoomIds(member)) {
     const room = rooms.find((r) => r.id === id);
-    if (room) used += housekeepingWeightForRoom(room.typeId);
+    if (room) used += housekeepingCellCostForRoom(room);
   }
   return used;
 }
@@ -202,7 +202,7 @@ export function housekeepingBudgetRemaining(
   member: StaffMember,
   rooms: readonly RoomInstance[]
 ): number {
-  return Math.max(0, HOUSEKEEPING_BUDGET - housekeepingWeightUsed(member, rooms));
+  return Math.max(0, HOUSEKEEPING_BUDGET - housekeepingCellsUsed(member, rooms));
 }
 
 export function janitorCellsUsed(
@@ -281,7 +281,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     }
   }
   if (role === 'housekeeping') {
-    return `Can cover passenger cabins (budget ${HOUSEKEEPING_BUDGET}: Single ${HOUSEKEEPING_CABIN_WEIGHT.bunk} · Double ${HOUSEKEEPING_CABIN_WEIGHT.cabin} · Deluxe ${HOUSEKEEPING_CABIN_WEIGHT.deluxe_cabin}). ${eligibleCount} cabin${eligibleCount === 1 ? '' : 's'} available.`;
+    return `Can cover passenger cabins (budget ${HOUSEKEEPING_BUDGET} cells by cabin size). ${eligibleCount} cabin${eligibleCount === 1 ? '' : 's'} available.`;
   }
   if (role === 'janitor') {
     return `Can cover food / entertainment / utility (budget ${JANITOR_CELL_BUDGET} cells by room size). ${eligibleCount} room${eligibleCount === 1 ? '' : 's'} available.`;
@@ -301,7 +301,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }
 
-/** Passenger cabins with no housekeeping weight covering them. */
+/** Passenger cabins with no housekeeping cell coverage assigned. */
 export function getUncoveredCabinIds(
   rooms: readonly RoomInstance[],
   staff: readonly StaffMember[]
