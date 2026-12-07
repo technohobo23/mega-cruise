@@ -501,9 +501,9 @@ export class ShipRenderer {
       if (corner && (!boundary || material !== this.materials.teak)) {
         // A fitted corner carpet follows the curved facade, including the half
         // strip beyond the last full square on alternating decks.
-        const pieces = this.stairFloorPieces({ x0: cell.x - 0.5 + edge, x1: cell.x + 0.5 + edge,
+        const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5 + edge,
           y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
-        const fitted = cornerFloor(corner).map(p => ({ x: p.x + edge, y: p.y }));
+        const fitted = boundary ?? cornerFloor(corner);
         for (const piece of pieces) {
           const polygon = clipFloorPolygon(fitted, piece);
           if (!THREE.ShapeUtils.isClockWise(polygon.map(p => new THREE.Vector2(p.x, p.y)))) polygon.reverse();
@@ -516,10 +516,13 @@ export class ShipRenderer {
       }
       if (boundary) {
         const rect = { x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 };
+        if (edge && material !== this.materials.teak && cell.x === 1 && this.boundDeck
+          && (cell.y === 0 || cell.y === this.boundDeck.getHeight() - 1)
+          && cells.some(c => c.x === 0 && c.y === cell.y)) rect.x0 += edge;
         const polygon = clipFloorPolygon(boundary, rect);
         // Interior tiles stay unit squares. Only the curved/half edge strips
         // and stair surrounds need individual triangles.
-        const full = polygon.length >= 4 && [[rect.x0, rect.y0], [rect.x0, rect.y1], [rect.x1, rect.y0], [rect.x1, rect.y1]]
+        const full = rect.x1 - rect.x0 === 1 && polygon.length >= 4 && [[rect.x0, rect.y0], [rect.x0, rect.y1], [rect.x1, rect.y0], [rect.x1, rect.y1]]
           .every(([x, y]) => polygon.some(p => Math.abs(p.x - x) < 1e-7 && Math.abs(p.y - y) < 1e-7));
         if (!full) {
           for (const piece of this.stairFloorPieces(rect, cutaways)) {
@@ -627,7 +630,7 @@ export class ShipRenderer {
     const vertices: number[] = [];
     const edge = deckEdgeRemainder(z, this.vesselClassId);
     for (const { x, y } of cells) {
-      if (deck.isCornerCell(x, y, z) || (x === width && (y === 0 || y === height - 1))) continue;
+      if (deck.isCornerCell(x, y, z) || (edge && (x === 1 || x === width) && (y === 0 || y === height - 1))) continue;
       const left = Math.max(x - 0.5, edge - 0.5), right = Math.min(x + 0.5, width - 0.5 + edge);
       if (left >= right) continue;
       vertices.push(left, 0.008, y - 0.5, right, 0.008, y - 0.5,

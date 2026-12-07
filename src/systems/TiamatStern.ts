@@ -121,16 +121,6 @@ function sternArch(parent: THREE.Group, assets: ThreeAssets, height: number): vo
   assets.batch(group);
 }
 
-function roundedRect(x0: number, x1: number, z0: number, z1: number, radius: number): THREE.Shape {
-  const shape = new THREE.Shape();
-  shape.moveTo(x0 + radius, -z0); shape.lineTo(x1 - radius, -z0);
-  shape.quadraticCurveTo(x1, -z0, x1, -z0 - radius); shape.lineTo(x1, -z1 + radius);
-  shape.quadraticCurveTo(x1, -z1, x1 - radius, -z1); shape.lineTo(x0 + radius, -z1);
-  shape.quadraticCurveTo(x0, -z1, x0, -z1 + radius); shape.lineTo(x0, -z0 - radius);
-  shape.quadraticCurveTo(x0, -z0, x0 + radius, -z0); shape.closePath();
-  return shape;
-}
-
 function slab(parent: THREE.Group, shape: THREE.Shape, elevation: number, thickness: number, material: THREE.Material): THREE.Mesh {
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false, curveSegments: 16 });
   geometry.rotateX(-Math.PI / 2);

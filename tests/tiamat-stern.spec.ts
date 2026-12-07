@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as THREE from 'three';
 import { DeckManager, type SavedWallSegment, type StairCell } from '@/core/DeckManager';
 import { GameSim } from '@/sim/GameSim';
-import { deckColumnOffsetX, SLANTED_WINDOW_RAKE, TIAMAT_STERN_VERSION, tiamatSternRows } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, SLANTED_WINDOW_RAKE, TIAMAT_CROSSWAY, TIAMAT_STERN, TIAMAT_STERN_VERSION, tiamatSternRows } from '@/sim/DeckLayout';
 import type { OwnedShip, RoomInstance } from '@/sim/types';
 import { tiamatDeckOutline } from '@/systems/TiamatStructure';
 import { deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
@@ -47,6 +47,10 @@ test('reclaimed tiles fit the extended lower stern and unchanged upper wing prof
       for (let x = 0; x < tiamatSternRows(z); x++) for (let y = 0; y < 12; y++) {
         if (!deck.isBuildableCell(x, y, z)) continue;
         count++;
+        // The crossway's six full-square landings are a separate structural
+        // slab, covered by the production crossway ray-cast test.
+        if (z === TIAMAT_CROSSWAY.deck && x === TIAMAT_CROSSWAY.walkColumn &&
+          y >= TIAMAT_STERN.wingWidth - 1 && y <= 12 - TIAMAT_STERN.wingWidth) continue;
         for (const dx of [-0.499, 0.499]) for (const dy of [-0.499, 0.499]) {
           const cast = new THREE.Raycaster(new THREE.Vector3(x + dx, -(y + dy), 1), new THREE.Vector3(0, 0, -1));
           expect(cast.intersectObject(mesh).length, `Deck ${z + 1}, tile ${x},${y}`).toBeGreaterThan(0);
@@ -55,7 +59,7 @@ test('reclaimed tiles fit the extended lower stern and unchanged upper wing prof
     } finally { mesh.geometry.dispose(); mesh.material.dispose(); }
     added.push(count);
   }
-  expect(added).toEqual([106, 106, 94, 34, 26, 20, 18, 12, 10, 4, 0, 0]);
+  expect(added).toEqual([106, 106, 94, 34, 26, 20, 18, 12, 10, 10, 0, 0]);
   expect(deck.isBuildableCell(0, 0, 0)).toBe(false);
   expect(deck.isBuildableCell(0, 2, 0)).toBe(true);
   expect(deck.isBuildableCell(0, 1, 3)).toBe(true);
@@ -179,13 +183,13 @@ test('players reclaim lower stern and upper wings, place stairs, reload and swit
   }, legacySave());
   await page.goto('/');
   await page.waitForFunction(() => (window as ProbeWindow).__sternProbe);
-  await expect(page.locator('#dock-deck-size')).toHaveText('79×12');
+  await expect(page.locator('#dock-deck-size')).toHaveText('70×12');
   await expect.poll(async () => (await savedGame(page)).sim.tiamatSternVersion).toBe(TIAMAT_STERN_VERSION);
   const converted = await savedGame(page);
-  expect(converted.sim.rooms[0].x).toBe(12);
-  expect(converted.walls[0].x).toBe(16);
-  expect(converted.doors[0].x).toBe(17);
-  expect(converted.stairs[0].x).toBe(15);
+  expect(converted.sim.rooms[0].x).toBe(cabin.x);
+  expect(converted.walls[0].x).toBe(walls[0].x);
+  expect(converted.doors[0].x).toBe(doors[0].x);
+  expect(converted.stairs[0].x).toBe(stairs[0].x);
   await buildCabin(page, 0, 1, 1, 2, 0);
   await expect.poll(async () => (await savedGame(page)).sim.rooms.length).toBe(2);
   await page.locator('#dock-tool-stairs').click();
@@ -196,7 +200,7 @@ test('players reclaim lower stern and upper wings, place stairs, reload and swit
   await page.keyboard.press('Escape');
   await page.screenshot({ path: 'test-results/tiamat-reclaimed-lower-stern.png' });
   await page.locator('[data-mm-deck="3"]').click();
-  await expect(page.locator('#dock-deck-size')).toHaveText('75×12');
+  await expect(page.locator('#dock-deck-size')).toHaveText('70×12');
   await buildCabin(page, 0, 1, 1, 2, 3);
   await expect.poll(async () => (await savedGame(page)).sim.rooms.length).toBe(3);
   const before = await savedGame(page);

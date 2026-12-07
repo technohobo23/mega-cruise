@@ -927,7 +927,8 @@ export class ShipDeckScene {
       this.wallPreviewEnd.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
+    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y) && !this.deckManager.isCornerCell(c.x, c.y)
+      && !this.deckManager.isStructureCell(c.x, c.y));
   }
 
   private readonly onPointerDown = (pointer: GridPointer): void => {
@@ -1544,7 +1545,8 @@ export class ShipDeckScene {
       end.y,
       this.deckManager.getWidth(),
       this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isBuildableCell(c.x, c.y) && !this.deckManager.isStructureCell(c.x, c.y));
+    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y) && !this.deckManager.isCornerCell(c.x, c.y)
+      && !this.deckManager.isStructureCell(c.x, c.y));
     if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
       this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);

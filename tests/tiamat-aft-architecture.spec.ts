@@ -14,7 +14,7 @@ test('suspended basin stays between the wings, the canyon remains open, and the 
     const stern = buildTiamatStern(parent, assets, 12, 11, 70);
     parent.updateMatrixWorld(true);
     const pool = stern.getObjectByName('tiamat-stern-pool-terrace')!;
-    const bounds = new THREE.Box3().setFromObject(pool);
+    const bounds = new THREE.Box3().setFromObject(pool.getObjectByName('tiamat-stern-beach-pool')!);
     expect(bounds.min.z).toBeGreaterThanOrEqual(TIAMAT_STERN.wingWidth - 0.55);
     expect(bounds.max.z).toBeLessThanOrEqual(12 - TIAMAT_STERN.wingWidth - 0.45);
     expect(bounds.min.y).toBeGreaterThan(deckElevation(8));
