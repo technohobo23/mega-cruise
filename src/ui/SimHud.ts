@@ -1829,7 +1829,11 @@ export class SimHud {
                 : def.countMode === 'per_room'
                   ? `+${def.capacity} passengers/room`
                   : `Serves ${def.servePerCell}/cell (+$${displayCellCost}/tile)`,
-            def.spendPerGuest > 0 ? `$${def.spendPerGuest}/guest` : null,
+            def.spendPerRoom > 0
+              ? def.countMode === 'per_room'
+                ? `$${def.spendPerRoom}/room`
+                : `$${def.spendPerRoom}/guest`
+              : null,
           ].filter(Boolean).join(' · ');
 
           return `

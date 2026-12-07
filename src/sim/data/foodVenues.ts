@@ -16,7 +16,7 @@ export function isSpecialtyRestaurant(type: RoomTypeId): boolean { return restau
 
 /** Standalone dining choices share the existing food, crew and per-cell economy. */
 function venue(id: FoodVenueId, name: string, shortLabel: string, color: number, accentColor: number,
-  cost: number, spendPerGuest: number, description: string): RoomDef {
+  cost: number, spendPerRoom: number, description: string): RoomDef {
   const restaurant = restaurantIds.has(id);
   const bar = id === 'bar';
   return {
@@ -30,7 +30,7 @@ function venue(id: FoodVenueId, name: string, shortLabel: string, color: number,
     boredomRelief: bar ? 2.6 : id === 'hibachi' ? 2 : 0.7,
     healthRelief: id === 'sushi_bar' || id === 'thai_restaurant' ? 0.3 : 0,
     happinessBonus: restaurant ? 1.8 : bar ? 1.2 : 0.6,
-    spendPerGuest, messRate: restaurant ? 2.5 : 1.9, requiredTier: restaurant ? 2 : 1,
+    spendPerRoom, messRate: restaurant ? 2.5 : 1.9, requiredTier: restaurant ? 2 : 1,
     preferredRole: bar ? 'bartender' : 'short_order_cook',
     operatingRoles: bar ? ['bartender'] : restaurant || id === 'sushi_bar' ? ['short_order_cook', 'chef'] : ['short_order_cook'],
     comboRole: restaurant ? 'waiter' : undefined,

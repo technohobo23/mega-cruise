@@ -306,8 +306,13 @@ export interface RoomDef {
   boredomRelief: number;
   healthRelief: number;
   happinessBonus: number;
-  /** Base onboard spend generated per passenger per day at sea. */
-  spendPerGuest: number;
+  /**
+   * Base onboard spend rate for the room's revenue stream while sailing.
+   * Applied in GameSim as `(spendPerRoom × served × … × dt) / 26`.
+   * For `countMode: 'per_room'` (cabins), served is 1 when the ship has passengers —
+   * a flat per-room rate (not × capacity). For `per_cell` venues, served is guests served.
+   */
+  spendPerRoom: number;
   /** How quickly cleanliness decays during sailing (0-100 scale per second). */
   messRate: number;
   /** SimTower Progression Tier (1..5) required to build or upgrade into this tier (1 = available Day 1). */
