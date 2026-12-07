@@ -760,6 +760,9 @@ export class GameSim {
         multiplier = unstaffedMult;
       } else if (coveringStaffCount <= 0.01) {
         multiplier = unstaffedMult;
+      } else if (def.strictCoverageThroughput) {
+        // Pure covering/required (e.g. Show Lounge) — no soft floor, no hands-on inflate.
+        multiplier = Math.min(1, coveringStaffCount / requiredStaffCount);
       } else {
         const ratio = Math.min(1, coveringStaffCount / requiredStaffCount);
         multiplier = unstaffedMult + (1 - unstaffedMult) * ratio;

@@ -724,9 +724,12 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 4200,
     preferredRole: 'entertainer',
     operatingRoles: ['entertainer'],
-    unstaffedMultiplier: 0.25,
+    /** No recorded-loop floor — Fun is covering/required only (0 entertainers → CLOSED). */
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 5,
-    description: 'A small stage for magicians, comics, singers, and lounge acts. Runs a weak recorded show unattended; hire an Entertainer for a real performance.',
+    description:
+      'A small stage for magicians, comics, singers, and lounge acts. Needs Entertainers (1 per 5 cells) — Fun scales with coverage (half crew → half Fun; none → dark).',
     chaosHint: 'Unlocks magician mishaps, hecklers, diva demands, and live-show tips.',
   },
   theater: {

@@ -2018,7 +2018,7 @@ export class SimHud {
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
           ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners and mechanics repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
-          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No staffed rooms built yet. Tier 1 Slot Floors and recorded lounge shows still run unattended.</div>'}</div>
+          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No required-crew rooms built yet. Slot Floors run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;
 
       const positionCards = roles

@@ -343,6 +343,11 @@ export interface RoomDef {
    */
   optionalCrew?: boolean;
   /**
+   * When true, Fun/serve multiplier is exactly covering/required (0 if empty).
+   * No soft `unstaffedMultiplier` floor and no manual/combo throughput bumps.
+   */
+  strictCoverageThroughput?: boolean;
+  /**
    * Onboard spend multiplier when any covering operating-role staff is present.
    * Used by optional-crew rooms (e.g. Slot Floor waiter drink service) instead of
    * folding spend into the Fun throughput multiplier.
