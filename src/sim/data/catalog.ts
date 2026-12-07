@@ -927,7 +927,7 @@ export const STAFF_BUNK_RULE_LABEL = 'min 2 cells · 1 bunk / cell';
 
 /**
  * Hard placement reject for any room under its catalog `minCells`.
- * Used by fresh placement, pasting, and in-place upgrades.
+ * Used by fresh placement and pasting only — in-place upgrades ignore footprint.
  */
 export function isRoomTooSmall(typeId: RoomTypeId, cellCount: number): boolean {
   const def = ROOM_CATALOG[typeId];

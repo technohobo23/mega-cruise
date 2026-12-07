@@ -687,7 +687,9 @@ export class GameSim {
           label = 'Crew Quarters';
         }
         if (sizeFit?.fit === 'undersize') {
-          label = `${label} · Odd size`;
+          label = `${label} · Too small`;
+        } else if (sizeFit?.fit === 'oversize') {
+          label = `${label} · Not ideal`;
         }
         const boosted = manualHere || hkCovered || janitorCovered;
         const mult = r.broken ? 0 : boosted ? 1.15 : 1;
@@ -1026,7 +1028,7 @@ export class GameSim {
         const stInfo = staffing[room.id];
         const staffMult = stInfo?.multiplier ?? 1;
         const sizeFit = getCabinSizeFit(room);
-        if (sizeFit?.fit === 'undersize' && sizeFit.hint) {
+        if (sizeFit?.hint) {
           softFitNotes.push(`Room ${room.code}: ${sizeFit.hint}`);
         }
         if (uncovered.has(room.id)) {
@@ -2231,12 +2233,9 @@ export class GameSim {
       return { ok: false, message: `${curDef.name} is already at max tier!` };
     }
     const nextDef = ROOM_CATALOG[nextTypeId];
-    if (isRoomTooSmall(nextTypeId, room.cells.length)) {
-      return {
-        ok: false,
-        message: `${nextDef.name} requires at least ${nextDef.minCells} cells.`,
-      };
-    }
+    // Footprint / minCells only gates *new* placement — upgrades may change tier
+    // on any existing zone size (e.g. 1×1 Single → Double / Deluxe). Soft
+    // ideal-size hints + sailing undersize penalties cover fit instead.
     if (!this.isRoomUnlocked(nextTypeId)) {
       return { ok: false, message: this.roomUnlockMessage(nextTypeId) };
     }
