@@ -143,7 +143,7 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
   const farePct = Math.round((1 - fareMult) * 100);
   const spendPct = Math.round((1 - spendMult) * 100);
   const spendNote =
-    ROOM_CATALOG[room.typeId].spendPerGuest > 0
+    ROOM_CATALOG[room.typeId].spendPerRoom > 0
       ? ` · cabin spend −${spendPct}%`
       : '';
 

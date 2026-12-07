@@ -1043,22 +1043,26 @@ export class GameSim {
           closedNotes.push(`Room ${room.code} (${def.shortLabel}) CLOSED — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'janitor'].label}!`);
           continue;
         }
-        if (stInfo?.status === 'understaffed' && def.spendPerGuest > 0) {
+        if (stInfo?.status === 'understaffed' && def.spendPerRoom > 0) {
           understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
-        if (def.spendPerGuest <= 0) continue;
+        if (def.spendPerRoom <= 0) continue;
         const sizeSpendMult = sizeFit?.spendMult ?? 1;
         const totalCatCap = categoryCapacity[def.category] ?? 0;
         const shareRatio =
           def.countMode === 'per_cell' && totalCatCap > 0
             ? Math.min(1, estPassengers / totalCatCap)
             : 0;
+        // per_room (cabins): flat spendPerRoom stream — not × capacity.
+        // per_cell: still scaled by guests served.
         const served =
           def.countMode === 'per_cell'
             ? room.cells.length * def.servePerCell * shareRatio
-            : Math.min(estPassengers, def.capacity);
+            : estPassengers > 0
+              ? 1
+              : 0;
         estOnboardSpend +=
-          (def.spendPerGuest *
+          (def.spendPerRoom *
             served *
             avgSpendMult *
             0.9 *
@@ -3283,7 +3287,7 @@ export class GameSim {
 
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
-      if (def.spendPerGuest <= 0 || room.broken) continue;
+      if (def.spendPerRoom <= 0 || room.broken) continue;
       const staffMult = staffing[room.id]?.multiplier ?? 1;
       if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
       const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
@@ -3294,13 +3298,17 @@ export class GameSim {
         def.countMode === 'per_cell' && totalCatCap > 0
           ? Math.min(1, this.passengers / totalCatCap)
           : 0;
-      const servedGuests =
+      // per_room (cabins): flat spendPerRoom stream — not × capacity.
+      // per_cell: still scaled by guests served.
+      const served =
         def.countMode === 'per_cell'
           ? room.cells.length * def.servePerCell * shareRatio
-          : Math.min(this.passengers, def.capacity);
+          : this.passengers > 0
+            ? 1
+            : 0;
       const rev =
-        (def.spendPerGuest *
-          servedGuests *
+        (def.spendPerRoom *
+          served *
           portSpendMult *
           cleanFactor *
           sizeSpendMult *

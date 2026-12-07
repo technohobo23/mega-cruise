@@ -483,8 +483,8 @@ export class ShipAgents {
               const st = snap.roomStaffing[room.id];
               if (snap.stats.health < 40 && Math.random() < 0.45) {
                 this.spawnPop(p.gx, p.gy, '🤢', '#ff8a80');
-              } else if (def.spendPerGuest > 0 && !room.broken && (st?.multiplier ?? 1) > 0) {
-                const amt = Math.max(8, Math.round(def.spendPerGuest * 0.55 * (st?.multiplier ?? 1)));
+              } else if (def.spendPerRoom > 0 && !room.broken && (st?.multiplier ?? 1) > 0) {
+                const amt = Math.max(8, Math.round(def.spendPerRoom * 0.55 * (st?.multiplier ?? 1)));
                 this.spawnPop(p.gx, p.gy, `+$${amt}`, '#6bcf8e');
               } else if (def.category === 'food') {
                 this.spawnPop(p.gx, p.gy, '🌭', '#ffd54f');
