@@ -310,7 +310,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 3.1,
     requiredTier: 1,
     preferredRole: 'janitor',
-    description: 'Serves 4 guests per cell. Essential plumbing — sailing without Heads risks a Poop Cruise meltdown!',
+    description:
+      'Serves 4 guests/cell for Health while clean. Runs without a Janitor at first, but uncovered Heads hit filthy→clogged in about one voyage day — then Health capacity drops to zero until crewed & cleared.',
     chaosHint: 'Unlocks Code Brown clogs & Poop Cruise escalations.',
   },
   slots: {

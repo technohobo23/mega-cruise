@@ -688,6 +688,9 @@ export class GameSim {
         let label = manualHere || hkCovered || janitorCovered ? '★ Boosted' : 'Self-Serve';
         if (isPassengerCabin(r.typeId) && !hkCovered) {
           label = 'Needs Housekeeping';
+        } else if (r.typeId === 'toilet' && !janitorCovered && !r.broken) {
+          // Health serve stays up until dirt day-swing clogs the Head.
+          label = 'Self-Serve Health · Janitor prevents day-filth clog';
         } else if (isJanitorEligibleRoom(r) && !janitorCovered && !isCrewCabin(r.typeId)) {
           label = 'Needs Janitor';
         }
