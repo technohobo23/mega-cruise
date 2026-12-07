@@ -281,3 +281,219 @@ button.active, button.open { background: linear-gradient(#00597b, #001c2a); bord
 @media (prefers-reduced-motion: reduce) {
   button, .need-fill, .toast { transition: none; }
 }
+
+/* ── Mobile / touch overrides (must be last) ── */
+@media (max-width: 900px), (pointer: coarse) {
+  :root {
+    --header-height: 48px;
+    --rail-width: 0px;
+    --map-width: 0px;
+  }
+
+  #game-container canvas {
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+  html, body {
+    overscroll-behavior: none;
+  }
+
+  #topbar,
+  #topbar.underway {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    grid-template-columns: none !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    align-content: center !important;
+    gap: 6px !important;
+    height: 48px !important;
+    min-height: 48px !important;
+    padding: 4px max(8px, env(safe-area-inset-right)) 4px max(8px, env(safe-area-inset-left)) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    border-radius: 0 !important;
+    top: env(safe-area-inset-top);
+  }
+  #topbar::-webkit-scrollbar { display: none; }
+
+  .brand { width: auto !important; flex: 0 0 auto; }
+  .brand-logo { width: 112px !important; height: 34px !important; }
+  .top-cluster,
+  .voyage-cluster { flex: 0 0 auto !important; gap: 5px !important; width: auto !important; }
+  .voyage-cluster { margin-left: 0 !important; }
+
+  .top-menu-btn {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 8px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+  .top-menu-btn.cash-tint { font-size: 12px !important; padding-inline: 8px !important; }
+
+  #btn-sail, #btn-return-now {
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+  .icon-pill-btn {
+    width: 36px !important;
+    min-width: 36px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+  }
+
+  .needs-cluster,
+  #top-phase-pill,
+  #btn-reset-ship,
+  .pax-pill.muted-sep,
+  .live-ticker,
+  .minimap-panel,
+  .left-rail,
+  .rail-expand-fab,
+  .voyage-tracker,
+  .hud-compass { display: none !important; }
+
+  /* Keep the phase pill visible only when it matters (sailing/docked) via JS; hide by default on small screens */
+  #top-phase-pill.sailing, #top-phase-pill.docked { display: inline-flex !important; }
+
+  #operations-hud {
+    top: calc(env(safe-area-inset-top) + 52px) !important;
+    left: max(6px, env(safe-area-inset-left)) !important;
+    right: max(6px, env(safe-area-inset-right)) !important;
+    transform: none !important;
+    max-width: none !important;
+    width: auto !important;
+    display: flex !important;
+    justify-content: flex-start !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 4px !important;
+    padding: 4px !important;
+    scrollbar-width: none;
+  }
+  #operations-hud::-webkit-scrollbar { display: none; }
+  .ops-metric {
+    min-width: 96px !important;
+    flex: 0 0 auto !important;
+    padding: 4px 7px !important;
+  }
+  .ops-metric span { font-size: 0.58rem !important; }
+  .ops-metric strong { font-size: 0.68rem !important; }
+
+  #bottom-dock {
+    left: max(4px, env(safe-area-inset-left)) !important;
+    right: max(4px, env(safe-area-inset-right)) !important;
+    bottom: max(4px, env(safe-area-inset-bottom)) !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: none !important;
+    height: 60px !important;
+    padding: 4px 6px !important;
+    gap: 4px !important;
+    justify-content: flex-start !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    border-radius: 14px !important;
+  }
+  #bottom-dock::-webkit-scrollbar { display: none; }
+
+  .dock-group { gap: 3px !important; flex: 0 0 auto !important; }
+  .dock-divider { display: none !important; }
+  .dock-btn {
+    width: 48px !important;
+    min-width: 48px !important;
+    height: 48px !important;
+    min-height: 48px !important;
+    padding: 2px 3px !important;
+    gap: 1px !important;
+    flex: 0 0 auto !important;
+  }
+  .dock-btn .hud-icon { width: 20px !important; height: 20px !important; }
+  .dock-lbl { font-size: 0.56rem !important; line-height: 1.1 !important; display: block !important; }
+
+  .dock-deck { gap: 3px !important; }
+  .deck-step-btn { width: 36px !important; min-width: 36px !important; height: 44px !important; font-size: 16px !important; }
+  .deck-readout { min-width: 52px !important; }
+  .deck-readout strong, .deck-readout span { font-size: 10px !important; }
+
+  .floating-drawer {
+    left: max(6px, env(safe-area-inset-left)) !important;
+    right: max(6px, env(safe-area-inset-right)) !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: min(56dvh, calc(100dvh - 140px - env(safe-area-inset-top) - env(safe-area-inset-bottom))) !important;
+    overflow-y: auto !important;
+    backdrop-filter: none !important;
+  }
+  .top-drawer,
+  .top-drawer.align-right {
+    top: calc(env(safe-area-inset-top) + 96px) !important;
+    left: max(6px, env(safe-area-inset-left)) !important;
+    right: max(6px, env(safe-area-inset-right)) !important;
+  }
+  .bottom-drawer {
+    bottom: calc(70px + env(safe-area-inset-bottom)) !important;
+    top: auto !important;
+    transform: none !important;
+  }
+
+  .submenu-grid,
+  .submenu-grid.wide,
+  .bs-columns,
+  .pos-grid { grid-template-columns: 1fr !important; }
+
+  .room-inspector.open {
+    top: auto !important;
+    left: max(6px, env(safe-area-inset-left)) !important;
+    right: max(6px, env(safe-area-inset-right)) !important;
+    bottom: calc(70px + env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: min(40dvh, 260px) !important;
+    overflow-y: auto !important;
+    backdrop-filter: none !important;
+  }
+
+  .modal-overlay {
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) !important;
+    align-items: flex-end !important;
+  }
+  .modal-card {
+    width: min(100%, 640px) !important;
+    max-height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+    overflow-y: auto !important;
+  }
+
+  .active-tool-pill {
+    top: auto !important;
+    bottom: calc(72px + env(safe-area-inset-bottom)) !important;
+    max-width: calc(100vw - 20px) !important;
+    font-size: 11px !important;
+  }
+
+  .perf-overlay {
+    right: 6px !important;
+    left: auto !important;
+    bottom: calc(72px + env(safe-area-inset-bottom)) !important;
+    max-width: calc(100vw - 12px) !important;
+    font-size: 10px !important;
+  }
+}
+
+@media (max-width: 520px) and (pointer: coarse) {
+  .brand-logo { width: 96px !important; height: 30px !important; }
+  .top-menu-btn .caret { display: none; }
+  #top-btn-flags { padding-inline: 6px !important; }
+  .ops-metric { min-width: 88px !important; }
+  .dock-btn { width: 44px !important; min-width: 44px !important; }
+  .dock-lbl { font-size: 0.52rem !important; }
+}
+  body:has(#topbar.underway) { --header-height: 48px !important; }
