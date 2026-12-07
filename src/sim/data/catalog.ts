@@ -281,10 +281,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'bartender',
     operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.4,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Snack Bar: drinks & light bites ($85/guest). Runs at 40% without a Bartender — station one for full pours & tips!',
+      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Janitor optional for dirt, not for serve.',
     chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
