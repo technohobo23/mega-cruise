@@ -4,6 +4,9 @@ type Point = readonly [number, number];
 type Mark = { color: string; points: readonly Point[] } | { color: string; circle: readonly [number, number, number] };
 type Artwork = { field: string; marks: readonly Mark[] };
 
+/** Use the same vector wordmark as the HUD, with a shared placement on the ensign. */
+export const HOME_FLAG_LOGO = { source: '/hud/wordmark.svg', x: 14, y: 24, width: 152, height: 152 * 49 / 164 };
+
 // One set of vector artwork supplies both the registry cards and the ship's cloth texture.
 // Coordinates describe a 3:2 maritime ensign, independent of browser fonts or emoji support.
 const ARTWORK: Record<FlagId, Artwork> = {
@@ -11,12 +14,6 @@ const ARTWORK: Record<FlagId, Artwork> = {
     field: '#123a61', marks: [
       { color: '#48b9dc', points: [[0, 76], [180, 76], [180, 120], [0, 120]] },
       { color: '#f4ead0', points: [[0, 88], [180, 88], [180, 100], [0, 100]] },
-      { color: '#f4ead0', circle: [90, 51, 34] },
-      { color: '#123a61', circle: [90, 51, 29] },
-      { color: '#f1c65a', circle: [90, 30, 8] },
-      { color: '#123a61', circle: [90, 30, 4] },
-      { color: '#f1c65a', points: [[87, 36], [93, 36], [93, 63], [102, 60], [108, 52], [102, 52], [111, 44], [115, 57], [111, 55], [107, 66], [90, 74], [73, 66], [69, 55], [65, 57], [69, 44], [78, 52], [72, 52], [78, 60], [87, 63]] },
-      { color: '#f1c65a', points: [[77, 41], [103, 41], [103, 47], [77, 47]] },
     ],
   },
   tax_haven: {
@@ -57,7 +54,9 @@ export function registryFlagSvg(id: FlagId): string {
   const marks = art.marks.map(mark => 'circle' in mark
     ? `<circle fill="${mark.color}" cx="${mark.circle[0]}" cy="${mark.circle[1]}" r="${mark.circle[2]}"/>`
     : `<polygon fill="${mark.color}" points="${mark.points.map(p => p.join(',')).join(' ')}"/>`).join('');
-  return `<svg class="registry-flag" data-flag-art="${id}" viewBox="0 0 180 120" aria-hidden="true"><path fill="${art.field}" d="M0 0h180v120H0z"/>${marks}</svg>`;
+  const logo = id === 'domestic'
+    ? `<image href="${HOME_FLAG_LOGO.source}" x="${HOME_FLAG_LOGO.x}" y="${HOME_FLAG_LOGO.y}" width="${HOME_FLAG_LOGO.width}" height="${HOME_FLAG_LOGO.height}"/>` : '';
+  return `<svg class="registry-flag" data-flag-art="${id}" viewBox="0 0 180 120" aria-hidden="true"><path fill="${art.field}" d="M0 0h180v120H0z"/>${marks}${logo}</svg>`;
 }
 
 function contains(mark: Mark, x: number, y: number): boolean {

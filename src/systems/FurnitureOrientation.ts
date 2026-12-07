@@ -48,6 +48,8 @@ const NO_CELL_FURNITURE = new Set<RoomTypeId>([
   'hallway',
   'waterslide',
   'swimming_pool',
+  'square_pool',
+  'beach_pool',
 ]);
 
 /** Extra quarter-turns so the authored "back" faces the chosen wall edge. */

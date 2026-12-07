@@ -5,6 +5,7 @@
 import { RoomType, roomFloorColor } from '@/config/rooms';
 import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
+import { deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { deckColumnOffsetX, deckWidth, gangwayX, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
@@ -140,7 +141,16 @@ export class DeckManager {
   }
 
   isBuildableCell(x: number, y: number, z = this.activeDeck): boolean {
+    return this.isWalkableCell(x, y, z) && !this.isCornerCell(x, y, z);
+  }
+
+  /** Rounded corners retain passenger floor and accept hallway carpet. */
+  isWalkableCell(x: number, y: number, z = this.activeDeck): boolean {
     return this.isDeckCell(x, y, z) && !this.hasDeckOpening(x, y, z);
+  }
+
+  isCornerCell(x: number, y: number, z = this.activeDeck): boolean {
+    return deckCorner(this.getWidth(z), this.getHeight(), x, y) !== null;
   }
 
   /** Original footprint, including decking removed by the Balcony tool. */
@@ -528,6 +538,8 @@ export class DeckManager {
    */
   toggleDoor(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     this.assertInBounds(x, y, z);
+    const corner = deckCorner(this.getWidth(z), this.getHeight(), x, y);
+    if (corner && isCornerExteriorEdge(corner, edge)) return false;
     this.layoutChanged();
     const map = this.doors[z];
     const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
@@ -659,9 +671,9 @@ export class DeckManager {
     return false;
   }
 
-  validateRoomRect(rect: GridRect, z = this.activeDeck): RoomValidation {
+  validateRoomRect(rect: GridRect, z = this.activeDeck, allowCornerCarpet = false): RoomValidation {
     for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
-      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return { ok: false, reason: 'footprint' };
+      if (!(allowCornerCarpet ? this.isWalkableCell(x, y, z) : this.isBuildableCell(x, y, z)) || this.isStructureCell(x, y, z)) return { ok: false, reason: 'footprint' };
     }
     if (this.hasInteriorWallInRect(rect, z)) return { ok: false, reason: 'wall' };
     if (this.hasRoomOverlapInRect(rect, z)) return { ok: false, reason: 'overlap' };
@@ -676,7 +688,7 @@ export class DeckManager {
     const { x0, y0, x1, y1 } = rect;
     this.assertInBounds(x0, y0, z);
     this.assertInBounds(x1, y1, z);
-    if (!this.validateRoomRect(rect, z).ok) return false;
+    if (!this.validateRoomRect(rect, z, type === 'hallway').ok) return false;
 
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
@@ -894,7 +906,7 @@ export class DeckManager {
     for (let z = 0; z < deckCount; z++) reachableByDeck.set(z, new Set());
     const queue: { x: number; y: number; z: number }[] = [];
     const enqueue = (x: number, y: number, z: number) => {
-      if (!this.isBuildableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
+      if (!this.isWalkableCell(x, y, z) || this.isStructureCell(x, y, z)) return;
       if (!isWalkable(x, y, z)) return;
       const keys = reachableByDeck.get(z)!;
       const key = `${x},${y}`;
@@ -1049,7 +1061,7 @@ export class DeckManager {
     const startY = clamp(Math.round(sy), 0, height - 1);
     const goalX = clamp(Math.round(tx), 0, width - 1);
     const goalY = clamp(Math.round(ty), 0, height - 1);
-    if (!this.isBuildableCell(startX, startY, z) || !this.isBuildableCell(goalX, goalY, z) ||
+    if (!this.isWalkableCell(startX, startY, z) || !this.isWalkableCell(goalX, goalY, z) ||
       this.isStructureCell(startX, startY, z) || this.isStructureCell(goalX, goalY, z)) return [];
     if (startX === goalX && startY === goalY) return [{ x: goalX, y: goalY }];
 
@@ -1080,7 +1092,7 @@ export class DeckManager {
       for (const d of dirs) {
         const nx = cx + d.dx;
         const ny = cy + d.dy;
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isBuildableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !this.isWalkableCell(nx, ny, z) || this.isStructureCell(nx, ny, z)) continue;
         if (this.hasWall(cx, cy, d.edge, z)) continue;
         if (blockedCells?.has(`${nx},${ny}`)) continue;
         const nIdx = ny * width + nx;
@@ -1195,7 +1207,7 @@ export class DeckManager {
       if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
         w.edge === 1 && x === this.getWidth(w.z) - 1) continue;
       if (w.z >= 0 && w.z < deckCount && x >= 0 && x < this.getWidth(w.z) && w.y >= 0 && w.y < height &&
-        this.isBuildableCell(x, w.y, w.z)) {
+        this.isWalkableCell(x, w.y, w.z)) {
         const style = isGlassWall(w.style) ? w.style : 'solid';
         this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow);
       }
@@ -1203,7 +1215,8 @@ export class DeckManager {
     for (const d of doors) {
       const x = d.x + shift(d.z);
       if (d.z >= 0 && d.z < deckCount && x >= 0 && x < this.getWidth(d.z) && d.y >= 0 && d.y < height &&
-        this.isBuildableCell(x, d.y, d.z)) {
+        this.isWalkableCell(x, d.y, d.z) &&
+        !(this.isCornerCell(x, d.y, d.z) && isCornerExteriorEdge(deckCorner(this.getWidth(d.z), height, x, d.y)!, d.edge))) {
         this.toggleDoor(x, d.y, d.edge, d.z);
       }
     }
@@ -1215,7 +1228,7 @@ export class DeckManager {
         x >= 0 &&
         x < this.getWidth(s.z) &&
         s.y >= 0 &&
-        s.y < height && this.isBuildableCell(x, s.y, s.z) &&
+        s.y < height && this.isWalkableCell(x, s.y, s.z) &&
         (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
       ) {
         this.setStair(x, s.y, s.graphic, s.z, s.rotation);
@@ -1230,7 +1243,7 @@ export class DeckManager {
   }
 
   private assertInBounds(x: number, y: number, z = this.activeDeck): void {
-    if (!this.isBuildableCell(x, y, z)) {
+    if (!this.isWalkableCell(x, y, z)) {
       throw new Error(
         `Cell (${x},${y}) outside Deck ${z + 1} footprint ${this.getWidth(z)}×${this.getHeight()}`
       );

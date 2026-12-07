@@ -150,6 +150,7 @@ export class ThreeAssets {
       }
       const mesh = new THREE.Mesh(geometry, material);
       mesh.renderOrder = material.userData.renderOrder ?? 0;
+      if (material.userData.oceanCapture === false) mesh.userData.oceanCapture = false;
       mesh.castShadow = !material.transparent;
       mesh.receiveShadow = true;
       mesh.userData.ownedGeometry = true;

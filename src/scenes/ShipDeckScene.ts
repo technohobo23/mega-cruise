@@ -93,7 +93,7 @@ export class ShipDeckScene {
     this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
     this.agents.setWallQuery((x, y, edge, z) => this.deckManager.hasWall(x, y, edge, z));
     this.agents.setShowStageQuery(room => this.renderer.getShowStage(room.id));
-    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isBuildableCell(x, y, z));
+    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isWalkableCell(x, y, z));
     this.ocean = new OceanRenderer(scene, assets);
     // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
@@ -142,7 +142,7 @@ export class ShipDeckScene {
       evaluateShipAccessConnectivity: (rooms) =>
         this.deckManager.computeShipAccessConnectivity(rooms),
       isReservedAccessCell: (x, y, z) => this.deckManager.isReservedAccessCell(x, y, z),
-      isBuildableCell: (x, y, z) => this.deckManager.isBuildableCell(x, y, z),
+      isBuildableCell: (x, y, z) => this.deckManager.isWalkableCell(x, y, z),
       listStairCells: () =>
         this.deckManager.exportAllStairs().map(({ x, y, z }) => ({ x, y, z })),
       onSaveRequested: () => this.scheduleSave(),
@@ -197,7 +197,7 @@ export class ShipDeckScene {
         height: this.deckManager.getHeight(),
         layoutRevision: this.deckManager.getLayoutRevision(),
       }),
-      isBuildableCell: (x, y, z) => this.deckManager.isBuildableCell(x, y, z),
+      isBuildableCell: (x, y, z) => this.deckManager.isWalkableCell(x, y, z),
       onDeckUp: () => this.stepDeck(1),
       onDeckDown: () => this.stepDeck(-1),
       onSelectDeck: (z) => this.selectDeck(z),
@@ -1581,7 +1581,7 @@ export class ShipDeckScene {
     const cell = furniture ?? GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
     if (!cell || !(this.toolMode === 'balcony' || this.toolMode === 'demolish' ? this.deckManager.isDeckCell(cell.x, cell.y)
-      : this.deckManager.isBuildableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
+      : this.deckManager.isWalkableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }

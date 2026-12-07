@@ -17,7 +17,7 @@ export function appendBow(shape: THREE.Shape, width: number, height: number, dec
   shape.bezierCurveTo(width + foredeck, -center - height * 0.18, width + foredeck * 0.35, -bottom, width - 0.4, -bottom);
 }
 
-/** Smaller ships keep the rounded bow on Deck 0 and their original flat upper fronts. */
+/** Rounded accommodation fronts above the original exposed foredeck. */
 export function shipOutline(width: number, height: number, deck = 0): THREE.Shape {
   const shape = new THREE.Shape();
   const top = -0.72, bottom = height - 0.28, center = (height - 1) / 2;
@@ -25,11 +25,12 @@ export function shipOutline(width: number, height: number, deck = 0): THREE.Shap
   if (deck === 0) {
     appendBow(shape, width, height);
   } else {
-    const front = width - 0.5, radius = 0.22;
-    shape.lineTo(front - radius, -top);
-    shape.quadraticCurveTo(front, -top, front, -top - radius);
-    shape.lineTo(front, -bottom + radius);
-    shape.quadraticCurveTo(front, -bottom, front - radius, -bottom);
+    // One reserved tile supplies the curve; the extra .22 is the existing side overhang.
+    const front = width - 0.5, radiusX = 1, radiusY = 1.22;
+    shape.lineTo(front - radiusX, -top);
+    shape.absellipse(front - radiusX, -top - radiusY, radiusX, radiusY, Math.PI / 2, 0, true, 0);
+    shape.lineTo(front, -bottom + radiusY);
+    shape.absellipse(front - radiusX, -bottom + radiusY, radiusX, radiusY, 0, -Math.PI / 2, true, 0);
   }
   shape.lineTo(-0.6, -bottom);
   shape.quadraticCurveTo(-1.85, -bottom, -1.85, -center);

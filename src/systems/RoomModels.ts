@@ -5,6 +5,8 @@ import { CabinModels } from '@/systems/CabinModels';
 import { CabinType } from '@/systems/CabinMaterials';
 import { WaterslideModels } from '@/systems/WaterslideModels';
 import { PoolModels } from '@/systems/PoolModels';
+import { PoolShape, poolShapeForType } from '@/systems/PoolLayout';
+import { BeachPoolModels } from '@/systems/BeachPoolModels';
 import { ParkPoolConnection } from '@/systems/WaterslideLayout';
 import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 import { PropVariant } from '@/systems/FurnitureOrientation';
@@ -34,8 +36,12 @@ export class RoomModels {
     this.waterslides.buildZone(parent, cells, rotation, connected);
   }
 
-  buildPool(parent: THREE.Group, cells: readonly { x: number; y: number }[], connections: readonly ParkPoolConnection[] = []): void {
-    this.pools.buildZone(parent, cells, connections);
+  buildPool(parent: THREE.Group, cells: readonly { x: number; y: number }[], connections: readonly ParkPoolConnection[] = [], shape: PoolShape = 'round'): void {
+    this.pools.buildZone(parent, cells, connections, shape);
+  }
+
+  buildBeachPool(parent: THREE.Group, cells: readonly { x: number; y: number }[], rotation: PlacementRotation): void {
+    new BeachPoolModels(this.a).buildZone(parent, cells, rotation);
   }
 
   buildFlowRider(parent: THREE.Group, cells: readonly { x: number; y: number }[], rotation: PlacementRotation): void {
@@ -221,7 +227,8 @@ export class RoomModels {
         new FlowRiderModels(a).build(g);
         return;
       case 'swimming_pool':
-        this.pools.buildZone(g, [{ x: 0, y: 0 }]);
+      case 'square_pool':
+        this.pools.buildZone(g, [{ x: 0, y: 0 }], [], poolShapeForType(type));
         break;
       case 'changing_room':
         new ChangingRoomModels(a).build(g);

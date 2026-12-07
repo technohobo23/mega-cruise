@@ -1,13 +1,45 @@
 import * as THREE from 'three';
 import type { FlagId } from '@/sim/types';
-import { registryFlagPixels } from '@/systems/FlagArtwork';
+import { HOME_FLAG_LOGO, registryFlagPixels } from '@/systems/FlagArtwork';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 
 function flagMaterial(assets: ThreeAssets, id: FlagId): THREE.MeshStandardMaterial {
-  return assets.surface(`registry-flag/${id}`, () => new THREE.MeshStandardMaterial({
-    map: assets.dataTexture(registryFlagPixels(id), 256, true),
-    side: THREE.DoubleSide, roughness: 0.95, metalness: 0,
-  }));
+  return assets.surface(`registry-flag/${id}`, () => {
+    const texture = assets.dataTexture(registryFlagPixels(id), 256, true);
+    if (id === 'domestic' && typeof document !== 'undefined') paintHomeFlagLogo(texture);
+    return new THREE.MeshStandardMaterial({ map: texture, side: THREE.DoubleSide, roughness: 0.95, metalness: 0 });
+  });
+}
+
+/** Rasterize the actual HUD vector asset onto the cloth, retaining its gold gradients and lettering. */
+function paintHomeFlagLogo(texture: THREE.DataTexture): void {
+  const image = new Image();
+  const cancel = () => { image.onload = null; image.src = ''; };
+  texture.addEventListener('dispose', cancel);
+  image.onload = () => {
+    texture.removeEventListener('dispose', cancel);
+    image.onload = null;
+    const canvas = document.createElement('canvas');
+    const { width, height, data } = texture.image;
+    if (!data) return;
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(image, HOME_FLAG_LOGO.x / 180 * width, HOME_FLAG_LOGO.y / 120 * height,
+      HOME_FLAG_LOGO.width / 180 * width, HOME_FLAG_LOGO.height / 120 * height);
+    const logo = ctx.getImageData(0, 0, width, height).data;
+    // Canvas rows start at the top; DataTexture rows start at the bottom.
+    for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) {
+      const source = (row * width + col) * 4;
+      const target = ((height - row - 1) * width + col) * 4;
+      const alpha = logo[source + 3] / 255;
+      if (alpha === 0) continue;
+      for (let channel = 0; channel < 3; channel++) {
+        data[target + channel] = Math.round(logo[source + channel] * alpha + data[target + channel] * (1 - alpha));
+      }
+    }
+    texture.needsUpdate = true;
+  };
+  image.src = HOME_FLAG_LOGO.source;
 }
 
 /** A roof-mounted staff with a halyard, brass truck, and a pinned, wind-rippled ensign. */

@@ -11,7 +11,6 @@ import { OceanWake } from '@/systems/OceanWake';
 import { OceanOptics } from '@/systems/OceanOptics';
 import { OceanSpray } from '@/systems/OceanSpray';
 import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
-import { beachWaterMaterial, TIAMAT_POOL_WATER_Y } from '@/systems/TiamatBeachMaterials';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
 
 export class OceanRenderer {
@@ -20,8 +19,7 @@ export class OceanRenderer {
   private simulation: OceanSimulation | null = null;
   private readonly wake = new OceanWake();
   private readonly optics = new OceanOptics();
-  private poolOptics: OceanOptics | null = null;
-  private readonly poolMaterial: THREE.ShaderMaterial;
+  private readonly poolOptics = new Map<number, OceanOptics>();
   private readonly poolFrustum = new THREE.Frustum();
   private readonly poolViewProjection = new THREE.Matrix4();
   private readonly spray = new OceanSpray();
@@ -38,7 +36,6 @@ export class OceanRenderer {
   private signature = '';
 
   constructor(private readonly scene: THREE.Scene, private readonly assets: ThreeAssets) {
-    this.poolMaterial = beachWaterMaterial(assets);
     this.drydock = new DrydockRenderer(scene, assets);
     this.foamDetail.wrapS = this.foamDetail.wrapT = THREE.RepeatWrapping;
     this.foamDetail.anisotropy = 4;
@@ -148,7 +145,7 @@ export class OceanRenderer {
 
   reset(): void {
     this.simulation?.reset(); this.wake.reset(); this.optics.reset();
-    this.poolOptics?.reset();
+    for (const optics of this.poolOptics.values()) optics.reset();
     // Timer queries belonged to the lost context and cannot be reused.
     this.timer = null;
   }
@@ -156,28 +153,40 @@ export class OceanRenderer {
   /** Pools share the ocean's GPU spectrum and optics, with a mirror at their own elevation. */
   private capturePools(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     this.poolFrustum.setFromProjectionMatrix(this.poolViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    let visible = false;
+    const visible = new Map<number, Set<THREE.ShaderMaterial>>();
     this.scene.traverseVisible(object => {
-      if (object instanceof THREE.Mesh && object.material === this.poolMaterial && this.poolFrustum.intersectsObject(object)) visible = true;
+      if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.ShaderMaterial)
+        || !object.material.userData.ocean?.sharedSpectrum || !this.poolFrustum.intersectsObject(object)) return;
+      const waterline = object.material.userData.ocean.waterline as number;
+      let materials = visible.get(waterline);
+      if (!materials) visible.set(waterline, materials = new Set());
+      materials.add(object.material);
     });
-    if (!visible) return;
-    this.poolOptics ??= new OceanOptics(TIAMAT_POOL_WATER_Y);
-    const optics = this.poolOptics;
-    optics.reflection.texture.name = 'pool-planar-reflection';
-    optics.refraction.texture.name = 'pool-scene-color';
-    const pool = this.poolMaterial.uniforms;
-    for (let band = 0; band < 3; band++) {
-      pool[`uDisplacement${band}`].value = this.simulation!.displacement[band];
-      pool[`uSlope${band}`].value = this.simulation!.slope[band];
+    // Release captures when a deck is hidden or its last pool is demolished.
+    for (const [waterline, optics] of this.poolOptics) if (!visible.has(waterline)) {
+      optics.dispose(); this.poolOptics.delete(waterline);
     }
-    pool.uSky.value = this.optics.sky.texture;
-    pool.uReflection.value = optics.reflection.texture;
-    pool.uReflectionMatrix.value = optics.reflectionMatrix;
-    pool.uSceneColor.value = optics.refraction.texture;
-    pool.uSceneDepth.value = optics.refraction.depthTexture;
-    pool.uInverseProjection.value = optics.inverseProjection;
-    pool.uResolution.value = optics.resolution;
-    optics.capture(renderer, this.scene, camera, this.water, this.spray.root);
+    for (const [waterline, materials] of visible) {
+      let optics = this.poolOptics.get(waterline);
+      if (!optics) { optics = new OceanOptics(waterline); this.poolOptics.set(waterline, optics); }
+      optics.reflection.texture.name = 'pool-planar-reflection';
+      optics.refraction.texture.name = 'pool-scene-color';
+      for (const material of materials) {
+        const pool = material.uniforms;
+        for (let band = 0; band < 3; band++) {
+          pool[`uDisplacement${band}`].value = this.simulation!.displacement[band];
+          pool[`uSlope${band}`].value = this.simulation!.slope[band];
+        }
+        pool.uSky.value = this.optics.sky.texture;
+        pool.uReflection.value = optics.reflection.texture;
+        pool.uReflectionMatrix.value = optics.reflectionMatrix;
+        pool.uSceneColor.value = optics.refraction.texture;
+        pool.uSceneDepth.value = optics.refraction.depthTexture;
+        pool.uInverseProjection.value = optics.inverseProjection;
+        pool.uResolution.value = optics.resolution;
+      }
+      optics.capture(renderer, this.scene, camera, this.water, this.spray.root, true);
+    }
   }
 
   private buildPier(x: number): void {
@@ -211,7 +220,7 @@ export class OceanRenderer {
     this.water.geometry.dispose();
     this.water.material.dispose();
     this.foamDetail.dispose();
-    this.poolOptics?.dispose();
+    for (const optics of this.poolOptics.values()) optics.dispose();
     this.simulation?.dispose(); this.wake.dispose(); this.optics.dispose(); this.spray.dispose(); this.timer?.dispose();
   }
 }

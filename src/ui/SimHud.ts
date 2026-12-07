@@ -41,6 +41,7 @@ import {
 } from '@/sim/types';
 import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
+import { cornerFloor, deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 import { FOOD_VENUE_IDS } from '@/sim/data/foodVenues';
@@ -110,7 +111,7 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
   fun: {
     title: 'Entertainment, Shows & Water Parks',
     sub: 'Build a Pool for swimming and place Pool Deck with sun loungers around it or anywhere else. Pools grow from 1 tile.',
-    ids: ['slots', 'show_lounge', 'swimming_pool', 'pool', 'waterslide', 'flowrider'],
+    ids: ['slots', 'show_lounge', 'swimming_pool', 'square_pool', 'beach_pool', 'pool', 'waterslide', 'flowrider'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
@@ -1126,7 +1127,10 @@ export class SimHud {
         }
 
         if (isVesselStructureCell(snap.vesselClassId, deck.deckCount, x, y, deck.activeDeck, deck.width)) fill = '#63b5d3';
-        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}" stroke="#073449" stroke-width="0.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
+        const corner = deckCorner(deck.width, deck.height, x, y);
+        const shape = corner ? `<polygon points="${cornerFloor(corner).map(p => `${1 + (p.x + 0.5) * cellPx},${1 + (p.y + 0.5) * cellPx}`).join(' ')}"`
+          : `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}"`;
+        rectsSvg += `${shape} stroke="#073449" stroke-width="0.5" fill="${corner && !room ? '#506777' : fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}">${corner ? '<title>Rounded corner — hallway carpet only</title>' : ''}</${corner ? 'polygon' : 'rect'}>`;
       }
     }
 
@@ -1152,7 +1156,8 @@ export class SimHud {
       } else {
         ly2 = y0 + cellPx;
       }
-      wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
+      const corner = deckCorner(deck.width, deck.height, seg.x, seg.y);
+      if (!corner || !isCornerExteriorEdge(corner, seg.edge)) wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
     }
 
     const gwCx = 1 + gw.x * cellPx + cellPx / 2;
@@ -1171,7 +1176,7 @@ export class SimHud {
         deck.activeDeck > 0
           ? 'Blueprint · Blue/Gold = Stairs'
           : showEntry
-            ? 'Blueprint · Orange = Gangway (not buildable) · Blue = Stairs'
+            ? 'Blueprint · Orange = Gangway · Blue = Stairs · Rounded corners = carpet only'
             : 'Blueprint · Blue = Stairs',
       view: '🌊 Ocean View: Cyan hull edges = +15%..+35% Cabin Fare!',
       noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
@@ -1812,7 +1817,7 @@ export class SimHud {
           }
 
           const statLine = [
-            typeId === 'swimming_pool' ? '1 tile minimum · Drag to resize' : null,
+            typeId === 'swimming_pool' || typeId === 'square_pool' ? '1 tile minimum · Drag to resize' : null,
             def.topDeckOnly ? `Top deck only · ${def.fixedFootprint ? `Fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}` : `${def.minFootprint!.width} × ${def.minFootprint!.height} minimum`}${wrongDeck ? ` · Switch to Deck ${snap.deckCount}` : ''}` : null,
             def.fixedFootprint ? 'Click to place · R rotates footprint · cannot resize' : typeId === 'hallway'
               ? 'Free walkway · keeps rooms connected'

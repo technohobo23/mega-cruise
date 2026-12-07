@@ -55,7 +55,7 @@ test('reclaimed tiles fit the extended lower stern and unchanged upper wing prof
     } finally { mesh.geometry.dispose(); mesh.material.dispose(); }
     added.push(count);
   }
-  expect(added).toEqual([106, 106, 94, 34, 26, 22, 18, 14, 10, 4, 0, 0]);
+  expect(added).toEqual([106, 106, 94, 34, 26, 20, 18, 12, 10, 4, 0, 0]);
   expect(deck.isBuildableCell(0, 0, 0)).toBe(false);
   expect(deck.isBuildableCell(0, 2, 0)).toBe(true);
   expect(deck.isBuildableCell(0, 1, 3)).toBe(true);

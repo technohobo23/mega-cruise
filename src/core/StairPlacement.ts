@@ -11,7 +11,7 @@ export function evaluateStairPlacement(
   if (!plan) {
     const error = mode === 'single' && deck.getDeckCount() === 1
       ? 'Single Stair needs another deck. Add a deck first.'
-      : 'Stairs need solid decking on every affected deck; this position reaches an edge, opening or fixed structure.';
+      : 'Stairs need solid decking on every affected deck; this position reaches an edge, opening or fixed structure (including rounded corners).';
     return { plan, error };
   }
   for (const cell of plan) {

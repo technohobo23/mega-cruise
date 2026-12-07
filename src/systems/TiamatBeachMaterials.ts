@@ -7,7 +7,7 @@ export const TIAMAT_POOL_WATER_Y = deckElevation(TIAMAT_CROSSWAY.deck) - 0.037;
 
 /** Mipmapped grains provide sand detail without adding particles or draw calls. */
 export function beachSandMaterial(assets: ThreeAssets, waterY: number): THREE.MeshStandardMaterial {
-  return assets.surface('tiamat-beach-sand', () => {
+  return assets.surface(waterY === TIAMAT_POOL_WATER_Y ? 'tiamat-beach-sand' : `beach/sand/${waterY.toFixed(4)}`, () => {
     const size = 256, color = new Uint8Array(size * size * 4), relief = new Uint8Array(color.length);
     let seed = 2142;
     const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
@@ -26,10 +26,11 @@ export function beachSandMaterial(assets: ThreeAssets, waterY: number): THREE.Me
       map, bumpMap, bumpScale: 0.012, roughness: 0.98, side: THREE.DoubleSide,
     });
     material.userData.waterslideTime = assets.visualTime;
+    material.userData.waterline = waterY;
     material.onBeforeCompile = shader => {
       shader.uniforms.uBeachWaterY = { value: waterY };
       shader.vertexShader = `varying float vSandHeight;\n${shader.vertexShader}`.replace(
-        '#include <begin_vertex>', '#include <begin_vertex>\nvSandHeight = position.y;');
+        '#include <begin_vertex>', '#include <begin_vertex>\nvSandHeight = (modelMatrix * vec4(position, 1.0)).y;');
       shader.fragmentShader = `uniform float uBeachWaterY; varying float vSandHeight;\n${shader.fragmentShader}`
         .replace('#include <color_fragment>', `#include <color_fragment>
           float damp = 1.0 - smoothstep(uBeachWaterY + 0.005, uBeachWaterY + 0.048, vSandHeight);
@@ -43,8 +44,8 @@ export function beachSandMaterial(assets: ThreeAssets, waterY: number): THREE.Me
 }
 
 /** An ocean shader preset; the ocean renderer binds its existing FFT and pool-height captures. */
-export function beachWaterMaterial(assets: ThreeAssets): THREE.ShaderMaterial {
-  return assets.surface('tiamat-beach-water', () => {
+export function beachWaterMaterial(assets: ThreeAssets, waterline?: number): THREE.ShaderMaterial {
+  return assets.surface(waterline === undefined ? 'tiamat-beach-water' : `pool/water/${waterline.toFixed(4)}`, () => {
     const uniforms: Record<string, THREE.IUniform> = {
       uDisplacement0: { value: null }, uDisplacement1: { value: null }, uDisplacement2: { value: null },
       uSlope0: { value: null }, uSlope1: { value: null }, uSlope2: { value: null },
@@ -57,7 +58,7 @@ export function beachWaterMaterial(assets: ThreeAssets): THREE.ShaderMaterial {
       vertexShader: poolOceanVertexShader, fragmentShader: oceanFragmentShader, uniforms,
       defines: { POOL_WATER: 1 }, side: THREE.DoubleSide, transparent: true, depthWrite: true,
     });
-    material.userData.ocean = { sharedSpectrum: true, waterline: TIAMAT_POOL_WATER_Y };
+    material.userData.ocean = { sharedSpectrum: true, waterline: waterline ?? TIAMAT_POOL_WATER_Y };
     material.userData.waterslideTime = assets.visualTime;
     material.userData.oceanCapture = false;
     material.userData.renderOrder = 2;

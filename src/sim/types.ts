@@ -38,6 +38,8 @@ export type RoomTypeId =
   | 'deluxe_cabin'
   | 'pool'
   | 'swimming_pool'
+  | 'square_pool'
+  | 'beach_pool'
   | 'changing_room'
   | 'waterslide'
   | 'flowrider'

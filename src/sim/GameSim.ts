@@ -23,6 +23,7 @@ import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
+import { deckCorner } from '@/sim/DeckCorners';
 import {
   getAssignedRoomIds,
   getCabinSizeFit,
@@ -1372,6 +1373,10 @@ export class GameSim {
 
   /** Shared by construction, blueprint preflight and placement previews. */
   getRoomPlacementError(typeId: RoomTypeId, cells: readonly { x: number; y: number }[], z: number, rotation: PlacementRotation = 0): string | null {
+    if (typeId !== 'hallway' && cells.some(c => deckCorner(this.getDeckWidth(z), this.hullHeight, c.x, c.y)
+      && this.getRoomAt(c.x, c.y, z)?.typeId !== typeId)) {
+      return 'Rounded ship corners are fixed structure. Only hallway carpet can be placed on corner tiles.';
+    }
     if (cells.some(c => isVesselStructureCell(this.vesselClassId, this.deckCount, c.x, c.y, z, this.getDeckWidth(z)))) {
       if (cells.some(c => c.x >= this.getDeckWidth(z) - TIAMAT_BRIDGE.aftColumns)) {
         return 'The forward bridge is fixed ship structure. Build behind it or on a lower deck.';
@@ -1411,7 +1416,7 @@ export class GameSim {
 
   private getDeckAdditionError(): string | null {
     const outdoor = this.rooms.find(room => ROOM_CATALOG[room.typeId].topDeckOnly);
-    return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; ${outdoor.typeId === 'flowrider' ? 'the surf simulator' : 'its launch tower'} needs open sky.` : null;
+    return outdoor ? `Remove ${ROOM_CATALOG[outdoor.typeId].name} before adding a deck; ${outdoor.typeId === 'flowrider' ? 'the surf simulator' : outdoor.typeId === 'beach_pool' ? 'the beach pool' : 'its launch tower'} needs open sky.` : null;
   }
 
   private normalizeFixedAttractions(rooms: RoomInstance[], width: number, height: number, decks: number, active: boolean, staff: StaffMember[], vessel: VesselClassId): RoomInstance[] {
@@ -1758,7 +1763,7 @@ export class GameSim {
     const originRoom = origin ? this.getRoomAt(origin.x, origin.y, z) : undefined;
     const extendTarget =
       originRoom && originRoom.typeId === typeId ? originRoom : undefined;
-    if (extendTarget && def.fixedFootprint) return { ok: false, message: `${def.name} cannot be resized. Place a separate ${typeId === 'flowrider' ? 'surf simulator' : 'park'} on empty floor.` };
+    if (extendTarget && def.fixedFootprint) return { ok: false, message: `${def.name} cannot be resized. Place a separate ${typeId === 'flowrider' ? 'surf simulator' : typeId === 'beach_pool' ? 'beach pool' : 'park'} on empty floor.` };
 
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
@@ -2116,7 +2121,7 @@ export class GameSim {
     if (!room) return { ok: false, message: 'Room not found.' };
     const cell = room.cells.find(candidate => candidate.x === x && candidate.y === y);
     if (!cell) return { ok: false, message: 'Select furniture inside this room.' };
-    if (ROOM_CATALOG[room.typeId].fixedFootprint || room.typeId === 'hallway' || room.typeId === 'swimming_pool') {
+    if (ROOM_CATALOG[room.typeId].fixedFootprint || room.typeId === 'hallway' || room.typeId === 'swimming_pool' || room.typeId === 'square_pool') {
       return { ok: false, message: 'This room has no individual furniture to rotate.' };
     }
     cell.rotation = (((cell.rotation ?? room.rotation ?? 0) + 1) % 4) as PlacementRotation;
