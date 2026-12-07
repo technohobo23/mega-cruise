@@ -390,8 +390,11 @@ export interface StaffMember {
   tipsEarned: number;
 }
 
-/** Cabin footprint fit vs ideal cell count (placement soft; sailing penalties when off). */
-export type CabinSizeFit = 'ideal' | 'off';
+/**
+ * Cabin footprint fit vs ideal cell range (placement soft).
+ * Undersize applies guest fare/spend/happy penalties; oversize does not.
+ */
+export type CabinSizeFit = 'ideal' | 'undersize' | 'oversize';
 
 export interface TechDef {
   id: TechId;
