@@ -972,9 +972,14 @@ export const CABIN_SIZE_PENALTY = {
   fareMultPerCellOff: 0.07,
   /** Floor for a cabin's size-fit fare multiplier. */
   fareMultFloor: 0.8,
-  /** Cabin onboard spend (Double/Deluxe) lost per cell off ideal. */
+  /**
+   * Flat onboard cabin spend multiplier when footprint is below ideal
+   * (cells < ideal). Singles ideal = 1 so they never undersize.
+   */
+  undersizeSpendMult: 0.5,
+  /** Cabin onboard spend lost per cell above ideal (oversize only). */
   spendMultPerCellOff: 0.09,
-  /** Floor for a cabin's size-fit spend multiplier. */
+  /** Floor for oversize cabin size-fit spend multiplier. */
   spendMultFloor: 0.72,
 } as const;
 
