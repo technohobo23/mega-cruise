@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { openDeckPlate } from '@/systems/DeckOpenings';
 import { DeckManager, isSlantedWall, StairCell, WallSegment } from '@/core/DeckManager';
 import { ROOM_CATALOG, staffBunksForRoom } from '@/sim/data/catalog';
+import { isFoodVenue } from '@/sim/data/foodVenues';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { OverlayMode, PlacementRotation, RoomInstance, RoomTypeId, SimSnapshot, VesselClassId } from '@/sim/types';
 import { DeckMaterials } from '@/systems/DeckMaterials';
@@ -19,6 +20,7 @@ import { balconyRailSegments, connectedRailRuns, railRunLayout, wallRailGaps } f
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT, RAIL_POST_THICKNESS, RAIL_POST_SPACING, RAIL_THICKNESS } from '@/systems/RailingDimensions';
 import { ShipStairs, STAIR_OPENING_HALF, STAIR_OPENING_HALF_WIDTH } from '@/systems/ShipStairs';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
+import { isSwimmingPool, poolShapeForType } from '@/systems/PoolLayout';
 import {
   doorEdgesForCell,
   planRoomProps,
@@ -30,8 +32,31 @@ import { buildTiamatStacks } from '@/systems/TiamatStacks';
 import { buildTiamatBridge } from '@/systems/TiamatBridge';
 import { deckColumnOffsetX, sternExtension, TIAMAT_CROSSWAY, TIAMAT_STERN } from '@/sim/DeckLayout';
 import type { ShowStageLayout } from '@/systems/ShowLoungeLayout';
+import type { FlagId } from '@/sim/types';
+import { updateBridgeFlag } from '@/systems/BridgeFlag';
+import { cornerFloor, deckCorner, deckCorners, isCornerExteriorEdge } from '@/sim/DeckCorners';
+import { buildCornerPiece, cornerPanelJoin, cornerStyles } from '@/systems/CornerPieces';
 
 type FloorRect = { x0: number; x1: number; y0: number; y1: number };
+
+/** Intersect a rounded tile with the surviving rectangles beside an established stair shaft. */
+function clipFloorPolygon(input: { x: number; y: number }[], rect: FloorRect): { x: number; y: number }[] {
+  let polygon = input;
+  for (const [axis, edge, sign] of [['x', rect.x0, 1], ['x', rect.x1, -1], ['y', rect.y0, 1], ['y', rect.y1, -1]] as const) {
+    const clipped: { x: number; y: number }[] = [];
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i], b = polygon[(i + 1) % polygon.length];
+      const insideA = (a[axis] - edge) * sign >= -1e-9, insideB = (b[axis] - edge) * sign >= -1e-9;
+      if (insideA) clipped.push(a);
+      if (insideA !== insideB) {
+        const t = (edge - a[axis]) / (b[axis] - a[axis]);
+        clipped.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    polygon = clipped;
+  }
+  return polygon;
+}
 type StairCutaway = { x: number; y: number; halfX: number; halfY: number };
 
 interface FurnitureTarget {
@@ -82,7 +107,7 @@ export class ShipRenderer {
   private labelSignature = '';
   private floorGeometry = new THREE.PlaneGeometry(1, 1);
   private transparentMaterials = new Map<string, THREE.MeshBasicMaterial>();
-  private ghostMaterials = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
+  private ghostMaterials = new Map<THREE.Material, THREE.Material>();
   private elevation = deckElevation(0);
   private forwardOffset = 0;
   private activeGlazing: EdgeCell[] = [];
@@ -93,6 +118,7 @@ export class ShipRenderer {
   private showAllCeilings = false;
   private tiamat = false;
   private vesselClassId: VesselClassId = 'coastal_bucket';
+  private activeFlag: FlagId = 'domestic';
   private hasDoor: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private hasWall: (x: number, y: number, edge: 0 | 1 | 2 | 3, z: number) => boolean = () => false;
   private slantedGlassCells = new Set<string>();
@@ -135,7 +161,7 @@ export class ShipRenderer {
     return this.showAllCeilings;
   }
 
-  redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'>): void {
+  redraw(deck: DeckManager, snap: Pick<SimSnapshot, 'vesselClassId' | 'rooms' | 'phase'> & Partial<Pick<SimSnapshot, 'activeFlag'>>): void {
     this.tiamat = snap.vesselClassId === 'tiamat';
     this.vesselClassId = snap.vesselClassId;
     this.deckCount = deck.getDeckCount();
@@ -143,11 +169,19 @@ export class ShipRenderer {
     this.elevation = deckElevation(deck.getActiveDeck());
     this.forwardOffset = deckOffsetX(deck.getActiveDeck(), this.vesselClassId);
     this.prepareHullView(deck);
+    this.setFlag(snap.activeFlag ?? this.activeFlag);
+    updateBridgeFlag(this.hull, this.assets, this.activeFlag);
     this.buildFloor(deck);
     this.redrawRooms(deck, snap);
     this.redrawCeilings(deck, snap);
     this.redrawWalls(deck);
     this.gangway.visible = !this.exteriorOnly && deck.getActiveDeck() === 0 && snap.phase === 'drydock';
+  }
+
+  setFlag(id: FlagId): void {
+    if (id === this.activeFlag) return;
+    this.activeFlag = id;
+    for (const hull of this.hullViews.values()) updateBridgeFlag(hull, this.assets, id);
   }
 
   private bindDeckQueries(deck: DeckManager): void {
@@ -256,10 +290,12 @@ export class ShipRenderer {
       const cells = new Set(room.cells.map((cell) => `${cell.x},${cell.y}`));
       if (room.typeId === 'waterslide') this.models.buildWaterslide(parent, room.cells, room.rotation ?? 0, Boolean(parkPoolConnection(room, rooms)));
       if (room.typeId === 'flowrider') this.models.buildFlowRider(parent, room.cells, room.rotation ?? 0);
+      if (room.typeId === 'beach_pool') this.models.buildBeachPool(parent, room.cells, room.rotation ?? 0);
       const cabinType = isCabinType(room.typeId) ? room.typeId : null;
       const carpet = this.materials.room(room.typeId).name.startsWith('carpet/');
       room.cells.forEach((cell) => {
-        if (room.typeId === 'swimming_pool') return;
+        if (isSwimmingPool(room.typeId) || room.typeId === 'beach_pool') return;
+        if (deck.isCornerCell(cell.x, cell.y, room.z)) return;
         for (const [dx, dy, edge] of [[0, -1, 0], [1, 0, 1], [0, 1, 2], [-1, 0, 3]]) {
           if (!cells.has(`${cell.x + dx},${cell.y + dy}`)
             && !(carpet && carpetCells.has(`${room.z}:${cell.x + dx},${cell.y + dy}`))) {
@@ -277,23 +313,24 @@ export class ShipRenderer {
           }
         }
       });
-      if (room.typeId !== 'swimming_pool' && room.typeId !== 'waterslide' && room.typeId !== 'flowrider') {
+      if (!isSwimmingPool(room.typeId) && room.typeId !== 'beach_pool' && room.typeId !== 'waterslide' && room.typeId !== 'flowrider') {
         const stage = this.stampRoomProps(parent!, room.typeId, room.cells, room.z, room.typeId, room.rotation ?? 0);
         if (stage) this.showStages.set(room.id, stage);
       }
     }
     for (const [z, parent] of deckGroups) {
-      const poolCells = tiles.get(`${z}:swimming_pool`)?.cells;
-      if (!poolCells) continue;
       const connections = rooms.filter(r => r.typeId === 'waterslide' && r.z === z)
         .flatMap(r => { const connection = parkPoolConnection(r, rooms); return connection ? [connection] : []; });
-      this.models.buildPool(parent, poolCells, connections);
+      for (const type of ['swimming_pool', 'square_pool'] as const) {
+        const poolCells = tiles.get(`${z}:${type}`)?.cells;
+        if (poolCells) this.models.buildPool(parent, poolCells, connections, poolShapeForType(type));
+      }
     }
     for (const parent of deckGroups.values()) {
       this.captureFurnitureTargets(parent);
       this.assets.batch(parent);
     }
-    for (const { parent, type, cells } of tiles.values()) if (type !== 'swimming_pool') {
+    for (const { parent, type, cells } of tiles.values()) if (!isSwimmingPool(type) && type !== 'beach_pool') {
       this.addTiles(parent, cells, this.materials.room(type), 0.018, this.stairCutaways(deck, Number(parent.userData.deck)));
     }
     this.showDecks(this.rooms, this.activeDeck);
@@ -361,13 +398,14 @@ export class ShipRenderer {
     onlyCells?: Set<string>,
     blockedCells: ReadonlySet<string> = this.slantedGlassCells
   ): ShowStageLayout | null {
+    const theater = typeId === 'theater';
     const cabinType = isCabinType(typeId) ? typeId : null;
     const rotations = new Map(roomCells.map(cell => [`${cell.x},${cell.y}`, cell.rotation ?? rotation]));
     // Keep furniture seeds on the original core coordinates when stern rows move a room.
     const sternRows = sternExtension(this.deckCount, z, undefined, this.vesselClassId);
     const plan: PropPlacement[] = planRoomProps(
       typeId,
-      roomCells.filter(cell => typeId !== 'show_lounge' || !blockedCells.has(`${z}:${cell.x},${cell.y}`))
+      roomCells.filter(cell => (typeId !== 'show_lounge' && !theater && !isFoodVenue(typeId)) || !blockedCells.has(`${z}:${cell.x},${cell.y}`))
         .map(cell => ({ ...cell, x: cell.x - sternRows })),
       (cell) => doorEdgesForCell(cell.x + sternRows, cell.y, z, this.hasDoor),
       seedKey,
@@ -378,17 +416,20 @@ export class ShipRenderer {
     for (const slot of plan) {
       slot.cell = { ...slot.cell, x: slot.cell.x + sternRows };
       if (blockedCells.has(`${z}:${slot.cell.x},${slot.cell.y}`)) continue;
-      if (onlyCells && typeId !== 'show_lounge' && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
-      if (slot.stage) showStage = { ...slot.stage, cell: slot.cell, rotation: slot.rotation,
-        position: { x: slot.stage.position.x + sternRows, y: slot.stage.position.y } };
-      const propRotation = (typeId === 'show_lounge' ? slot.rotation
+      if (onlyCells && typeId !== 'show_lounge' && !theater && !onlyCells.has(`${slot.cell.x},${slot.cell.y}`)) continue;
+      const showOffset = ((rotations.get(`${slot.cell.x},${slot.cell.y}`) ?? rotation) - rotation + 4) % 4;
+      const propRotation = (typeId === 'show_lounge' || theater ? (slot.rotation + showOffset) % 4
         : (slot.rotation + (rotations.get(`${slot.cell.x},${slot.cell.y}`) ?? rotation)) % 4) as PlacementRotation;
+      // A stage is one multi-tile piece. Turning its design keeps its occupied rectangle fixed.
+      const stageSize = slot.stage && showOffset % 2 ? { ...slot.stage, width: slot.stage.depth, depth: slot.stage.width } : slot.stage;
+      if (stageSize) showStage = { ...stageSize, cell: slot.cell, rotation: propRotation,
+        position: { x: stageSize.position.x + sternRows, y: stageSize.position.y } };
       const firstChild = parent.children.length;
       if (cabinType && slot.moduleIndex && slot.moduleIndex > 0) {
         this.models.buildCabinAnnex(cabinType, parent, slot.cell.x, slot.cell.y, propRotation, slot.moduleIndex);
       } else {
         this.models.build(typeId, parent, slot.stage ? slot.stage.position.x + sternRows : slot.cell.x,
-          slot.stage?.position.y ?? slot.cell.y, propRotation, slot.variant, slot.stage);
+          slot.stage?.position.y ?? slot.cell.y, propRotation, slot.variant, stageSize, slot.foodService);
       }
       const prop = parent.children[firstChild];
       if (prop) {
@@ -420,6 +461,11 @@ export class ShipRenderer {
     }
   }
 
+  /** Uses the rendered prop plan, including empty and glass-cleared room tiles. */
+  hasFurniture(x: number, y: number, deck: number): boolean {
+    return this.furnitureTargets.some(target => target.deck === deck && target.cell.x === x && target.cell.y === y);
+  }
+
   /** Select the visible furnishing, including its raised surfaces, on the active deck. */
   pickFurniture(worldRay: THREE.Ray, deck: number): { x: number; y: number } | null {
     this.root.updateWorldMatrix(true, false);
@@ -441,7 +487,22 @@ export class ShipRenderer {
   private addTiles(parent: THREE.Group, cells: { x: number; y: number }[], material: THREE.Material, y: number,
     cutaways: StairCutaway[] = []): void {
     const whole: { x: number; y: number }[] = [], positions: number[] = [], uvs: number[] = [];
+    const corners: number[] = [], cornerUvs: number[] = [];
+    const z = Number(parent.userData.deck ?? this.activeDeck);
     for (const cell of cells) {
+      const corner = this.boundDeck && deckCorner(this.boundDeck.getWidth(z), this.boundDeck.getHeight(), cell.x, cell.y);
+      if (corner) {
+        const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
+        for (const piece of pieces) {
+          const polygon = clipFloorPolygon(cornerFloor(corner), piece);
+          if (!THREE.ShapeUtils.isClockWise(polygon.map(p => new THREE.Vector2(p.x, p.y)))) polygon.reverse();
+          for (let i = 1; i < polygon.length - 1; i++) for (const p of [polygon[0], polygon[i], polygon[i + 1]]) {
+            corners.push(p.x, y, p.y);
+            cornerUvs.push(p.x - cell.x + 0.5, 0.5 - (p.y - cell.y));
+          }
+        }
+        continue;
+      }
       const pieces = this.stairFloorPieces({ x0: cell.x - 0.5, x1: cell.x + 0.5, y0: cell.y - 0.5, y1: cell.y + 0.5 }, cutaways);
       if (pieces.length === 1 && pieces[0].x0 === cell.x - 0.5 && pieces[0].x1 === cell.x + 0.5
         && pieces[0].y0 === cell.y - 0.5 && pieces[0].y1 === cell.y + 0.5) {
@@ -462,6 +523,17 @@ export class ShipRenderer {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.receiveShadow = true;
     parent.add(mesh);
+    if (corners.length) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(cornerUvs, 2));
+      geometry.computeVertexNormals();
+      const curved = new THREE.Mesh(geometry, material);
+      curved.name = 'rounded-corner-floor';
+      curved.userData.ownedGeometry = true;
+      curved.receiveShadow = true;
+      parent.add(curved);
+    }
     if (positions.length) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -514,27 +586,23 @@ export class ShipRenderer {
     const cutaways = this.stairCutaways(deck, z);
     const cells: { x: number; y: number }[] = [];
     for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) {
-      if (!deck.isBuildableCell(x, y, z)) continue;
+      if (!deck.isWalkableCell(x, y, z)) continue;
       cells.push({ x, y });
     }
     this.addTiles(floor, cells, this.materials.teak, 0, cutaways);
     if (this.exteriorOnly) return;
     // Thin grid seams keep construction readable without dominating the deck artwork.
     const vertices: number[] = [];
-    if (this.tiamat || deck.getDeckOpenings(z).length) {
-      for (const { x, y } of cells) {
-        vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
-          x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
-        if (!deck.isBuildableCell(x + 1, y, z)) {
-          vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
-        }
-        if (!deck.isBuildableCell(x, y + 1, z)) {
-          vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
-        }
+    for (const { x, y } of cells) {
+      if (deck.isCornerCell(x, y, z)) continue;
+      vertices.push(x - 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y - 0.5,
+        x - 0.5, 0.008, y - 0.5, x - 0.5, 0.008, y + 0.5);
+      if (!deck.isWalkableCell(x + 1, y, z) || deck.isCornerCell(x + 1, y, z)) {
+        vertices.push(x + 0.5, 0.008, y - 0.5, x + 0.5, 0.008, y + 0.5);
       }
-    } else {
-      for (let x = 0; x <= width; x++) vertices.push(x - 0.5, 0.008, -0.5, x - 0.5, 0.008, height - 0.5);
-      for (let y = 0; y <= height; y++) vertices.push(-0.5, 0.008, y - 0.5, width - 0.5, 0.008, y - 0.5);
+      if (!deck.isWalkableCell(x, y + 1, z) || deck.isCornerCell(x, y + 1, z)) {
+        vertices.push(x - 0.5, 0.008, y + 0.5, x + 0.5, 0.008, y + 0.5);
+      }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.clipStairSeams(vertices, cutaways), 3));
@@ -750,6 +818,11 @@ export class ShipRenderer {
   private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0, height = 0, deck = 0): void {
     const posts = new Set<string>();
     const gaps = wallRailGaps(walls);
+    if (this.boundDeck) for (const corner of deckCorners(this.boundDeck.getWidth(deck), this.boundDeck.getHeight())) {
+      // Only a built facade replaces the perimeter rail; bare corners stay one connected run.
+      if (!cornerStyles(this.boundDeck, corner, deck).some(Boolean)) continue;
+      gaps.push({ minX: corner.x - 0.5, maxX: corner.x + 0.5, minZ: corner.y - 0.75, maxZ: corner.y + 0.75 });
+    }
     if (this.tiamat && Math.abs(elevation - deckElevation(TIAMAT_CROSSWAY.deck)) < 0.001) {
       // Both landings meet the existing wing floors without railings across their entrances.
       for (const z of [TIAMAT_STERN.wingWidth - 0.5, height - TIAMAT_STERN.wingWidth - 0.5]) {
@@ -761,11 +834,12 @@ export class ShipRenderer {
       minZ: SHIP_RAIL_Z - 0.01, maxZ: SHIP_RAIL_Z + 0.01 });
     const path = shape.getPoints(32).map(p => new THREE.Vector2(p.x, -p.y));
     const runs = connectedRailRuns(path, gaps);
-    // Aft terraces and Tiamat's stern canyon retain their level handrails and full-height posts.
+    // Aft terraces, Tiamat's stern canyon and the gangway retain full-height rail ends.
     const sternLimit = this.tiamat ? (deck >= TIAMAT_STERN.canyonStartDeck ? TIAMAT_STERN.canyonLength - 0.5 : -0.5)
       : sternExtension(this.deckCount, deck, undefined, this.vesselClassId) - 0.5;
     for (const run of runs) {
-      const layout = railRunLayout(run, point => point.x <= sternLimit);
+      const layout = railRunLayout(run, point => point.x <= sternLimit || (gateX !== null
+        && Math.abs(point.y - SHIP_RAIL_Z) < 1e-6 && Math.abs(point.x - gateX) <= BOARDING_WIDTH / 2 + 1e-6));
       for (let i = 1; i < layout.topRail.length; i++) {
         const from = layout.topRail[i - 1].clone().add(new THREE.Vector3(offsetX, elevation, 0));
         const to = layout.topRail[i].clone().add(new THREE.Vector3(offsetX, elevation, 0));
@@ -834,8 +908,14 @@ export class ShipRenderer {
       this.walls.add(level);
       // Retain the authored wall/window shell, including facades inset from the grid edge.
       const segments = deck.getWallSegments(z);
-      this.wallRun(level, segments);
+      this.wallRun(level, segments.filter(segment => {
+        const corner = deckCorner(deck.getWidth(z), deck.getHeight(), segment.x, segment.y);
+        return !corner || !isCornerExteriorEdge(corner, segment.edge);
+      }));
       for (const segment of deck.getDoorSegments(z)) this.wall(level, segment, true, false, undefined, undefined, segments);
+      for (const corner of deckCorners(deck.getWidth(z), deck.getHeight())) {
+        if (deck.isWalkableCell(corner.x, corner.y, z)) buildCornerPiece(level, this.assets, this.panels, corner, cornerStyles(deck, corner, z));
+      }
       this.assets.batch(level);
     }
     this.showDecks(this.walls, deck.getActiveDeck());
@@ -844,10 +924,15 @@ export class ShipRenderer {
   private wallRun(parent: THREE.Group, segments: EdgeCell[], door = false, ghost = false, color = 0x70d5c5): void {
     const keys = new Set(segments.filter((s) => isSlantedWall(s.style)).map((s) => `${s.x},${s.y},${s.edge}`));
     const glazing = ghost ? [...this.activeGlazing, ...segments] : segments;
-    for (const segment of segments) this.wall(parent, segment, door, ghost, color, slantedPanelEnds(segment, keys), glazing);
+    for (const segment of segments) {
+      const ends = slantedPanelEnds(segment, keys);
+      const join = this.boundDeck ? cornerPanelJoin(this.boundDeck, segment, Number(parent.userData.deck ?? this.activeDeck), ends)
+        : { ends, cuts: [] };
+      this.wall(parent, segment, door, ghost, color, join.ends, glazing, join.cuts);
+    }
   }
 
-  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5, ends?: PanelEnds, glazing: EdgeCell[] = []): void {
+  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5, ends?: PanelEnds, glazing: EdgeCell[] = [], joinCuts: THREE.Plane[] = []): void {
     const x = segment.x + (segment.edge === 1 ? 0.5 : segment.edge === 3 ? -0.5 : 0);
     const z = segment.y + (segment.edge === 2 ? 0.5 : segment.edge === 0 ? -0.5 : 0);
     const group = new THREE.Group();
@@ -860,7 +945,7 @@ export class ShipRenderer {
       a.box(group, 0, 0.77, 0, 1.02, 0.12, 0.11, 0xd3b87b);
       a.box(group, 0, 0.02, 0, 0.58, 0.035, 0.12, 0x66a699);
     } else this.panels.build(group, segment.style ?? 'solid', ends);
-    trimWallMeshes(group, slantedWallCuts(segment, glazing));
+    trimWallMeshes(group, [...slantedWallCuts(segment, glazing), ...joinCuts]);
     if (ghost) group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.material = this.transparent(ghostColor, 0.52);
     });
@@ -928,7 +1013,7 @@ export class ShipRenderer {
     const roomAt = new Map<string, RoomInstance>();
     rooms.forEach((r) => r.cells.forEach((c) => roomAt.set(`${c.x},${c.y}`, r)));
     for (let y = 0; y < data.height; y++) for (let x = 0; x < data.width; x++) {
-      if (this.boundDeck && !this.boundDeck.isBuildableCell(x, y, this.activeDeck)) continue;
+      if (this.boundDeck && !this.boundDeck.isWalkableCell(x, y, this.activeDeck)) continue;
       let color: number;
       let alpha: number;
       if (mode === 'flow') {
@@ -966,6 +1051,7 @@ export class ShipRenderer {
     if (placements.length) {
       const furniture = new THREE.Group();
       furniture.name = 'furniture-preview';
+      this.preview.add(furniture);
       const blockedCells = new Set([...this.slantedGlassCells,
         ...walls.filter(wall => isSlantedWall(wall.style)).map(wall => `${this.activeDeck}:${wall.x},${wall.y}`)]);
       const layouts: ParkRoomLayout[] = [...this.activeRooms,
@@ -978,7 +1064,8 @@ export class ShipRenderer {
         const seedBase = placement.seedKey ?? `ghost:${type}`;
         if (type === 'waterslide') this.models.buildWaterslide(furniture, placement.cells, placement.rotation,
           Boolean(parkPoolConnection({ ...placement, z: this.activeDeck }, layouts)));
-        else if (type === 'swimming_pool') this.models.buildPool(furniture, placement.cells, connections);
+        else if (isSwimmingPool(type)) this.models.buildPool(furniture, placement.cells, connections, poolShapeForType(type));
+        else if (type === 'beach_pool') this.models.buildBeachPool(furniture, placement.cells, placement.rotation);
         else if (type === 'flowrider') this.models.buildFlowRider(furniture, placement.cells, placement.rotation);
         else {
           const preview = new Set(placement.cells.map((c) => `${c.x},${c.y}`));
@@ -986,7 +1073,8 @@ export class ShipRenderer {
         }
       }
       furniture.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)) return;
+        if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial
+          || object.material instanceof THREE.ShaderMaterial)) return;
         let ghost = this.ghostMaterials.get(object.material);
         if (!ghost) {
           ghost = object.material.clone();
@@ -998,6 +1086,9 @@ export class ShipRenderer {
           ghost.transparent = true;
           ghost.opacity = 0.5;
           ghost.depthWrite = false;
+          if (ghost instanceof THREE.ShaderMaterial) {
+            ghost.fragmentShader = ghost.fragmentShader.replace('gl_FragColor=vec4(color,1.0)', 'gl_FragColor=vec4(color,0.5)');
+          }
           this.ghostMaterials.set(object.material, ghost);
         }
         object.material = ghost;
@@ -1007,7 +1098,6 @@ export class ShipRenderer {
         object.castShadow = false;
         object.renderOrder = 6 + (object instanceof THREE.Mesh && !Array.isArray(object.material) ? object.material.userData.renderOrder ?? 0 : 0);
       });
-      this.preview.add(furniture);
     }
   }
 
@@ -1028,7 +1118,11 @@ export class ShipRenderer {
   }
 
   private cell(parent: THREE.Group, x: number, z: number, color: number, alpha: number, y: number): THREE.Mesh {
-    const mesh = new THREE.Mesh(this.floorGeometry, this.transparent(color, alpha));
+    const corner = this.boundDeck && deckCorner(this.boundDeck.getWidth(this.activeDeck), this.boundDeck.getHeight(), x, z);
+    const geometry = corner ? new THREE.ShapeGeometry(new THREE.Shape(cornerFloor(corner)
+      .map(p => new THREE.Vector2(p.x - x, -(p.y - z))))).rotateX(-Math.PI / 2) : this.floorGeometry;
+    const mesh = new THREE.Mesh(geometry, this.transparent(color, alpha));
+    if (corner) mesh.userData.ownedGeometry = true;
     mesh.position.set(x, y, z);
     mesh.scale.setScalar(0.975);
     mesh.renderOrder = 5;

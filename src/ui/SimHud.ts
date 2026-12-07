@@ -24,6 +24,7 @@ import {
   janitorCellCostForRoom,
 } from '@/sim/staffing';
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
+import { registryFlagSvg } from '@/systems/FlagArtwork';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
@@ -40,8 +41,10 @@ import {
 } from '@/sim/types';
 import { OPS_TIER_LABEL, type OpsSatisfactionTier } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
+import { cornerFloor, deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
+import { FOOD_VENUE_IDS } from '@/sim/data/foodVenues';
 
 export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'balcony' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
@@ -68,36 +71,19 @@ const STAIR_OPTIONS: {
   id: StairMode;
   name: string;
   accent: string;
-  blurb: string;
   detail: string;
 }[] = [
+  {
+    id: 'single',
+    name: 'Single Stair',
+    accent: '#c9b06a',
+    detail: 'Connects this deck to the deck above, or to the deck below when on the top deck. Both cells must be clear.',
+  },
   {
     id: 'column',
     name: 'Stair Column',
     accent: '#d3ac58',
-    blurb: 'All decks · same cell',
     detail: 'Builds a staircase connecting every current deck on the targeted cell. Blocked if any deck in the column already has a room there.',
-  },
-  {
-    id: 'up_down',
-    name: 'Up/Down Stair',
-    accent: '#e8cc88',
-    blurb: 'Bidirectional link',
-    detail: 'Up/down graphic on this cell, down stair on the deck above, up stair on the deck below. Needs neighboring decks; blocked by rooms on those cells.',
-  },
-  {
-    id: 'up',
-    name: 'Up Stair',
-    accent: '#c9b06a',
-    blurb: 'Climb one deck',
-    detail: 'Up stair on this cell plus a down stair on the next highest deck. Blocked if either cell has a room.',
-  },
-  {
-    id: 'down',
-    name: 'Down Stair',
-    accent: '#b89a55',
-    blurb: 'Descend one deck',
-    detail: 'Down stair on this cell plus an up stair on the next lowest deck. Blocked if either cell has a room.',
   },
 ];
 
@@ -118,19 +104,19 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
     ids: ['bunk', 'staff_cabin'],
   },
   food: {
-    title: 'Food Areas (Drag Zone → Upgrade In-Place!)',
-    sub: 'Start with a Snack Bar (2 passengers/cell), then branch it into a Cocktail Bar or Seafood Buffet. Higher tiers lead to Michelin dining.',
-    ids: ['snack'],
+    title: 'Food, Bars & Restaurants',
+    sub: 'Start with one kiosk. Expand the zone to grow a connected service counter and full kitchen with dining space. Restaurants unlock at Tier 2; R rotates furniture.',
+    ids: [...FOOD_VENUE_IDS],
   },
   fun: {
     title: 'Entertainment, Shows & Water Parks',
     sub: 'Build a Pool for swimming and place Pool Deck with sun loungers around it or anywhere else. Pools grow from 1 tile.',
-    ids: ['slots', 'show_lounge', 'swimming_pool', 'pool', 'changing_room', 'waterslide', 'flowrider'],
+    ids: ['slots', 'show_lounge', 'swimming_pool', 'square_pool', 'beach_pool', 'pool', 'waterslide', 'flowrider'],
   },
   ops: {
     title: 'Utilities & Ship Ops (Per-Cell Coverage)',
     sub: 'Keep plumbing, medical bays, and security scaled up as passenger count grows. Hallways are free walkway zones — paint them so guests and crew can find a route.',
-    ids: ['toilet', 'medbay', 'brig', 'hallway'],
+    ids: ['toilet', 'changing_room', 'medbay', 'brig', 'hallway'],
   },
 };
 
@@ -162,7 +148,7 @@ export class SimHud {
   private openBottomMenu: BottomMenuId | null = null;
   private toolMode: HudToolMode = 'select';
   private selectedBuildRoom: RoomTypeId = 'bunk';
-  private selectedStairMode: StairMode = 'column';
+  private selectedStairMode: StairMode = 'single';
   private selectedWallStyle: WallStyle = 'solid';
 
   private lastSnap: SimSnapshot | null = null;
@@ -180,6 +166,7 @@ export class SimHud {
   private achTimeout: number | null = null;
   private abort = new AbortController();
   private unsubscribe: (() => void) | null = null;
+  private stairPlacementHint: string | null = null;
 
   constructor(
     private readonly sim: GameSim,
@@ -208,6 +195,7 @@ export class SimHud {
 
   setToolState(mode: HudToolMode, roomType?: RoomTypeId, stairMode?: StairMode): void {
     this.toolMode = mode;
+    this.stairPlacementHint = null;
     if (roomType) this.selectedBuildRoom = roomType;
     if (stairMode) this.selectedStairMode = stairMode;
     this.lastDrawerSig = '';
@@ -220,6 +208,23 @@ export class SimHud {
     this.lastInspectorSig = '';
     this.lastMinimapSig = '';
     if (this.lastSnap) this.render(this.lastSnap);
+  }
+
+  setStairPlacementHint(hint: string | null): void {
+    if (hint === this.stairPlacementHint) return;
+    this.stairPlacementHint = hint;
+    if (this.lastSnap) this.renderBottomDockChrome(this.lastSnap);
+  }
+
+  private stairDeckHint(mode: StairMode): string {
+    const { activeDeck: z, deckCount } = this.bridge.getDeckInfo();
+    if (mode === 'single') {
+      if (deckCount === 1) return 'Add another deck to connect';
+      const neighbor = z + 1 < deckCount ? z + 1 : z - 1;
+      return `Deck ${Math.min(z, neighbor) + 1} ↔ Deck ${Math.max(z, neighbor) + 1} only`;
+    }
+    const decks = Array.from({ length: deckCount }, (_, z) => z + 1);
+    return `Requires clear cells on Decks ${decks.join(', ')}`;
   }
 
   showToast(message: string, tone: 'ok' | 'err' = 'ok'): void {
@@ -558,10 +563,15 @@ export class SimHud {
     }
 
     const flagDef = FLAG_CATALOG[snap.activeFlag];
+    const flagArt = document.getElementById('top-flag-art');
+    if (flagArt && flagArt.dataset.flagId !== snap.activeFlag) {
+      flagArt.innerHTML = registryFlagSvg(snap.activeFlag);
+      flagArt.dataset.flagId = snap.activeFlag;
+    }
     const flagText =
       snap.activeFlag === 'domestic' && snap.maritimeHeat === 0
         ? 'Flags'
-        : `${flagDef.emoji} ${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
+        : `${flagDef.shortName}${snap.maritimeHeat > 0 ? ` 🔥${snap.maritimeHeat}` : ''}`;
     this.setTextCached('top-flag-pill', flagText);
 
     const intlPill = document.getElementById('top-intl-pill');
@@ -747,7 +757,7 @@ export class SimHud {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-text',
-          `Stairs: ${opt.name} — click a cell to place · R to rotate · red ghost = room blocking · Clear removes stairs · Esc to finish`
+          `Stairs: ${opt.name} — ${this.stairPlacementHint ?? this.stairDeckHint(opt.id)} · R to rotate · Esc to finish`
         );
       } else if (this.toolMode === 'balcony') {
         pill.className = 'active-tool-pill visible';
@@ -878,7 +888,7 @@ export class SimHud {
     const forecastNote = !hallOk
       ? `<div class="guide-err">Room ${hall.disconnectedRoomCodes.join(', ')} needs an open Hallway to Gangway.</div>`
       : !stairsOk
-        ? `<div class="guide-err">Place stairs linking ${hall.unreachableDeckZs.map((z) => `D${z}`).join(', ') || 'every deck'} to the Gangway — the boarding cell is not a stair shaft.</div>`
+        ? `<div class="guide-err">Place stairs linking ${hall.unreachableDeckZs.map((z) => `Deck ${z + 1}`).join(', ') || 'every deck'} to the Gangway — the boarding cell is not a stair shaft.</div>`
         : !hasCabins
         ? `<div class="card-sub">Use the bottom bar to place Cabins, Food &amp; Toilets, then click Set Sail!</div>`
         : pl.warnings.length > 0
@@ -1117,7 +1127,10 @@ export class SimHud {
         }
 
         if (isVesselStructureCell(snap.vesselClassId, deck.deckCount, x, y, deck.activeDeck, deck.width)) fill = '#63b5d3';
-        rectsSvg += `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}" stroke="#073449" stroke-width="0.5" fill="${fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}" />`;
+        const corner = deckCorner(deck.width, deck.height, x, y);
+        const shape = corner ? `<polygon points="${cornerFloor(corner).map(p => `${1 + (p.x + 0.5) * cellPx},${1 + (p.y + 0.5) * cellPx}`).join(' ')}"`
+          : `<rect x="${1 + x * cellPx}" y="${1 + y * cellPx}" width="${cellPx}" height="${cellPx}"`;
+        rectsSvg += `${shape} stroke="#073449" stroke-width="0.5" fill="${corner && !room ? '#506777' : fill}" fill-opacity="${room || mode !== 'normal' ? '0.92' : '0.65'}">${corner ? '<title>Rounded corner — hallway carpet only</title>' : ''}</${corner ? 'polygon' : 'rect'}>`;
       }
     }
 
@@ -1143,7 +1156,8 @@ export class SimHud {
       } else {
         ly2 = y0 + cellPx;
       }
-      wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
+      const corner = deckCorner(deck.width, deck.height, seg.x, seg.y);
+      if (!corner || !isCornerExteriorEdge(corner, seg.edge)) wallsSvg += `<line x1="${lx1}" y1="${ly1}" x2="${lx2}" y2="${ly2}" stroke="#f1f5f9" stroke-width="1.8" stroke-linecap="round" />`;
     }
 
     const gwCx = 1 + gw.x * cellPx + cellPx / 2;
@@ -1162,7 +1176,7 @@ export class SimHud {
         deck.activeDeck > 0
           ? 'Blueprint · Blue/Gold = Stairs'
           : showEntry
-            ? 'Blueprint · Orange = Gangway (not buildable) · Blue = Stairs'
+            ? 'Blueprint · Orange = Gangway · Blue = Stairs · Rounded corners = carpet only'
             : 'Blueprint · Blue = Stairs',
       view: '🌊 Ocean View: Cyan hull edges = +15%..+35% Cabin Fare!',
       noise: '🔊 Noise (dB): Red = Loud · Walls cut -42 dB!',
@@ -1344,8 +1358,7 @@ export class SimHud {
       ${snap.phase === 'drydock'
         ? `<div class="card-sub">${def.fixedFootprint
           ? `R: rotate footprint · ${(room.rotation ?? 0) * 90}°`
-          : room.typeId === 'show_lounge' ? 'R: rotate stage and seating together · stage stays centered'
-          : 'R: rotate hovered or selected furniture · Shift+R: rotate all room furniture'}</div>`
+          : 'R: rotate hovered or selected furniture · Shift+R: rotate all room contents · Walls and doors stay fixed'}</div>`
         : ''}
       ${envChipsHtml}
       ${staffingBadgeHtml}
@@ -1465,7 +1478,7 @@ export class SimHud {
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
           <div class="row space-between"><span>Show all deck ceilings</span><button type="button" data-toggle-ceilings aria-pressed="${allCeilings}" title="Default: ceilings only on lower decks to hide rake gaps. On: also roof enclosed rooms on the viewed deck.">${allCeilings ? 'On' : 'Off'}</button></div>
         </div>
-        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate hovered or selected furniture, footprints or stairs in drydock<br />Shift+R: rotate all furniture in the hovered or selected room<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate hovered or selected furniture or stairs in drydock<br />Shift+R: rotate all room contents · Walls and doors stay fixed<br />Ctrl+Z / Cmd+Z: undo the last 10 build moves in drydock<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);
@@ -1633,7 +1646,7 @@ export class SimHud {
           return `
             <div class="card">
               <div class="card-head">
-                <strong>${f.emoji} ${f.name}</strong>
+                ${registryFlagSvg(flagId)}<strong>${f.name}</strong>
                 <span class="price">$${f.unlockCost}</span>
               </div>
               <div class="card-meta">${statsText}</div>
@@ -1644,7 +1657,7 @@ export class SimHud {
         return `
           <div class="card ${active ? 'selected' : ''}">
             <div class="card-head">
-              <strong>${f.emoji} ${f.name}</strong>
+              ${registryFlagSvg(flagId)}<strong>${f.name}</strong>
               ${active ? '<span class="pill ok-pill">FLYING</span>' : `<button type="button" data-hoist-flag="${flagId}" ${!canSwap ? 'disabled' : ''}>${inDrydock ? 'Hoist' : 'Hot-Swap'}</button>`}
             </div>
             <div class="card-meta">${statsText}</div>
@@ -1732,17 +1745,19 @@ export class SimHud {
     }
 
     if (menu === 'stairs') {
+      const { deckCount } = this.bridge.getDeckInfo();
       const cards = STAIR_OPTIONS.map((opt) => {
         const active = this.toolMode === 'stairs' && this.selectedStairMode === opt.id;
+        const unavailable = opt.id === 'single' && deckCount === 1;
         return `
-          <button type="button" class="card clickable ${active ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
-            data-build-stair="${opt.id}" ${!inDrydock ? 'disabled' : ''}>
+          <button type="button" class="card clickable ${active ? 'selected' : ''} ${!inDrydock || unavailable ? 'dim' : ''}"
+            data-build-stair="${opt.id}" ${!inDrydock || unavailable ? 'disabled' : ''}>
             <div class="card-head">
               <span class="swatch" style="background:${opt.accent}"></span>
               <strong>${opt.name}</strong>
               <span class="price">FREE</span>
             </div>
-            <div class="card-meta">${opt.blurb}</div>
+            <div class="card-meta">${this.stairDeckHint(opt.id)}</div>
             <div class="card-sub">${opt.detail}</div>
           </button>`;
       }).join('');
@@ -1802,7 +1817,7 @@ export class SimHud {
           }
 
           const statLine = [
-            typeId === 'swimming_pool' ? '1 tile minimum · Drag to resize' : null,
+            typeId === 'swimming_pool' || typeId === 'square_pool' ? '1 tile minimum · Drag to resize' : null,
             def.topDeckOnly ? `Top deck only · ${def.fixedFootprint ? `Fixed ${def.fixedFootprint.width} × ${def.fixedFootprint.height}` : `${def.minFootprint!.width} × ${def.minFootprint!.height} minimum`}${wrongDeck ? ` · Switch to Deck ${snap.deckCount}` : ''}` : null,
             def.fixedFootprint ? 'Click to place · R rotates footprint · cannot resize' : typeId === 'hallway'
               ? 'Free walkway · keeps rooms connected'
@@ -2276,6 +2291,7 @@ export class SimHud {
     container.querySelectorAll<HTMLElement>('[data-build-stair]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.buildStair as StairMode;
+        this.stairPlacementHint = null;
         this.toolMode = 'stairs';
         this.selectedStairMode = mode;
         this.openBottomMenu = null;

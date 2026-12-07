@@ -21,6 +21,7 @@ import {
   StaffMember,
   StaffRole,
 } from '@/sim/types';
+import { SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
 
 export type CabinSizeFitInfo = {
   fit: CabinSizeFit;
@@ -52,10 +53,10 @@ const JANITOR_CATEGORIES: ReadonlySet<RoomCategory> = new Set(['food', 'fun', 'u
 export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> = {
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
-  short_order_cook: ['snack', 'buffet'],
-  bartender: ['cocktail_bar', 'pool'],
-  chef: ['restaurant'],
-  waiter: ['restaurant', 'slots'],
+  short_order_cook: ['snack', 'buffet', 'hot_dog_stand', 'pizza_stand', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
+  bartender: ['bar', 'cocktail_bar', 'pool'],
+  chef: ['restaurant', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
+  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots'],
   dealer: ['blackjack'],
   medic: ['medbay'],
   entertainer: ['show_lounge', 'theater', 'waterslide', 'flowrider'],
@@ -258,9 +259,9 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'janitor':
         return `${label}: zone food, entertainment, or toilets/utility to assign.`;
       case 'short_order_cook':
-        return `${label}: zone Snack Bar / Buffet to assign.`;
+        return `${label}: zone a food stand, Sushi Bar, restaurant or Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone a Cocktail Bar or Pool to assign.`;
+        return `${label}: zone a Bar, Cocktail Bar or Pool to assign.`;
       case 'entertainer':
         return `${label}: zone a Show Lounge or Grand Theater to assign.`;
       case 'mechanic':
@@ -268,9 +269,9 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'builder':
         return `${label}: global Drydock role — no room station needed.`;
       case 'chef':
-        return `${label}: zone a Michelin Restaurant to assign.`;
+        return `${label}: zone a restaurant or Sushi Bar to assign.`;
       case 'waiter':
-        return `${label}: zone a Michelin Restaurant or Slot Floor to assign.`;
+        return `${label}: zone a restaurant or Slot Floor to assign.`;
       case 'dealer':
         return `${label}: zone Blackjack to assign.`;
       case 'medic':
@@ -286,10 +287,10 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can cover food / entertainment / utility (budget ${JANITOR_CELL_BUDGET} cells by room size). ${eligibleCount} room${eligibleCount === 1 ? '' : 's'} available.`;
   }
   if (role === 'short_order_cook') {
-    return `Can be assigned to ${eligibleCount} snack/buffet room${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} food stand, sushi, restaurant or buffet zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} cocktail bar or pool${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} bar or pool zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
     return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}, waterslide parks or FlowRider surf simulators. Park crew take tower/runout posts; FlowRider crew instruct from the dry side.`;

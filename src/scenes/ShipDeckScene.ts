@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomType } from '@/config/rooms';
 import { DeckManager, DeckOpening, GridRect, SavedWallSegment, StairCell, StairMode, WallEdge, WallStyle } from '@/core/DeckManager';
+import { evaluateStairPlacement } from '@/core/StairPlacement';
 import { isRoomTooSmall, ROOM_CATALOG, STARTING_FOOTPRINT } from '@/sim/data/catalog';
 import { computeDeckOverlayData, DeckOverlayData } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
@@ -45,11 +46,12 @@ export class ShipDeckScene {
   private isHydratingSave = false;
   private resetting = false;
   private hoveredCell: { x: number; y: number } | null = null;
+  private hoverPointer: PointerEvent | null = null;
   private hoveredEdge: { x: number; y: number; edge: WallEdge } | null = null;
   private selectedCell: { x: number; y: number } | null = null;
   private toolMode: HudToolMode = 'select';
   private buildRoomType: RoomTypeId = 'bunk';
-  private stairMode: StairMode = 'column';
+  private stairMode: StairMode = 'single';
   private stairRotation: PlacementRotation = 0;
   private wallStyle: WallStyle = 'solid';
   private placementRotation: PlacementRotation = 0;
@@ -91,10 +93,27 @@ export class ShipDeckScene {
     this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
     this.agents.setWallQuery((x, y, edge, z) => this.deckManager.hasWall(x, y, edge, z));
     this.agents.setShowStageQuery(room => this.renderer.getShowStage(room.id));
-    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isBuildableCell(x, y, z));
+    this.agents.setWalkableQuery((x, y, z) => this.deckManager.isWalkableCell(x, y, z));
     this.ocean = new OceanRenderer(scene, assets);
     // Blank slate: no preinstalled perimeter walls — players build every bulkhead.
     this.sim = new GameSim({
+      captureBuildLayout: () => this.captureLayout(),
+      restoreBuildLayout: (layout) => {
+        // Restore live data exactly; save import also applies legacy layout migrations.
+        this.deckManager.clearAllWallsAndDoors();
+        for (const wall of layout.walls)
+          this.deckManager.addWall(wall.x, wall.y, wall.edge, wall.z, wall.style, wall.bowWindow);
+        for (const door of layout.doors)
+          this.deckManager.toggleDoor(door.x, door.y, door.edge, door.z);
+        for (const stair of layout.stairs)
+          this.deckManager.setStair(stair.x, stair.y, stair.graphic, stair.z, stair.rotation);
+        this.deckManager.importDeckOpenings(layout.deckOpenings);
+        this.deckManager.setActiveDeck(layout.activeDeck);
+        this.agents.resetAgents();
+        this.clearSelectionHover();
+        this.updateActiveDeck();
+        this.redraw();
+      },
       onResizeFootprint: (w, h) => {
         this.deckManager.setVesselClass(this.sim.getSnapshot().vesselClassId);
         this.deckManager.resizeFootprint(w, h);
@@ -123,7 +142,7 @@ export class ShipDeckScene {
       evaluateShipAccessConnectivity: (rooms) =>
         this.deckManager.computeShipAccessConnectivity(rooms),
       isReservedAccessCell: (x, y, z) => this.deckManager.isReservedAccessCell(x, y, z),
-      isBuildableCell: (x, y, z) => this.deckManager.isBuildableCell(x, y, z),
+      isBuildableCell: (x, y, z) => this.deckManager.isWalkableCell(x, y, z),
       listStairCells: () =>
         this.deckManager.exportAllStairs().map(({ x, y, z }) => ({ x, y, z })),
       onSaveRequested: () => this.scheduleSave(),
@@ -178,7 +197,7 @@ export class ShipDeckScene {
         height: this.deckManager.getHeight(),
         layoutRevision: this.deckManager.getLayoutRevision(),
       }),
-      isBuildableCell: (x, y, z) => this.deckManager.isBuildableCell(x, y, z),
+      isBuildableCell: (x, y, z) => this.deckManager.isWalkableCell(x, y, z),
       onDeckUp: () => this.stepDeck(1),
       onDeckDown: () => this.stepDeck(-1),
       onSelectDeck: (z) => this.selectDeck(z),
@@ -235,14 +254,19 @@ export class ShipDeckScene {
     this.wireKeyboardShortcuts();
     const options = { signal: this.inputAbort.signal };
     canvas.addEventListener('pointerdown', (event) => {
+      this.hoverPointer = event;
       if (event.button === 0 && !event.altKey) canvas.setPointerCapture(event.pointerId);
       this.onPointerDown(this.pointer(event));
     }, options);
-    canvas.addEventListener('pointermove', (event) => this.onPointerMove(this.pointer(event)), options);
+    canvas.addEventListener('pointermove', (event) => {
+      this.hoverPointer = event;
+      this.onPointerMove(this.pointer(event));
+    }, options);
     canvas.addEventListener('pointerup', (event) => this.onPointerUp(this.pointer(event)), options);
     canvas.addEventListener('pointercancel', () => this.cancelGesture(), options);
     canvas.addEventListener('lostpointercapture', () => this.cancelGesture(), options);
     canvas.addEventListener('pointerleave', () => {
+      this.hoverPointer = null;
       if (!this.zoneDragStart && !this.demolishDragging) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
     }, options);
     window.addEventListener('pagehide', () => this.saveNow(), options);
@@ -267,6 +291,7 @@ export class ShipDeckScene {
     this.cameraController.update(dt);
     this.sim.tick(dt);
     const snap = this.sim.getSnapshot();
+    this.renderer.setFlag(snap.activeFlag);
     if (this.inDrydock !== (snap.phase === 'drydock')) {
       this.inDrydock = snap.phase === 'drydock';
       this.syncShipPosition();
@@ -338,6 +363,18 @@ export class ShipDeckScene {
       (e) => {
         if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
         const key = e.key.toLowerCase();
+
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'z') {
+          e.preventDefault();
+          if (e.repeat) return;
+          this.cancelGesture();
+          this.cancelWallPlacement();
+          const result = this.sim.undoBuildAction();
+          this.redrawHover();
+          this.hud.forceRefresh();
+          this.hud.showToast(result.ok ? 'Undid last move.' : result.message!, result.ok ? 'ok' : 'err');
+          return;
+        }
 
         // Clipboard tools for rooms + their walls/doors (don't steal normal text copy).
         if ((e.ctrlKey || e.metaKey) && key === 'c') {
@@ -442,29 +479,38 @@ export class ShipDeckScene {
 
   private rotateRoomOrPlacement(wholeRoom = false): void {
     if (this.sim.getSnapshot().phase !== 'drydock') return;
+    // Camera and layout changes can move a different furnishing under a stationary pointer.
+    if (this.toolMode === 'select' && this.hoverPointer) this.updateHover(this.pointer(this.hoverPointer));
     const z = this.deckManager.getActiveDeck();
+    const canRotate = (cell: { x: number; y: number } | null) => {
+      if (!cell) return false;
+      const room = this.sim.getRoomAt(cell.x, cell.y, z);
+      return this.deckManager.hasStair(cell.x, cell.y, z) || Boolean(room && (wholeRoom
+        || ROOM_CATALOG[room.typeId].fixedFootprint || this.renderer.hasFurniture(cell.x, cell.y, z)));
+    };
     const targetCell = this.toolMode === 'select'
-      ? this.hoveredCell && (this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z)
-        || this.deckManager.hasStair(this.hoveredCell.x, this.hoveredCell.y, z))
-        ? this.hoveredCell : this.selectedCell
-      : null;
+      ? canRotate(this.hoveredCell) ? this.hoveredCell : this.selectedCell : null;
     const targetRoom = targetCell
       ? this.sim.getRoomAt(targetCell.x, targetCell.y, z)
       : undefined;
     if (targetRoom) {
-      const individual = !wholeRoom && targetRoom.typeId !== 'show_lounge' && !ROOM_CATALOG[targetRoom.typeId].fixedFootprint;
-      const result = individual
-        ? this.sim.rotateFurniture(targetRoom.id, targetCell!.x, targetCell!.y)
+      const individual = !wholeRoom && !ROOM_CATALOG[targetRoom.typeId].fixedFootprint;
+      if (individual && !this.renderer.hasFurniture(targetCell!.x, targetCell!.y, z)) {
+        this.hud.showToast('Select or hover over a piece of furniture to rotate it.', 'err');
+        return;
+      }
+      const result = wholeRoom ? this.sim.rotateRoomContents(targetRoom.id)
+        : individual ? this.sim.rotateFurniture(targetRoom.id, targetCell!.x, targetCell!.y)
         : this.sim.rotateRoom(targetRoom.id);
       if (!result.ok) {
         if (result.message) this.hud.showToast(result.message, 'err');
         return;
       }
       this.hud.showToast(individual
-        ? `Furniture rotated · R to rotate · Shift+R for all room furniture`
-        : `Room ${targetRoom.code}: ${(targetRoom.rotation ?? 0) * 90}°`, 'ok');
+        ? `Furniture rotated · Shift+R rotates all room contents`
+        : `Room ${targetRoom.code} contents: ${(targetRoom.rotation ?? 0) * 90}°`, 'ok');
     } else if (targetCell && this.deckManager.hasStair(targetCell.x, targetCell.y, z)) {
-      const rotation = this.deckManager.rotateStair(targetCell.x, targetCell.y, z)!;
+      const rotation = this.sim.withBuildAction(() => this.deckManager.rotateStair(targetCell.x, targetCell.y, z))!;
       this.sim.notifyLayoutChanged();
       this.redraw();
       this.hud.showToast(`Stairs: ${rotation * 90}° · R to rotate`, 'ok');
@@ -693,6 +739,7 @@ export class ShipDeckScene {
   }
 
   private redrawHover(): void {
+    if (this.toolMode !== 'stairs' || !this.hoveredCell) this.hud?.setStairPlacementHint(null);
     if (this.toolMode === 'select') this.refreshRoomLabelFocus();
     if (this.sim.getSnapshot().phase !== 'drydock' && this.toolMode !== 'select') {
       this.renderer.highlight([]);
@@ -721,8 +768,10 @@ export class ShipDeckScene {
       return;
     }
     const cells: HighlightCell[] = [];
+    const hoveredRoom = this.hoveredCell
+      ? this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck()) : undefined;
     if (this.toolMode === 'select' && this.clipboard && this.hoveredCell && this.sim.getSnapshot().phase === 'drydock'
-      && !this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck())) {
+      && (!hoveredRoom || hoveredRoom.typeId === 'hallway')) {
       const clip = this.clipboard, anchor = this.hoveredCell;
       const z = this.deckManager.getActiveDeck();
       const placements = clip.rooms.map((room) => ({ typeId: room.typeId, rotation: room.rotation,
@@ -733,7 +782,7 @@ export class ShipDeckScene {
       const invalid = placements.some((room) => this.sim.getRoomPlacementError(room.typeId, room.cells, z, room.rotation) || room.cells.some((cell) => {
         if (cell.x >= this.deckManager.getWidth() || cell.y >= this.deckManager.getHeight()) return true;
         if (this.deckManager.isReservedAccessCell(cell.x, cell.y, z) && room.typeId !== 'hallway') return true;
-        return Boolean(this.sim.getRoomAt(cell.x, cell.y, z));
+        return Boolean(this.sim.getRoomBlockingPlacement(room.typeId, cell.x, cell.y, z));
       }));
       for (const room of placements) for (const cell of room.cells) {
         const skipAccess = room.typeId === 'hallway' && this.deckManager.isReservedAccessCell(cell.x, cell.y, z);
@@ -775,23 +824,14 @@ export class ShipDeckScene {
     }
     if (this.toolMode === 'stairs' && this.hoveredCell) {
       const z = this.deckManager.getActiveDeck();
-      const plan = this.deckManager.planStairPlacement(
-        this.stairMode,
-        this.hoveredCell.x,
-        this.hoveredCell.y,
-        z
+      const { plan, error } = evaluateStairPlacement(
+        this.deckManager, this.sim.getSnapshot().rooms, this.stairMode,
+        this.hoveredCell.x, this.hoveredCell.y, z
       );
-      let invalid = plan === null;
-      if (plan) {
-        for (const cell of plan) {
-          if (this.sim.getRoomAt(cell.x, cell.y, cell.z)) {
-            invalid = true;
-            break;
-          }
-        }
-      }
-      const graphic = plan?.find(cell => cell.z === z)?.graphic ?? this.stairMode;
-      this.renderer.previewStair({ ...this.hoveredCell, z, graphic, rotation: this.stairRotation }, invalid);
+      this.hud.setStairPlacementHint(error ?? null);
+      const graphic = plan?.find(cell => cell.z === z)?.graphic
+        ?? (this.stairMode === 'column' ? 'column' : z === 0 || z + 1 < this.deckManager.getDeckCount() ? 'up' : 'down');
+      this.renderer.previewStair({ ...this.hoveredCell, z, graphic, rotation: this.stairRotation }, Boolean(error));
       return;
     } else if (this.toolMode === 'build' && this.getZoneRect()) {
       const rect = this.getZoneRect()!;
@@ -808,7 +848,7 @@ export class ShipDeckScene {
       for (let x = rect.x0; x <= rect.x1; x++) for (let y = rect.y0; y <= rect.y1; y++) {
         const reserved = this.deckManager.isReservedAccessCell(x, y, z);
         if (reserved && isHallway) continue;
-        const room = this.sim.getRoomAt(x, y, z);
+        const room = this.sim.getRoomBlockingPlacement(this.buildRoomType, x, y, z);
         invalid ||= Boolean(room && room.id !== extendingId) || reserved;
         placeableCount += 1;
       }
@@ -826,7 +866,7 @@ export class ShipDeckScene {
     } else if (this.hoveredCell) {
       const z = this.deckManager.getActiveDeck();
       const occupied =
-        this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, z) ||
+        this.sim.getRoomBlockingPlacement(this.buildRoomType, this.hoveredCell.x, this.hoveredCell.y, z) ||
         (this.toolMode === 'build' && (this.deckManager.isReservedAccessCell(this.hoveredCell.x, this.hoveredCell.y, z)
           || this.sim.getRoomPlacementError(this.buildRoomType, [this.hoveredCell], z)));
       const color = this.toolMode === 'build' ? occupied ? 0xe57373 : ROOM_CATALOG[this.buildRoomType].accentColor : 0xe8cc88;
@@ -915,7 +955,8 @@ export class ShipDeckScene {
     if (this.toolMode === 'wall') {
       const shiftHeld = Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
       if (shiftHeld && this.hoveredEdge && this.deckManager.hasWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge)) {
-        this.deckManager.toggleWall(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        const edge = this.hoveredEdge;
+        this.sim.withBuildAction(() => this.deckManager.toggleWall(edge.x, edge.y, edge.edge));
         this.cancelWallPlacement();
         this.redrawWalls();
         this.sim.notifyLayoutChanged();
@@ -931,7 +972,8 @@ export class ShipDeckScene {
 
     if (this.toolMode === 'door') {
       if (this.hoveredEdge) {
-        this.deckManager.toggleDoor(this.hoveredEdge.x, this.hoveredEdge.y, this.hoveredEdge.edge);
+        const edge = this.hoveredEdge;
+        this.sim.withBuildAction(() => this.deckManager.toggleDoor(edge.x, edge.y, edge.edge));
         this.selectedCell = null;
         this.redrawWalls();
         this.sim.notifyLayoutChanged();
@@ -979,6 +1021,7 @@ export class ShipDeckScene {
     }
 
     if (this.toolMode === 'demolish') {
+      if (!this.demolishDragging) this.sim.beginBuildAction();
       this.demolishDragging = true;
       this.demolishedRoomIds.clear();
       this.demolishedWallKeys.clear();
@@ -1172,6 +1215,10 @@ export class ShipDeckScene {
   }
 
   private applyBalcony(): void {
+    return this.sim.withBuildAction(() => this.applyBalconyInternal());
+  }
+
+  private applyBalconyInternal(): void {
     const rect = this.getBalconyRect(), z = this.deckManager.getActiveDeck();
     let changed = 0;
     if (rect && this.sim.getSnapshot().phase === 'drydock') {
@@ -1198,32 +1245,26 @@ export class ShipDeckScene {
 
   /** Place stairs for the active stair mode at the targeted cell (multi-deck writes when needed). */
   private placeStairsAt(x: number, y: number): void {
+    return this.sim.withBuildAction(() => this.placeStairsAtInternal(x, y));
+  }
+
+  private placeStairsAtInternal(x: number, y: number): void {
     if (this.sim.getSnapshot().phase !== 'drydock') {
       this.hud.showToast('Return to Drydock before placing stairs.', 'err');
       return;
     }
     const z = this.deckManager.getActiveDeck();
-    const plan = this.deckManager.planStairPlacement(this.stairMode, x, y, z);
-    if (!plan) {
-      this.hud.showToast(
-        this.stairMode === 'column'
-          ? 'Cannot place stair column here.'
-          : this.stairMode === 'down'
-            ? 'Down Stair needs a lower deck — stamp another deck first, or switch decks.'
-            : 'Up / Up-Down stairs need a higher deck — stamp another deck first.',
-        'err'
-      );
+    const { plan, error } = evaluateStairPlacement(
+      this.deckManager, this.sim.getSnapshot().rooms, this.stairMode, x, y, z
+    );
+    if (!plan || error) {
+      this.hud.showToast(error ?? 'Cannot place stairs here.', 'err');
       return;
-    }
-    for (const cell of plan) {
-      if (this.sim.getRoomAt(cell.x, cell.y, cell.z)) {
-        this.hud.showToast('Blocked — a room occupies this stair column. Clear rooms first.', 'err');
-        return;
-      }
     }
     for (const cell of plan) {
       this.deckManager.setStair(cell.x, cell.y, cell.graphic, cell.z, this.stairRotation);
     }
+    this.deckManager.rotateStair(x, y, z, this.stairRotation);
     this.selectedCell = null;
     this.sim.notifyLayoutChanged();
     this.redraw();
@@ -1231,18 +1272,12 @@ export class ShipDeckScene {
     this.redrawHover();
     this.hud.forceRefresh();
     soundFx.playBuild();
-    const label =
-      this.stairMode === 'column'
-        ? 'Stair Column'
-        : this.stairMode === 'up_down'
-          ? 'Up/Down Stair'
-          : this.stairMode === 'up'
-            ? 'Up Stair'
-            : 'Down Stair';
+    const label = this.stairMode === 'column' ? 'Stair Column' : 'Single Stair';
     this.hud.showToast(`Placed ${label} at (${x}, ${y}).`, 'ok');
   }
 
   private cancelDemolishDrag(): void {
+    if (this.demolishDragging) this.sim.endBuildAction();
     this.demolishDragging = false;
     this.demolishedRoomIds.clear();
     this.demolishedWallKeys.clear();
@@ -1356,6 +1391,10 @@ export class ShipDeckScene {
 
   /** Ctrl+V / Paste button: rebuild the copied zones + walls/doors at the hovered tile. */
   private pasteClipboard(): void {
+    return this.sim.withBuildAction(() => this.pasteClipboardInternal());
+  }
+
+  private pasteClipboardInternal(): void {
     const clip = this.clipboard;
     if (!clip) {
       this.hud.showToast('Clipboard is empty — copy a zone first (Ctrl+C).', 'err');
@@ -1420,7 +1459,7 @@ export class ShipDeckScene {
           this.hud.showToast('Keep the boarding gangway clear.', 'err');
           return;
         }
-        if (this.sim.getRoomAt(x, y, z)) {
+        if (this.sim.getRoomBlockingPlacement(room.typeId, x, y, z)) {
           this.hud.showToast(
             `Can't paste — tile (${x}, ${y}) is occupied. Move the cursor to clear floor.`,
             'err'
@@ -1484,6 +1523,10 @@ export class ShipDeckScene {
   }
 
   private handleWallClick(): void {
+    return this.sim.withBuildAction(() => this.handleWallClickInternal());
+  }
+
+  private handleWallClickInternal(): void {
     if (!this.wallStart) {
       if (!this.hoveredEdge) return;
       this.wallStart = { ...this.hoveredEdge };
@@ -1538,7 +1581,7 @@ export class ShipDeckScene {
     const cell = furniture ?? GridInteraction.getCellAtPointer(pointer, this.cameraController.camera, this.canvas,
       this.deckManager.getWidth(), this.deckManager.getHeight(), elevation, originX, this.shipOffsetZ);
     if (!cell || !(this.toolMode === 'balcony' || this.toolMode === 'demolish' ? this.deckManager.isDeckCell(cell.x, cell.y)
-      : this.deckManager.isBuildableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
+      : this.deckManager.isWalkableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }

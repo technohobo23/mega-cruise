@@ -1072,6 +1072,16 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 0.82rem;
 }
 .card-head strong { flex: 1; }
+.registry-flag {
+  display: inline-block;
+  width: 54px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 2px 5px rgba(0, 0, 0, 0.25);
+}
+#top-flag-art { display: inline-flex; align-items: center; }
+#top-flag-art .registry-flag { width: 24px; height: 16px; }
 .swatch {
   width: 11px;
   height: 11px;

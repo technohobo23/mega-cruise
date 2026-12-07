@@ -55,7 +55,8 @@ export class OceanOptics {
     scene.background = this.sky.texture;
   }
 
-  capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, water: THREE.Object3D, spray: THREE.Object3D): void {
+  capture(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, water: THREE.Object3D, spray: THREE.Object3D,
+    includeRooms = false): void {
     renderer.getDrawingBufferSize(this.resolution);
     const mobile = this.resolution.x < 800;
     const scale = mobile ? 0.4 : 0.6;
@@ -84,7 +85,9 @@ export class OceanOptics {
     const waterVisible = water.visible, sprayVisible = spray.visible;
     const hidden: THREE.Object3D[] = [];
     scene.traverse(object => {
-      if (object.visible && object.userData.oceanCapture === false) { hidden.push(object); object.visible = false; }
+      if (object.visible && object.userData.oceanCapture === false && !(includeRooms && object.name === 'ship-rooms')) {
+        hidden.push(object); object.visible = false;
+      }
     });
     water.visible = spray.visible = false;
     renderer.shadowMap.autoUpdate = false;

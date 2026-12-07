@@ -51,7 +51,7 @@ test('the Tiamat bridge reserves the forward top deck while keeping lower decks 
   expect(deck.isStructureCell(68, 5, 11)).toBe(true);
   expect(deck.isStructureCell(65, 5, 11)).toBe(false);
   expect(deck.isStructureCell(68, 5, 10)).toBe(false);
-  expect(deck.planStairPlacement('up', 68, 5, 10)).toBeNull();
+  expect(deck.planStairPlacement('single', 68, 5, 10)).toBeNull();
   expect(deck.findTilePath(65, 5, 68, 5, 11)).toEqual([]);
   expect(new DeckManager(70, 12, 12).isStructureCell(68, 5, 11)).toBe(false);
 });

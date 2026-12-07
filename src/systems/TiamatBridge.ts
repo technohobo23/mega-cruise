@@ -3,6 +3,7 @@ import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
 import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { bridgePlacement } from '@/systems/BridgeLayout';
+import { buildBridgeFlag } from '@/systems/BridgeFlag';
 
 /** Rounded forward wheelhouse, swept bridge wings and the reference's broad white roof. */
 export function buildTiamatBridge(parent: THREE.Group, assets: ThreeAssets,
@@ -144,5 +145,6 @@ export function buildTiamatBridge(parent: THREE.Group, assets: ThreeAssets,
     else if (color === 0xd6c39d) object.material = roofFinish;
   });
   bridge.userData.staticBatch = false;
+  buildBridgeFlag(bridge, assets, 0.6, 1.151, -height * 0.28, 1.35);
   return bridge;
 }

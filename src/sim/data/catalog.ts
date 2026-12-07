@@ -9,6 +9,7 @@ import {
   TechId,
   TierUnlockDef,
 } from '@/sim/types';
+import { FOOD_VENUES, FOOD_VENUE_IDS } from '@/sim/data/foodVenues';
 
 export const STARTING_FOOTPRINT = { width: 10, height: 6, decks: 1 };
 
@@ -22,7 +23,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     summary: 'Build your first deck: leave a hallway from the Gangway, add Cabins, Food, Toilets & Slots, and profit on Voyage #1.',
     unlocks: [
       'Passenger Cabin (Lv 1: Single) & Crew Cabin',
-      'Food Area (Lv 1: Snack Bar → Cocktail Bar) & Restroom (Toilet)',
+      'Hot Dog Stand, Pizza Stand, Sushi Bar, Bar & Restroom (Toilet)',
       'Entertainment (Lv 1: unattended Slot Floor or live Show Lounge)',
       'Starter Crew: Janitor, Short Order Cook, Bartender, Entertainer & Builder',
       '1-Day Harbor Trip (Bait Bay)',
@@ -37,6 +38,7 @@ export const PROGRESSION_TIERS: TierUnlockDef[] = [
     summary: 'Unlocks the Tier-2 upgrade ceiling (buy each license in Ship Upgrades), Smart Manager AI, Lido Pools, and 2-Day cruises.',
     unlocks: [
       'Click-to-Upgrade Lv 2 Rooms: Double Cabin, Seafood Buffet, Blackjack',
+      'Specialty Restaurants: Hibachi, Steak House, Mexican, Italian, Thai & Chinese',
       'New Zones: Pool, Pool Deck, top-deck Waterslide Park & Security Brig',
       'Smart Manager Auto-Crew AI + Casino Dealers',
       'Ship Mechanics for underway repairs',
@@ -156,6 +158,7 @@ export const SHIP_CLASSES: { stars: number; name: string; minReputation: number 
 ];
 
 export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
+  ...FOOD_VENUES,
   bunk: {
     id: 'bunk',
     name: 'Passenger Cabin (Lv 1: Single)',
@@ -562,7 +565,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
   },
   swimming_pool: {
     id: 'swimming_pool',
-    name: 'Pool',
+    name: 'Round Pool',
     shortLabel: 'POOL',
     category: 'fun',
     cost: 2000,
@@ -583,8 +586,27 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    description: 'Smooth-lined swimming pool with moving blue water. Start at 1 tile and drag or paint to expand. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
+    description: 'Round or oval swimming pool with clear Tiamat beach-pool water. Start at 1 tile and drag or paint to expand. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
     chaosHint: 'A swimming pool for your cruise ship. Surround it with Pool Deck wherever you want.',
+  },
+  square_pool: {
+    id: 'square_pool', name: 'Square Pool', shortLabel: 'POOL', category: 'fun',
+    cost: 2000, costPerCell: 400, upkeepPerDay: 200, color: 0x22b8d2, accentColor: 0xe9f5f4,
+    countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 3, minCells: 1,
+    hungerRelief: 0, boredomRelief: 5.5, healthRelief: 0.4, happinessBonus: 2.5,
+    spendPerGuest: 0, messRate: 2.4, requiredTier: 2, requiredTech: 'unlock_pool',
+    description: 'Square or rectangular swimming pool with straight sides and clear Tiamat beach-pool water. Start at 1 tile and drag or paint to resize. Place a Changing Room nearby. A 5 × 2 pool beside a Waterslide Park connects its three outlets.',
+    chaosHint: 'Choose Square Pool for straight sides, or Round Pool for a curved basin. Add Pool Deck for sun loungers.',
+  },
+  beach_pool: {
+    id: 'beach_pool', name: 'Beach Pool', shortLabel: 'BEACH', category: 'fun',
+    cost: 4500, costPerCell: 250, upkeepPerDay: 240, color: 0x69cfc4, accentColor: 0xefdfb7,
+    countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 2, minCells: 20,
+    topDeckOnly: true, fixedFootprint: { width: 5, height: 4 },
+    hungerRelief: 0, boredomRelief: 6.5, healthRelief: 0.5, happinessBonus: 3,
+    spendPerGuest: 0, messRate: 2, requiredTier: 2, requiredTech: 'unlock_pool',
+    description: 'The Tiamat beach pool, with a curved sandy entry, clear rippling water and an infinity edge. Fixed 5 x 4 footprint on the top deck; R rotates. Place a Changing Room nearby for guests.',
+    chaosHint: 'Bring the Tiamat beach to any ship with enough open deck space.',
   },
   changing_room: {
     id: 'changing_room', name: 'Changing Room', shortLabel: 'CHANGE', category: 'utility',
@@ -748,7 +770,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 0,
     requiredTier: 1,
     description:
-      'Free walkway zone. Paint visible corridors so passengers and crew have a clear route between rooms, the Gangway, and player stairs.',
+      'Free carpeted walkway. Fits rounded corner tiles automatically and connects rooms, the Gangway, and player stairs. Corner tiles accept carpet only.',
     chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
   },
 };
@@ -757,6 +779,7 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'bunk',
   'staff_cabin',
   'snack',
+  ...FOOD_VENUE_IDS,
   'cocktail_bar',
   'toilet',
   'slots',
@@ -767,6 +790,8 @@ export const ROOM_ORDER: RoomTypeId[] = [
   'restaurant',
   'pool',
   'swimming_pool',
+  'square_pool',
+  'beach_pool',
   'changing_room',
   'waterslide',
   'flowrider',
@@ -974,14 +999,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 400,
     wagePerDay: 160,
     requiredTier: 1,
-    perkSummary: 'Snack Bars & Buffets — keeps casual food flying and mess under control.',
+    perkSummary: 'Snack Bars, food stands, Sushi Bars, specialty restaurants & Buffets — cooks meals and keeps the kitchen clean.',
   },
   bartender: {
     label: 'Bartender',
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Cocktail Bar & Pool Deck — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
+    perkSummary: 'Bars, Cocktail Bars & Pool Deck — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
   },
   entertainer: {
     label: 'Entertainer',
@@ -1018,14 +1043,14 @@ export const STAFF_ROLE_INFO: Record<
     wagePerDay: 420,
     requiredTier: 3,
     requiredTech: 'unlock_restaurant',
-    perkSummary: 'Michelin Restaurant only — required to open fine dining; huge margins & Happiness.',
+    perkSummary: 'Michelin dining, Sushi Bars & specialty restaurants — opens fine dining and boosts kitchen revenue & Happiness.',
   },
   waiter: {
     label: 'Waiter',
     hireCost: 650,
     wagePerDay: 250,
     requiredTier: 1,
-    perkSummary: 'Hireable from Day 1 — pairs with Chef for +15% Michelin combo; lightly covers large Slot Floors too.',
+    perkSummary: 'Hireable from Day 1 — adds a service bonus at Michelin and specialty restaurants; lightly covers large Slot Floors too.',
   },
   medic: {
     label: 'Ship Medic',

@@ -34,7 +34,7 @@ test('adding decks inserts a usable stern row into every lower deck and retains 
   expect(column.map(c => [c.x, c.z])).toEqual([[11, 0], [10, 1], [9, 2]]);
   for (const cell of column) deck.setStair(cell.x, cell.y, cell.graphic, cell.z);
   expect(deck.computeShipAccessConnectivity([]).stairsConnectAllDecks).toBe(true);
-  expect(deck.planStairPlacement('up', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
+  expect(deck.planStairPlacement('single', 10, 3, 1)?.map(c => [c.x, c.z])).toEqual([[10, 1], [9, 2]]);
   expect(deck.planStairPlacement('column', 0, 3, 0)).toBeNull();
 });
 
@@ -482,7 +482,7 @@ test('upper decks align with lower slanted window tops without changing the shar
   } finally { panels.dispose(); assets.dispose(); }
 });
 
-test('rounded upper front corners retain every usable front corner tile', () => {
+test('rounded upper front corners crop the reserved tips and retain adjacent construction tiles', () => {
   const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   try {
     for (const vessel of Object.values(VESSEL_CLASSES)) {
@@ -492,10 +492,13 @@ test('rounded upper front corners retain every usable front corner tile', () => 
       const contains = (x: number, y: number) => new THREE.Raycaster(
         new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1), 0, 2).intersectObject(mesh).length > 0;
       try {
-        // Only the overhanging outer tips are rounded away; front construction tiles remain complete.
+        // Corner tips are reserved for fitted pieces; adjoining full tiles retain their scale.
         expect(contains(width - 0.51, 0.71)).toBe(false);
         expect(contains(width - 0.51, -(height - 0.29))).toBe(false);
-        for (let y = 0; y < height; y++) {
+        expect(contains(width - 0.51, 0.49)).toBe(false);
+        expect(contains(width - 1, 0)).toBe(true);
+        expect(contains(width - 1, -(height - 1))).toBe(true);
+        for (let y = 1; y < height - 1; y++) {
           for (const edge of [-0.4999, 0.4999]) expect(contains(width - 0.5001, -y + edge)).toBe(true);
         }
       } finally { geometry.dispose(); }

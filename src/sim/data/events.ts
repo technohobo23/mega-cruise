@@ -764,7 +764,7 @@ export const EVENT_CATALOG: EventDef[] = [
     severity: 'crisis',
     triggerSource: 'Pool',
     body: 'A sneaky 18-foot swell rolled the ship 12 degrees. Three thousand gallons of chlorinated pool water just cascaded down the stairwell like Niagara Falls!',
-    requirements: { requiredRooms: ['swimming_pool'] },
+    requirements: { requiredRooms: ['swimming_pool', 'square_pool'] },
     weight: 14,
     choices: [
       {

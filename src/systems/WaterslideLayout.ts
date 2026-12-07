@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomInstance } from '@/sim/types';
 import { flowEntryCell } from '@/systems/FlowRiderLayout';
+import { isPoolType, isSwimmingPool } from '@/systems/PoolLayout';
 
 export type SlideId = 'magenta' | 'green' | 'blue' | 'yellow';
 export type ParkPoint = [number, number, number];
@@ -63,7 +64,7 @@ export interface ParkPoolConnection {
 /** Require the full five-wide, two-deep landing area, even in a larger/irregular pool. */
 export function parkPoolConnection(park: ParkRoomLayout, rooms: readonly ParkRoomLayout[]): ParkPoolConnection | null {
   if (park.typeId !== 'waterslide' || park.cells.length !== 30) return null;
-  const water = new Set(rooms.filter(r => r.typeId === 'swimming_pool' && r.z === park.z)
+  const water = new Set(rooms.filter(r => isSwimmingPool(r.typeId) && r.z === park.z)
     .flatMap(r => r.cells.map(c => `${c.x},${c.y}`)));
   const cells: { x: number; y: number }[] = [];
   for (let across = -2; across <= 2; across++) for (let depth = 0; depth < 2; depth++) {
@@ -93,7 +94,7 @@ export function parkEntryCell(room: Pick<RoomInstance, 'cells' | 'rotation'>): {
 export function parkPathBlockers(rooms: readonly RoomInstance[], includePools = false): Map<number, Set<string>> {
   const blocked = new Map<number, Set<string>>();
   for (const room of rooms) {
-    if (room.typeId !== 'waterslide' && room.typeId !== 'flowrider' && !(includePools && room.typeId === 'swimming_pool')) continue;
+    if (room.typeId !== 'waterslide' && room.typeId !== 'flowrider' && !(includePools && isPoolType(room.typeId))) continue;
     let cells = blocked.get(room.z);
     if (!cells) blocked.set(room.z, cells = new Set());
     const gate = room.typeId === 'flowrider' ? flowEntryCell(room) : room.typeId === 'waterslide' ? parkEntryCell(room) : null;

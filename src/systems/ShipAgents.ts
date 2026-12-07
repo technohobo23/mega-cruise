@@ -20,6 +20,8 @@ import { FLOW_DECK, FLOW_ENTRY, flowEntryCell, flowPoint } from '@/systems/FlowR
 import { DeckLeisure, DeckLeisureSpot, DeckWallQuery } from '@/systems/DeckLeisure';
 import { SHOW_STAGE_HEIGHT, ShowStageLayout, showLoungeStage, showPerformerPost } from '@/systems/ShowLoungeLayout';
 import { doorEdgesForCell } from '@/systems/FurnitureOrientation';
+import { isPoolType, isSwimmingPool, poolContainsPoint, poolShapeForType } from '@/systems/PoolLayout';
+import { beachGroundHeight } from '@/systems/BeachPoolLayout';
 
 export type TilePathFinder = (
   sx: number,
@@ -305,8 +307,11 @@ export class ShipAgents {
   }
 
   private parkGroundPose(agent: { gx: number; gy: number; z: number }, rooms: readonly RoomInstance[]): PersonPose | undefined {
-    const pool = rooms.find(room => room.typeId === 'swimming_pool' && room.z === agent.z &&
-      room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
+    const beach = rooms.find(room => room.typeId === 'beach_pool' && room.z === agent.z &&
+      room.cells.some(cell => cell.x === Math.round(agent.gx) && cell.y === Math.round(agent.gy)));
+    if (beach) return { elevation: beachGroundHeight(beach, agent.gx, agent.gy) };
+    const pool = rooms.find(room => isSwimmingPool(room.typeId) && room.z === agent.z &&
+      poolContainsPoint(room.cells, agent.gx, agent.gy, poolShapeForType(room.typeId)));
     if (pool) return { elevation: 0.04 };
     const flow = rooms.find(room => room.typeId === 'flowrider' && room.z === agent.z && room.cells.some(c => c.x === Math.round(agent.gx) && c.y === Math.round(agent.gy)));
     if (flow) return { elevation: FLOW_DECK };
@@ -443,7 +448,7 @@ export class ShipAgents {
           } else {
             const startRoom = roomsOnDeck[i % roomsOnDeck.length];
             const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-            const access = ['waterslide', 'swimming_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
+            const access = ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
             p.gx = access?.x ?? startCell.x + 0.5;
             p.gy = access?.y ?? startCell.y + 0.5;
             p.targetRoomId = startRoom.id;
@@ -451,7 +456,7 @@ export class ShipAgents {
         } else {
           const startRoom = roomsOnDeck[i % roomsOnDeck.length];
           const startCell = startRoom.cells[Math.floor(Math.random() * startRoom.cells.length)];
-          const access = ['waterslide', 'swimming_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
+          const access = ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'flowrider'].includes(startRoom.typeId) ? accessCellForDeck(snap, preferredDeck) : null;
           p.gx = access?.x ?? startCell.x + 0.5;
           p.gy = access?.y ?? startCell.y + 0.5;
           p.targetRoomId = startRoom.id;
@@ -634,7 +639,7 @@ export class ShipAgents {
       // Random hallway-ish tile — still never a crew cabin cell.
       p.targetRoomId = null;
       p.wanderLeft = 0;
-      if (roomsOnDeck.some(room => ['waterslide', 'swimming_pool', 'changing_room', 'flowrider'].includes(room.typeId) && room.cells.some(c => c.x === tx && c.y === ty))) {
+      if (roomsOnDeck.some(room => ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'changing_room', 'flowrider'].includes(room.typeId) && room.cells.some(c => c.x === tx && c.y === ty))) {
         p.waitSec = 1; p.path = []; return;
       }
     }
@@ -644,7 +649,7 @@ export class ShipAgents {
   }
 
   private routeThroughChanging(p: PassengerAgent, destination: RoomInstance, rooms: RoomInstance[], findPath?: TilePathFinder): boolean {
-    const desired = ['waterslide', 'swimming_pool', 'flowrider'].includes(destination.typeId)
+    const desired = ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'flowrider'].includes(destination.typeId)
       ? true : destination.typeId === 'pool' || destination.typeId === 'hallway' ? p.swimwear : false;
     if (p.swimwear === desired) return false;
     const facilities = rooms.filter(isChangingFacility);
@@ -682,10 +687,10 @@ export class ShipAgents {
 
       activeIds.add(member.id);
       let agent = this.crewById.get(member.id);
-      const poolPosts = targetRoom.typeId === 'swimming_pool' ? poolEdgeCells(targetRoom, snap) : [];
-      if (targetRoom.typeId === 'swimming_pool' && !poolPosts.length) { activeIds.delete(member.id); continue; }
+      const poolPosts = isPoolType(targetRoom.typeId) ? poolEdgeCells(targetRoom, snap) : [];
+      if (isPoolType(targetRoom.typeId) && !poolPosts.length) { activeIds.delete(member.id); continue; }
       const cell = targetRoom.typeId === 'flowrider' ? flowEntryCell(targetRoom) : targetRoom.typeId === 'waterslide' ? parkEntryCell(targetRoom)
-        : targetRoom.typeId === 'swimming_pool' ? poolPosts.reduce((best, p) =>
+        : isPoolType(targetRoom.typeId) ? poolPosts.reduce((best, p) =>
           Math.hypot(p.x - (agent?.gx ?? 0), p.y - (agent?.gy ?? 0)) <
           Math.hypot(best.x - (agent?.gx ?? 0), best.y - (agent?.gy ?? 0)) ? p : best)
         : pickRoomCell(targetRoom, agent?.gx, agent?.gy);
@@ -741,7 +746,7 @@ export class ShipAgents {
         }
       }
 
-      if (member.role === 'entertainer' && targetRoom.typeId === 'show_lounge' && !targetRoom.broken) {
+      if (member.role === 'entertainer' && (targetRoom.typeId === 'show_lounge' || targetRoom.typeId === 'theater') && !targetRoom.broken) {
         const stage = this.showStageQuery ? this.showStageQuery(targetRoom) : showLoungeStage(targetRoom.cells,
           targetRoom.rotation ?? 0, cell => doorEdgesForCell(cell.x, cell.y, targetRoom.z, this.hasDoor),
           (cell, edge) => this.hasWall(cell.x, cell.y, edge, targetRoom.z));
@@ -908,7 +913,7 @@ export class ShipAgents {
     height: number,
     findPath: TilePathFinder | undefined
   ): void {
-    if (targetRoom.typeId === 'swimming_pool') {
+    if (isPoolType(targetRoom.typeId)) {
       const posts = poolEdgeCells(targetRoom, snap);
       if (!posts.length) return;
       const post = pickRoomCell({ ...targetRoom, cells: posts }, agent.gx, agent.gy);
@@ -1066,7 +1071,7 @@ function clamp(value: number, min: number, max: number): number {
 
 function isPoolCell(snap: SimSnapshot, x: number, y: number, z: number): boolean {
   const gx = Math.round(x), gy = Math.round(y);
-  return snap.rooms.some(r => r.z === z && r.typeId === 'swimming_pool' && r.cells.some(c => c.x === gx && c.y === gy));
+  return snap.rooms.some(r => r.z === z && isPoolType(r.typeId) && r.cells.some(c => c.x === gx && c.y === gy));
 }
 
 function poolEdgeCells(pool: RoomInstance, snap: SimSnapshot): { x: number; y: number }[] {
@@ -1117,7 +1122,7 @@ function accessCellForDeck(
   }
   // No stairs on this deck yet — pick a clear tile near the park gate or bow mid-line.
   const parks = snap.rooms.filter(r => r.z === z && r.typeId === 'waterslide');
-  const occupied = new Set(snap.rooms.filter(r => r.z === z && ['waterslide', 'swimming_pool', 'flowrider'].includes(r.typeId))
+  const occupied = new Set(snap.rooms.filter(r => r.z === z && ['waterslide', 'swimming_pool', 'square_pool', 'beach_pool', 'flowrider'].includes(r.typeId))
     .flatMap(r => r.cells.map(c => `${c.x},${c.y}`)));
   const park = parks.find(r => r.cells.some(c => c.x === gw.x && c.y === gw.y));
   const gate = park ? parkEntryCell(park) : gw;

@@ -103,7 +103,7 @@ export function MegaCruiseApp() {
             id="top-btn-flags"
             title="Ship Flags & International Waters Rules"
           >
-            <HudIcon name="flag" /><span id="top-flag-pill">Flags</span>
+            <span id="top-flag-art" /><span id="top-flag-pill">Flags</span>
             <span className="caret">▾</span>
           </button>
           <span className="intl-badge" id="top-intl-pill" style={{ display: 'none' }}>

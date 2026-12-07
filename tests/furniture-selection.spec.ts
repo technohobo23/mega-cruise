@@ -10,7 +10,7 @@ import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
 
 class GeometryAssets extends ThreeAssets {
   override surface<T extends THREE.Material>(key: string, create: () => T): T {
-    return key.startsWith('deck/')
+    return key.startsWith('deck/') || key.startsWith('casino/art/')
       ? super.surface<THREE.Material>(key, () => new THREE.MeshStandardMaterial()) as T
       : super.surface(key, create);
   }
@@ -27,7 +27,7 @@ function props(renderer: ShipRenderer, z = 0) {
 }
 
 const furnishedTypes = (Object.keys(ROOM_CATALOG) as RoomTypeId[])
-  .filter(type => furnitureKind(type) !== 'none' && type !== 'show_lounge' && !ROOM_CATALOG[type].fixedFootprint);
+  .filter(type => furnitureKind(type) !== 'none' && !ROOM_CATALOG[type].fixedFootprint);
 
 for (const typeId of furnishedTypes) test(`${typeId}: every multi-space furniture variant rotates independently and persists`, () => {
   const deck = new DeckManager(10, 6, 1);
@@ -80,7 +80,7 @@ test('raised furniture selects its own cell after batching, deck changes and mov
     for (const z of [0, 1]) {
       const prop = props(renderer, z)[0];
       const cell = prop.userData.furnitureCell;
-      const top = prop.localToWorld(new THREE.Vector3(0, 0.8, -0.13));
+      const top = prop.localToWorld(new THREE.Vector3(0.213, 0.5, -0.3));
       const ray = new THREE.Ray(top.clone().add(new THREE.Vector3(5, 3, -5)),
         new THREE.Vector3(-5, -3, 5).normalize());
       const floor = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -deckElevation(z)), new THREE.Vector3())!;
@@ -88,7 +88,7 @@ test('raised furniture selects its own cell after batching, deck changes and mov
       expect(renderer.pickFurniture(ray, z)).toEqual(cell);
     }
     const topOnly = props(renderer, 1)[0];
-    const top = topOnly.localToWorld(new THREE.Vector3(0, 0.8, -0.13));
+    const top = topOnly.localToWorld(new THREE.Vector3(0.213, 0.5, -0.3));
     const upward = new THREE.Ray(top.clone().add(new THREE.Vector3(0, -0.1, 0)), new THREE.Vector3(0, 1, 0));
     expect(renderer.pickFurniture(upward, 0)).toBeNull();
     renderer.redrawRooms(deck, { rooms: [] });

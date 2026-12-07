@@ -136,8 +136,8 @@ test('live park guests change before admission and change back before visiting o
   expect(wrongOutfit).toBe(false);
 });
 
-test('standalone pool guests use changing rooms first and clothed paths avoid pool water', () => {
-  const pool = room('swimming_pool', 'pool', rectangle(2, 3, 5, 2));
+for (const type of ['swimming_pool', 'square_pool'] as const) test(`standalone ${type} guests use changing rooms first and clothed paths avoid pool water`, () => {
+  const pool = room(type, 'pool', rectangle(2, 3, 5, 2));
   const cabins = room('changing_room', 'changing', rectangle(0, 6, 2, 1));
   const water = new Set(pool.cells.map(c => `${c.x},${c.y}`));
   let usedPool = false, changed = 0, wrongOutfit = false;
@@ -152,8 +152,8 @@ test('standalone pool guests use changing rooms first and clothed paths avoid po
   expect(wrongOutfit).toBe(false);
 });
 
-test('pools without changing facilities do not admit clothed guests', () => {
-  const pool = room('swimming_pool', 'pool', rectangle(2, 3, 5, 2));
+for (const type of ['swimming_pool', 'square_pool'] as const) test(`${type} without changing facilities does not admit clothed guests`, () => {
+  const pool = room(type, 'pool', rectangle(2, 3, 5, 2));
   const water = new Set(pool.cells.map(c => `${c.x},${c.y}`));
   runGuests([pool], 400, agents => {
     const guests = agents.root.userData.passengerOutfits as { swimwear: boolean; position: number[] }[];
@@ -162,11 +162,11 @@ test('pools without changing facilities do not admit clothed guests', () => {
   });
 });
 
-test('workers service pools from dry edges and never teleport or take shortcuts through water', () => {
+for (const type of ['swimming_pool', 'square_pool'] as const) test(`workers service ${type} from dry edges and never teleport or take shortcuts through water`, () => {
   for (const mode of ['bfs', 'unreachable', 'straight'] as const) {
     const assets = new ThreeAssets(), agents = new ShipAgents(new THREE.Scene(), assets), deck = new DeckManager(14, 9, 1);
     const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
-    const pool = room('swimming_pool', 'pool', rectangle(5, 2, 4, 6));
+    const pool = room(type, 'pool', rectangle(5, 2, 4, 6));
     const food = room('snack', 'food', rectangle(7, 8, 2, 1));
     sim.importSaveData({ ...sim.exportSaveData(), hullWidth: 14, hullHeight: 9, deckCount: 1,
       vesselClassId: 'party_ferry', reputation: 100, rooms: [pool, food], staff: Array.from({ length: 3 }, (_, i) => ({
@@ -228,7 +228,7 @@ test('players place and reload a standalone changing room beside a pool', async 
   }, sim.exportSaveData());
   await page.goto('/');
   await page.waitForFunction(() => Boolean((window as ChangingWindow).__changingProbe));
-  await page.locator('[data-bottom-menu="fun"]').click();
+  await page.locator('[data-bottom-menu="ops"]').click();
   await expect(page.locator('[data-build-room="changing_room"]')).toContainText('Changing Room');
   await page.locator('[data-build-room="changing_room"]').click();
   const point = await page.evaluate(elevation => {
@@ -244,7 +244,7 @@ test('players place and reload a standalone changing room beside a pool', async 
   await page.locator('#dock-tool-select').click();
   await page.mouse.click(point.x, point.y);
   await expect(page.locator('#room-inspector')).toContainText('Changing Room');
-  await expect(page.locator('#room-inspector')).toContainText('Props face walls automatically');
+  await expect(page.locator('#room-inspector')).toContainText('R: rotate hovered or selected furniture');
   const before = (await savedRooms()).find(r => r.typeId === 'changing_room')!;
   await page.keyboard.press('r');
   expect((await savedRooms()).find(r => r.typeId === 'changing_room')!.rotation ?? 0).toBe(before.rotation ?? 0);

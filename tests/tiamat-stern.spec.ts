@@ -55,7 +55,7 @@ test('reclaimed tiles fit the extended lower stern and unchanged upper wing prof
     } finally { mesh.geometry.dispose(); mesh.material.dispose(); }
     added.push(count);
   }
-  expect(added).toEqual([106, 106, 94, 34, 26, 22, 18, 14, 10, 4, 0, 0]);
+  expect(added).toEqual([106, 106, 94, 34, 26, 20, 18, 12, 10, 4, 0, 0]);
   expect(deck.isBuildableCell(0, 0, 0)).toBe(false);
   expect(deck.isBuildableCell(0, 2, 0)).toBe(true);
   expect(deck.isBuildableCell(0, 1, 3)).toBe(true);
@@ -100,7 +100,7 @@ test('stern construction and paths stay on solid deck and stairs align across th
   expect(sim.exportSaveData()).toEqual(saved);
   const deck = new DeckManager(70, 12, 12, 'tiamat');
   expect(deck.validateRoomRect({ x0: 0, y0: 1, x1: 1, y1: 2 }, 0).ok).toBe(true);
-  expect(deck.planStairPlacement('up', 1, 5, 0)).toHaveLength(2);
+  expect(deck.planStairPlacement('single', 1, 5, 0)).toHaveLength(2);
   expect(deck.planStairPlacement('column', 1, 5, 0)).toBeNull();
   const column = deck.planStairPlacement('column', 10, 2, 2)!;
   expect(column).toHaveLength(12);
@@ -189,7 +189,7 @@ test('players reclaim lower stern and upper wings, place stairs, reload and swit
   await buildCabin(page, 0, 1, 1, 2, 0);
   await expect.poll(async () => (await savedGame(page)).sim.rooms.length).toBe(2);
   await page.locator('#dock-tool-stairs').click();
-  await page.locator('[data-build-stair="up"]').click();
+  await page.locator('[data-build-stair="single"]').click();
   const stair = await point(page, 1, 5, 0);
   await page.mouse.click(stair.x, stair.y);
   await expect.poll(async () => (await savedGame(page)).stairs.length).toBe(4);

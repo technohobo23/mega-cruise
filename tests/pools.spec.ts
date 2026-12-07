@@ -10,6 +10,8 @@ import { ThreeAssets, deckElevation } from '@/systems/ThreeAssets';
 import { PARK_SCALE, PARK_SLIDES, parkPoint, parkPoolConnection, parkRunoutEnd } from '@/systems/WaterslideLayout';
 import { WaterslideModels } from '@/systems/WaterslideModels';
 import { WaterslideRides } from '@/systems/WaterslideRides';
+import { beachSandMaterial, beachWaterMaterial } from '@/systems/TiamatBeachMaterials';
+import { poolContainsPoint, poolShapeForType } from '@/systems/PoolLayout';
 
 const cells = (x: number, y: number, width: number, height: number) =>
   Array.from({ length: width * height }, (_, i) => ({ x: x + i % width, y: y + Math.floor(i / width) }));
@@ -67,6 +69,51 @@ test('a single pool tile grows by painting or dragging, charges only new tiles, 
   restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
   expect(restored.getSnapshot().rooms).toEqual(sim.getSnapshot().rooms);
   expect(restored.getSnapshot().funds).toEqual(sim.getSnapshot().funds);
+});
+
+test('players can resize, copy and reload adjacent square and round pools without changing either shape', () => {
+  const sim = simulation();
+  expect(ROOM_CATALOG.square_pool.name).toBe('Square Pool');
+  expect(ROOM_CATALOG.square_pool.requiredTech).toBe(ROOM_CATALOG.swimming_pool.requiredTech);
+  expect(sim.placeRoom('square_pool', 1, 2, 0)).toEqual({ ok: true });
+  expect(sim.placeZoneRect('square_pool', 1, 2, 3, 4, 0, false, { x: 1, y: 2 })).toEqual({ ok: true });
+  expect(sim.placeZoneRect('swimming_pool', 4, 2, 6, 4, 0)).toEqual({ ok: true });
+  expect(sim.getSnapshot().rooms.map(r => [r.typeId, r.cells.length])).toEqual([['square_pool', 9], ['swimming_pool', 9]]);
+  expect(sim.placeRoomCells('square_pool', cells(8, 2, 3, 3), 0, 1)).toMatchObject({ ok: true });
+  const restored = simulation(); restored.importSaveData(JSON.parse(JSON.stringify(sim.exportSaveData())));
+  expect(restored.getSnapshot().rooms).toEqual(sim.getSnapshot().rooms);
+  expect(restored.removeRoom(1, 2, 0).ok).toBe(true);
+  expect(restored.getRoomAt(4, 2, 0)!.typeId).toBe('swimming_pool');
+  expect(restored.getRoomAt(8, 2, 0)!.typeId).toBe('square_pool');
+});
+
+test('square and round basins have different corner geometry and share the beach water effect', () => {
+  const assets = new ThreeAssets(), models = new PoolModels(assets), footprint = cells(2, 2, 3, 3);
+  try {
+    let material: THREE.Material | undefined;
+    for (const shape of ['square', 'round'] as const) {
+      const root = new THREE.Group(); models.buildZone(root, footprint, [], shape); root.updateMatrixWorld(true);
+      const water = root.getObjectsByProperty('name', 'pool-water') as THREE.Mesh[];
+      const ray = new THREE.Raycaster(new THREE.Vector3(1.6, 1, 1.6), new THREE.Vector3(0, -1, 0));
+      expect(ray.intersectObjects(water).length > 0).toBe(shape === 'square');
+      expect(poolContainsPoint(footprint, 1.6, 1.6, shape)).toBe(shape === 'square');
+      if (material) expect(water[0].material).toBe(material);
+      material = water[0].material as THREE.Material;
+      assets.clear(root);
+    }
+    for (const rotation of [0, 1, 2, 3] as const) {
+      const { park, pool } = layout(rotation), square = { ...pool, typeId: 'square_pool' as const };
+      const connection = parkPoolConnection(park, [square])!;
+      expect(connection).toBeTruthy();
+      const root = new THREE.Group(); models.buildZone(root, square.cells, [connection], poolShapeForType(square.typeId));
+      root.updateMatrixWorld(true);
+      for (const mouth of connection.mouths) {
+        const ray = new THREE.Raycaster(new THREE.Vector3(mouth.x, 0.4, mouth.z), new THREE.Vector3(0, -1, 0));
+        expect(ray.intersectObjects(root.getObjectsByProperty('name', 'pool-coping'))).toHaveLength(0);
+      }
+      assets.clear(root);
+    }
+  } finally { assets.dispose(); }
 });
 
 test('only a complete adjacent 5 by 2 landing area connects, in all four rotations', () => {
@@ -161,9 +208,19 @@ test('pool tiles share a continuous water level and leave the three chute openin
 test('single tiles and irregular pools stay inside their footprint without internal coping', () => {
   const assets = new ThreeAssets(), models = new PoolModels(assets);
   try {
-    for (const [footprint, edges] of [[cells(0, 0, 1, 1), 4], [cells(0, 0, 5, 2), 14], [[{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }], 8]] as const) {
+    for (const footprint of [cells(0, 0, 1, 1), cells(0, 0, 5, 2), [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }]]) {
       const root = new THREE.Group(); models.buildZone(root, footprint);
-      expect(root.getObjectsByProperty('name', 'pool-coping')).toHaveLength(edges);
+      expect(root.getObjectsByProperty('name', 'pool-coping').length).toBeGreaterThan(32);
+      root.updateMatrixWorld(true);
+      const water = root.getObjectsByProperty('name', 'pool-water');
+      const ray = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 1, z), new THREE.Vector3(0, -1, 0));
+      expect(ray(-0.45, -0.45).intersectObjects(water, false)).toHaveLength(0);
+      expect(ray(0, 0).intersectObjects(water, false).length).toBeGreaterThan(0);
+      const coping = root.getObjectsByProperty('name', 'pool-coping');
+      for (const cell of footprint) for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        if (!footprint.some(next => next.x === cell.x + dx && next.y === cell.y + dz)) continue;
+        expect(ray(cell.x + dx * 0.5, cell.y + dz * 0.5).intersectObjects(coping, false)).toHaveLength(0);
+      }
       const bounds = new THREE.Box3().setFromObject(root);
       expect(bounds.min.x).toBeGreaterThanOrEqual(-0.501);
       expect(bounds.min.z).toBeGreaterThanOrEqual(-0.501);
@@ -172,6 +229,36 @@ test('single tiles and irregular pools stay inside their footprint without inter
       assets.clear(root);
     }
   } finally { assets.dispose(); }
+});
+
+test('separate oval pools leave dry deck between basins and reuse beach water at each deck height', () => {
+  const assets = new ThreeAssets(), root = new THREE.Group();
+  try {
+    root.position.y = deckElevation(2);
+    new PoolModels(assets).buildZone(root, [...cells(0, 0, 5, 2), ...cells(7, 0, 2, 5)]);
+    root.updateMatrixWorld(true);
+    const water = root.getObjectsByProperty('name', 'pool-water') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[];
+    const beach = beachWaterMaterial(assets), material = water[0].material;
+    expect(material.vertexShader).toBe(beach.vertexShader);
+    expect(material.fragmentShader).toBe(beach.fragmentShader);
+    expect(material.userData.ocean.waterline).toBeCloseTo(deckElevation(2) + POOL_WATER_Y);
+    expect(root.getObjectsByProperty('name', 'pool-ladder')).toHaveLength(2);
+    const ray = new THREE.Raycaster(new THREE.Vector3(6, 10, 0.5), new THREE.Vector3(0, -1, 0));
+    expect(ray.intersectObjects(water, false)).toHaveLength(0);
+    assets.batch(root);
+    const merged = root.children.find(object => object instanceof THREE.Mesh && object.material === material) as THREE.Mesh;
+    expect(merged.userData.oceanCapture).toBe(false);
+    expect(Array.from(merged.geometry.getAttribute('beachDepth').array).every(depth => Math.abs(depth - 0.12) < 1e-6)).toBe(true);
+  } finally { assets.clear(root); assets.dispose(); }
+});
+
+test('pool guest elevation follows the oval water and refreshes when tiles are added in place', () => {
+  const footprint = cells(0, 0, 1, 1);
+  expect(poolContainsPoint(footprint, -0.45, -0.45)).toBe(false);
+  expect(poolContainsPoint(footprint, 0.4, 0.4)).toBe(false);
+  footprint.push(...cells(1, 0, 3, 1), ...cells(0, 1, 4, 2));
+  expect(poolContainsPoint(footprint, 0.4, 0.4)).toBe(true);
+  expect(poolContainsPoint(footprint, 3.45, 2.45)).toBe(false);
 });
 
 test('riders reach the connected pool in every orientation and return to the park gate', () => {
@@ -201,15 +288,18 @@ test('Pool and Pool Deck remain separate zones; only the deck furnishes reclinin
   try {
     models.build('pool', deck, 0, 0);
     expect(ROOM_CATALOG.pool.name).toBe('Pool Deck');
-    expect(ROOM_CATALOG.swimming_pool.name).toBe('Pool');
+    expect(ROOM_CATALOG.swimming_pool.name).toBe('Round Pool');
     expect(deck.getObjectsByProperty('name', 'pool-deck-lounger')).toHaveLength(2);
     expect(deck.getObjectByName('pool-water')).toBeUndefined();
     models.buildPool(pool, cells(2, 2, 5, 2));
     expect(pool.getObjectsByProperty('name', 'pool-water')).toHaveLength(10);
     expect(pool.getObjectByName('pool-deck-lounger')).toBeUndefined();
     const liner = (pool.getObjectByName('pool-basin-floor') as THREE.Mesh).material as THREE.MeshPhysicalMaterial;
-    expect(liner.name).toBe('pool/liner');
-    expect(liner.map).toBeNull();
+    expect(liner).toBe(beachSandMaterial(assets, POOL_WATER_Y));
+    expect(liner.map).toBeInstanceOf(THREE.DataTexture);
+    expect(liner.bumpMap).toBeTruthy();
+    const surface = pool.getObjectByName('pool-water') as THREE.Mesh;
+    expect(surface.geometry.getAttribute('position').count).toBeGreaterThan(300);
     const sim = simulation();
     expect(sim.placeZoneRect('swimming_pool', 1, 3, 5, 4, 0).ok).toBe(true);
     expect(sim.placeZoneRect('pool', 1, 5, 5, 5, 0).ok).toBe(true);
@@ -252,6 +342,66 @@ async function point(page: Page, x: number, y: number): Promise<{ x: number; y: 
     return { x: (p.x + 1) * innerWidth / 2, y: (1 - p.y) * innerHeight / 2 };
   }, { x, y, elevation: deckElevation(0) });
 }
+
+test('players choose Square Pool or Round Pool in Fun, preview both shapes and retain them after reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await seed(page, simulation());
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!).sim.rooms as RoomInstance[]);
+  for (const [type, label, x0, x1, shape] of [
+    ['square_pool', 'Square Pool', 1, 3, 'square'], ['swimming_pool', 'Round Pool', 4, 6, 'round'],
+  ] as const) {
+    await page.locator('[data-bottom-menu="fun"]').click();
+    await expect(page.locator(`[data-build-room="${type}"] strong`)).toHaveText(label);
+    await page.locator(`[data-build-room="${type}"]`).click();
+    const start = await point(page, x0, 2), end = await point(page, x1, 4);
+    await page.mouse.move(start.x, start.y); await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    await expect.poll(() => page.evaluate(() => (window as ProbeWindow).__poolProbe!.scene
+      .getObjectByName('ship-preview')!.getObjectByName('pool-basin')?.userData.poolShape)).toBe(shape);
+    await page.mouse.up();
+    await expect.poll(async () => (await saved()).find(room => room.typeId === type)?.cells.length).toBe(9);
+  }
+  await page.reload(); await page.waitForFunction(() => Boolean((window as ProbeWindow).__poolProbe));
+  expect((await saved()).map(room => room.typeId)).toEqual(['square_pool', 'swimming_pool']);
+  const corners = await page.evaluate(() => {
+    const scene = (window as ProbeWindow).__poolProbe!.scene;
+    const triangles: THREE.BufferAttribute[] = [];
+    scene.getObjectByName('ship-rooms')!.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && (mesh.material as THREE.Material).name.startsWith('pool/water/')) {
+        triangles.push(mesh.geometry.getAttribute('position') as THREE.BufferAttribute);
+      }
+    });
+    const contains = (x: number, z: number) => triangles.some(vertices => {
+      for (let i = 0; i < vertices.count; i += 3) {
+        const area = (vertices.getX(i + 1) - vertices.getX(i)) * (vertices.getZ(i + 2) - vertices.getZ(i))
+          - (vertices.getZ(i + 1) - vertices.getZ(i)) * (vertices.getX(i + 2) - vertices.getX(i));
+        if (Math.abs(area) < 1e-10) continue;
+        const signs = [0, 1, 2].map(j => {
+          const a = i + j, b = i + (j + 1) % 3;
+          return (vertices.getX(b) - vertices.getX(a)) * (z - vertices.getZ(a))
+            - (vertices.getZ(b) - vertices.getZ(a)) * (x - vertices.getX(a));
+        });
+        if (signs.every(s => s >= -1e-7) || signs.every(s => s <= 1e-7)) return true;
+      }
+      return false;
+    });
+    return [contains(0.6, 1.6), contains(3.6, 1.6)];
+  });
+  expect(corners).toEqual([true, false]);
+  await page.evaluate(elevation => {
+    const { scene, camera } = (window as ProbeWindow).__poolProbe!;
+    const target = scene.position.clone().set(3.5, elevation + 0.1, 3);
+    scene.getObjectByName('ship-renderer')!.localToWorld(target);
+    camera.position.copy(target).add(camera.position.clone().set(1.5, 8, 7)); camera.lookAt(target);
+    (camera as THREE.OrthographicCamera).zoom = 2.7;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix(); camera.updateMatrixWorld(true);
+  }, deckElevation(0));
+  await page.screenshot({ path: 'test-results/square-and-round-pools.png' });
+  expect(errors).toEqual([]);
+});
 
 test('players paint a single pool tile, drag it into a connected 5 by 2 pool, reload, and disconnect by demolition', async ({ page }) => {
   test.setTimeout(90000);
@@ -310,8 +460,45 @@ test('a 5 by 2 Pool Deck keeps loungers and standalone slides without connecting
   expect(actual).toEqual({ connected: false, loungers: 20, water: 0 });
   await page.locator('[data-bottom-menu="fun"]').click();
   await expect(page.locator('[data-build-room="pool"] strong')).toHaveText('Pool Deck');
-  await expect(page.locator('[data-build-room="swimming_pool"] strong')).toHaveText('Pool');
+  await expect(page.locator('[data-build-room="swimming_pool"] strong')).toHaveText('Round Pool');
   await expect(page.locator('[data-build-room="pool"]')).not.toContainText('Lido');
+});
+
+test('oval pools render the beach water spectrum and separate reflections at their own deck heights', async ({ page }) => {
+  const sim = simulation({ deckCount: 2 }), errors: string[] = [];
+  expect(sim.placeZoneRect('swimming_pool', 1, 2, 5, 4, 0).ok).toBe(true);
+  expect(sim.placeZoneRect('swimming_pool', 8, 2, 10, 3, 1).ok).toBe(true);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await seed(page, sim);
+  await page.locator('#dock-deck-up').click();
+  const inspect = () => page.evaluate(() => {
+    const { scene } = (window as ProbeWindow).__poolProbe!;
+    const ocean = scene.getObjectByName('ocean-surface') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const pools: { waterline: number; shared: boolean; captures: boolean; depth: boolean }[] = [];
+    scene.getObjectByName('ship-rooms')!.traverse(object => {
+      const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+      if (!mesh.isMesh || !mesh.material.name.startsWith('pool/water/')) return;
+      pools.push({ waterline: mesh.material.userData.ocean.waterline,
+        shared: mesh.material.uniforms.uDisplacement2.value === ocean.material.uniforms.uDisplacement2.value,
+        captures: Boolean(mesh.material.uniforms.uReflection.value && mesh.material.uniforms.uSceneDepth.value),
+        depth: Array.from(mesh.geometry.getAttribute('beachDepth').array).every(value => value > 0) });
+    });
+    return pools.sort((a, b) => a.waterline - b.waterline);
+  });
+  await expect.poll(inspect).toEqual([0, 1].map(deck => ({ waterline: deckElevation(deck) + POOL_WATER_Y,
+    shared: true, captures: true, depth: true })));
+  await page.evaluate(elevation => {
+    const { scene, camera } = (window as ProbeWindow).__poolProbe!;
+    const target = scene.position.clone().set(4, elevation + 0.1, 3);
+    scene.getObjectByName('ship-renderer')!.localToWorld(target);
+    camera.position.copy(target).add(camera.position.clone().set(1.5, 7, 6));
+    camera.lookAt(target);
+    (camera as THREE.OrthographicCamera).zoom = 3.5;
+    (camera as THREE.OrthographicCamera).updateProjectionMatrix(); camera.updateMatrixWorld(true);
+  }, deckElevation(0));
+  await page.screenshot({ path: 'test-results/oval-pool-beach-water.png' });
+  expect(errors).toEqual([]);
 });
 
 for (const rotation of [0, 1, 2, 3] as const) test(`rendered pool connections survive save and reload at park rotation ${rotation}`, async ({ page }) => {
@@ -330,11 +517,12 @@ for (const rotation of [0, 1, 2, 3] as const) test(`rendered pool connections su
     const waters: number[] = [];
     level.traverse(node => {
       const mesh = node as THREE.Mesh;
-      if (mesh.isMesh && (mesh.material as THREE.Material).name === 'pool/water') waters.push(mesh.geometry.getAttribute('position').count);
+      if (mesh.isMesh && (mesh.material as THREE.Material).name.startsWith('pool/water/')) waters.push(mesh.geometry.getAttribute('position').count);
     });
     return waters;
   });
-  expect(waterBounds).toEqual([60]);
+  expect(waterBounds).toHaveLength(1);
+  expect(waterBounds[0]).toBeGreaterThan(60);
   await page.screenshot({ path: `test-results/pool-rotation-${rotation}.png` });
   expect(errors).toEqual([]);
 });
