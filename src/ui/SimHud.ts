@@ -1248,7 +1248,7 @@ export class SimHud {
 
     const sizeFit = getCabinSizeFit(room);
     const sizeFitHtml =
-      sizeFit?.fit === 'off' && sizeFit.hint
+      sizeFit?.fit === 'undersize' && sizeFit.hint
         ? `<div class="guide-warn">⚠ ${sizeFit.hint}</div>`
         : '';
 

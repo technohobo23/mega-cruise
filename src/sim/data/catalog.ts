@@ -946,41 +946,38 @@ export const HOUSEKEEPING_BUDGET = 12;
  */
 export const JANITOR_CELL_BUDGET = 18;
 
-/** Ideal footprint (cells) for passenger cabin size-fit. */
-export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, number>> = {
-  bunk: 1,
-  cabin: 2,
-  deluxe_cabin: 3,
+/** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
+export type CabinIdealCellRange = { min: number; max: number };
+
+export const CABIN_IDEAL_CELLS: Partial<Record<RoomTypeId, CabinIdealCellRange>> = {
+  bunk: { min: 1, max: 4 },
+  cabin: { min: 2, max: 6 },
+  deluxe_cabin: { min: 4, max: 8 },
 };
 
 /**
- * Tunable sailing penalties when occupied passenger cabins miss ideal footprint.
- * Placement stays free (soft fit); these fire only while passengers are aboard.
+ * Tunable sailing penalties when occupied passenger cabins fall below ideal min.
+ * Oversize (above max) has no direct guest spend/happy/fare penalty — HK cell budget
+ * already taxes large footprints. Placement stays free (soft fit).
  */
 export const CABIN_SIZE_PENALTY = {
-  /** Happiness target drag per cell below ideal (cramped after in-place upgrade). */
+  /** Happiness target drag per cell below ideal min (cramped after in-place upgrade). */
   undersizeHappyPerCell: 1.6,
-  /** Happiness target drag per cell above ideal (open-plan / hostel feel). */
-  oversizeHappyPerCell: 0.85,
   /** Cap happiness drag contributed by a single cabin. */
   happyDragPerCabinCap: 6,
   /** Cap ship-wide happiness target drag from size-fit. */
   shipHappyCap: 18,
-  /** Extra happinessBonus when footprint matches ideal. */
+  /** Extra happinessBonus when footprint is inside the ideal range. */
   idealComfortBonus: 0.35,
-  /** Ticket fare quality lost per cell off ideal (capacity-weighted). */
+  /** Ticket fare quality lost per cell below ideal min (capacity-weighted). */
   fareMultPerCellOff: 0.07,
-  /** Floor for a cabin's size-fit fare multiplier. */
+  /** Floor for a cabin's undersize fare multiplier. */
   fareMultFloor: 0.8,
   /**
-   * Flat onboard cabin spend multiplier when footprint is below ideal
-   * (cells < ideal). Singles ideal = 1 so they never undersize.
+   * Flat onboard cabin spend multiplier when footprint is below ideal min.
+   * Singles min = 1 so they never undersize.
    */
   undersizeSpendMult: 0.5,
-  /** Cabin onboard spend lost per cell above ideal (oversize only). */
-  spendMultPerCellOff: 0.09,
-  /** Floor for oversize cabin size-fit spend multiplier. */
-  spendMultFloor: 0.72,
 } as const;
 
 export const STAFF_ROLE_INFO: Record<

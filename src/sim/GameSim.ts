@@ -686,7 +686,7 @@ export class GameSim {
         if (isCrewCabin(r.typeId)) {
           label = 'Crew Quarters';
         }
-        if (sizeFit?.fit === 'off') {
+        if (sizeFit?.fit === 'undersize') {
           label = `${label} · Odd size`;
         }
         const boosted = manualHere || hkCovered || janitorCovered;
@@ -1026,7 +1026,7 @@ export class GameSim {
         const stInfo = staffing[room.id];
         const staffMult = stInfo?.multiplier ?? 1;
         const sizeFit = getCabinSizeFit(room);
-        if (sizeFit?.fit === 'off' && sizeFit.hint) {
+        if (sizeFit?.fit === 'undersize' && sizeFit.hint) {
           softFitNotes.push(`Room ${room.code}: ${sizeFit.hint}`);
         }
         if (uncovered.has(room.id)) {
@@ -3502,7 +3502,7 @@ export class GameSim {
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
-      // Ideal footprint earns a comfort bonus; odd sizes drag happiness via sumCabinSizeHappyDrag.
+      // In-range footprint earns a comfort bonus; undersize drags happiness via sumCabinSizeHappyDrag.
       const sizeFit = getCabinSizeFit(room);
       const comfortExtra =
         this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;

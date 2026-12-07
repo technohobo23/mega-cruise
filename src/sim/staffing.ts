@@ -24,18 +24,19 @@ import { SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
 
 export type CabinSizeFitInfo = {
   fit: CabinSizeFit;
-  ideal: number;
+  idealMin: number;
+  idealMax: number;
   cells: number;
-  /** cells − ideal (negative = cramped, positive = oversized). */
+  /** Distance outside range (negative = below min, positive = above max, 0 in range). */
   delta: number;
   cellsOff: number;
-  /** Happiness target drag from this cabin while occupied (0 when ideal). */
+  /** Happiness target drag from this cabin while occupied (0 unless undersize). */
   happyDrag: number;
-  /** Ticket fare quality mult for this cabin's berths (1 when ideal). */
+  /** Ticket fare quality mult for this cabin's berths (1 unless undersize). */
   fareMult: number;
-  /** Onboard cabin spend mult (1 when ideal / no cabin spend). */
+  /** Onboard cabin spend mult (1 in-range/oversize; undersize uses flat penalty). */
   spendMult: number;
-  /** Player-facing sailing penalty copy (null when ideal). */
+  /** Player-facing sailing penalty copy (null unless undersize). */
   hint: string | null;
 };
 
@@ -105,23 +106,38 @@ export function janitorCellCostForRoom(room: Pick<RoomInstance, 'cells'>): numbe
   return Math.max(1, room.cells.length);
 }
 
-export function getCabinIdealCells(typeId: RoomTypeId): number | null {
+export function getCabinIdealRange(
+  typeId: RoomTypeId
+): { min: number; max: number } | null {
   return CABIN_IDEAL_CELLS[typeId] ?? null;
 }
 
+/** @deprecated Prefer getCabinIdealRange — returns range min for legacy callers. */
+export function getCabinIdealCells(typeId: RoomTypeId): number | null {
+  return getCabinIdealRange(typeId)?.min ?? null;
+}
+
+function formatIdealRange(min: number, max: number): string {
+  return `${min}–${max}`;
+}
+
 /**
- * Cabin size-fit vs catalog ideal. Placement stays allowed when off;
- * sailing applies happyDrag / fareMult / spendMult while passengers occupy the cabin.
+ * Cabin size-fit vs catalog ideal range. Placement stays allowed when off-range;
+ * only undersize (below min) applies happyDrag / fareMult / spendMult.
+ * Oversize (above max) is neutral for guests — HK cell budget covers the layout tax.
  */
 export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
   if (!isPassengerCabin(room.typeId)) return null;
-  const ideal = getCabinIdealCells(room.typeId) ?? ROOM_CATALOG[room.typeId].minCells;
+  const range = getCabinIdealRange(room.typeId);
+  const idealMin = range?.min ?? ROOM_CATALOG[room.typeId].minCells;
+  const idealMax = range?.max ?? idealMin;
   const cells = room.cells.length;
-  const delta = cells - ideal;
-  if (delta === 0) {
+
+  if (cells >= idealMin && cells <= idealMax) {
     return {
       fit: 'ideal',
-      ideal,
+      idealMin,
+      idealMax,
       cells,
       delta: 0,
       cellsOff: 0,
@@ -132,39 +148,51 @@ export function getCabinSizeFit(room: RoomInstance): CabinSizeFitInfo | null {
     };
   }
 
-  const cellsOff = Math.abs(delta);
+  if (cells > idealMax) {
+    // Oversize: no direct guest spend / happy / fare penalty.
+    return {
+      fit: 'oversize',
+      idealMin,
+      idealMax,
+      cells,
+      delta: cells - idealMax,
+      cellsOff: cells - idealMax,
+      happyDrag: 0,
+      fareMult: 1,
+      spendMult: 1,
+      hint: null,
+    };
+  }
+
+  const cellsOff = idealMin - cells;
   const p = CABIN_SIZE_PENALTY;
-  const undersize = delta < 0;
-  const perHappy = undersize ? p.undersizeHappyPerCell : p.oversizeHappyPerCell;
-  const happyDrag = Math.min(p.happyDragPerCabinCap, cellsOff * perHappy);
+  const happyDrag = Math.min(p.happyDragPerCabinCap, cellsOff * p.undersizeHappyPerCell);
   const fareMult = Math.max(p.fareMultFloor, 1 - cellsOff * p.fareMultPerCellOff);
-  // Undersize: flat 50% cabin spend. Oversize: soft per-cell drain (unchanged).
-  const spendMult = undersize
-    ? p.undersizeSpendMult
-    : Math.max(p.spendMultFloor, 1 - cellsOff * p.spendMultPerCellOff);
+  const spendMult = p.undersizeSpendMult;
   const label = ROOM_CATALOG[room.typeId].shortLabel;
-  const shape = undersize ? 'cramped' : 'oversized';
   const farePct = Math.round((1 - fareMult) * 100);
   const spendPct = Math.round((1 - spendMult) * 100);
   const spendNote =
     ROOM_CATALOG[room.typeId].spendPerRoom > 0
       ? ` · cabin spend −${spendPct}%`
       : '';
+  const rangeLabel = formatIdealRange(idealMin, idealMax);
 
   return {
-    fit: 'off',
-    ideal,
+    fit: 'undersize',
+    idealMin,
+    idealMax,
     cells,
-    delta,
+    delta: -cellsOff,
     cellsOff,
     happyDrag,
     fareMult,
     spendMult,
-    hint: `Odd size (${shape}): ${cells} cell${cells === 1 ? '' : 's'} vs ideal ${ideal} for ${label}. While sailing: fare −${farePct}%${spendNote}, happiness drag.`,
+    hint: `Odd size (cramped): ${cells} cell${cells === 1 ? '' : 's'} vs ideal ${rangeLabel} for ${label}. While sailing: fare −${farePct}%${spendNote}, happiness drag.`,
   };
 }
 
-/** Ship-wide happiness target drag from occupied oddly sized cabins (capped). */
+/** Ship-wide happiness target drag from occupied undersized cabins (capped). */
 export function sumCabinSizeHappyDrag(
   rooms: readonly RoomInstance[],
   passengersAboard: number
@@ -173,7 +201,7 @@ export function sumCabinSizeHappyDrag(
   let sum = 0;
   for (const room of rooms) {
     const fit = getCabinSizeFit(room);
-    if (fit?.fit === 'off') sum += fit.happyDrag;
+    if (fit?.fit === 'undersize') sum += fit.happyDrag;
   }
   return Math.min(CABIN_SIZE_PENALTY.shipHappyCap, sum);
 }
