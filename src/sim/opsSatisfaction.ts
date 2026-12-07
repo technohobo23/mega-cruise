@@ -34,8 +34,12 @@ export interface OpsSatisfactionReport {
   staffing: { covering: number; required: number };
 }
 
-/** Projected meter change within this band counts as "roughly stable" (Sufficient). */
-export const OPS_STABLE_BAND = 8;
+/**
+ * Sufficient / Abundant require a non-negative projected meter delta (no decline).
+ * Kept as 0 so tip labels match live Fed / Fun / Health trajectory under the same inputs.
+ * @deprecated Prefer comparing projectedDelta / ratePerSec directly; value is 0 by design.
+ */
+export const OPS_STABLE_BAND = 0;
 /** Projected gain at/above this over the horizon counts as a substantial cushion (Abundant). */
 export const OPS_ABUNDANT_CUSHION = 20;
 /** Coverage below this is treated as none / very little service (Nonexistent). */
@@ -102,6 +106,7 @@ export function classifyOpsSatisfactionTier(
   projectedDelta: number
 ): OpsSatisfactionTier {
   if (coverageRatio < OPS_NONEXISTENT_RATIO) return 'nonexistent';
+  // Any decline over the cruise horizon is Lacking — Sufficient/Abundant never mean a falling meter.
   if (projectedDelta < -OPS_STABLE_BAND) return 'lacking';
   if (projectedDelta >= OPS_ABUNDANT_CUSHION) return 'abundant';
   return 'sufficient';
@@ -113,9 +118,33 @@ function staffWorkEfficiency(member: StaffMember, smartManagerEnabled: boolean):
   return 0.35;
 }
 
+/** Mirror GameSim bartender / entertainer smart-target preference for station-specific boosts. */
+function estimateAutoTarget(
+  role: StaffMember['role'],
+  eligible: readonly RoomInstance[]
+): RoomInstance | undefined {
+  if (eligible.length === 0) return undefined;
+  if (role === 'bartender') {
+    return (
+      eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
+      eligible.find((r) => r.typeId === 'theater') ??
+      eligible.find((r) => r.typeId === 'pool') ??
+      eligible[0]
+    );
+  }
+  if (role === 'entertainer') {
+    return (
+      eligible.find((r) => r.typeId === 'theater') ??
+      eligible.find((r) => r.typeId === 'show_lounge') ??
+      eligible[0]
+    );
+  }
+  return eligible[0];
+}
+
 /**
  * Expected direct meter boosts from staff roles while sailing
- * (mirrors simulateRoomsAndStaff role rates × efficiency).
+ * (mirrors simulateRoomsAndStaff role rates × efficiency, only when a work target exists).
  */
 function estimateStaffMeterBoosts(
   rooms: readonly RoomInstance[],
@@ -127,8 +156,13 @@ function estimateStaffMeterBoosts(
   let health = 0;
 
   for (const member of staff) {
-    const eligible = getEligibleRoomsForRole(member.role, rooms);
-    if (eligible.length === 0) continue;
+    const assignedIds = getAssignedRoomIds(member);
+    const eligible = getEligibleRoomsForRole(member.role, rooms).filter((r) => r.cells.length > 0);
+    const assignedRoom =
+      assignedIds.length > 0 ? rooms.find((r) => r.id === assignedIds[0]) : undefined;
+    // Live sim: manual station always targets the assigned room; auto needs an eligible room.
+    const target = assignedRoom ?? estimateAutoTarget(member.role, eligible);
+    if (!target) continue;
     const efficiency = staffWorkEfficiency(member, smartManagerEnabled);
 
     switch (member.role) {
@@ -140,8 +174,10 @@ function estimateStaffMeterBoosts(
         break;
       case 'bartender': {
         boredom += 1.2 * efficiency;
-        const hasCocktail = eligible.some((r) => (r.typeId === 'cocktail_bar' || r.typeId === 'bar') && !r.broken);
-        if (hasCocktail) hunger += 0.5 * efficiency;
+        // Live only adds the cocktail Fed boost when the active target is a bar.
+        if (target.typeId === 'cocktail_bar' || target.typeId === 'bar') {
+          hunger += 0.5 * efficiency;
+        }
         break;
       }
       case 'dealer':
@@ -163,9 +199,10 @@ function estimateStaffMeterBoosts(
 
 /**
  * Structural per-second need deltas from room coverage / cleanliness / smell / broken
- * — same formulas as GameSim.simulatePassengerStats (dt = 1).
+ * — same formulas / thresholds as GameSim.simulatePassengerStats (dt = 1).
+ * Dirty rooms still reduce serve via the cleanliness efficiency factor.
  */
-function structuralMeterRates(input: {
+export function structuralMeterRates(input: {
   rooms: readonly RoomInstance[];
   staffing: Record<string, RoomStaffingInfo>;
   roomEnv: Record<string, RoomEnvInfo>;
