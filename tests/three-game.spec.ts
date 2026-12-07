@@ -81,9 +81,8 @@ test('renders Three.js, zones rooms, inspects and saves the playable layout acro
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(1);
-  // The starter deck has upright tinted bow glazing and a blank interior.
-  await expect.poll(async () => (await saved(page))?.walls.length).toBe(6);
-  expect((await saved(page))!.walls.every((wall) => wall.bowWindow && wall.style === 'tinted_glass')).toBe(true);
+  // A new game starts with a blank deck and no automatic bow glazing.
+  await expect.poll(async () => (await saved(page))?.walls).toEqual([]);
   await zone(page, 'cabins', 'bunk', 0, 1, 1, 2);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(1);
   await zone(page, 'cabins', 'staff_cabin', 3, 4, 4, 5);
@@ -808,8 +807,10 @@ test('fresh ship reset clears the prior layout instead of saving it again during
   await expect(page.locator('#top-funds')).toHaveText('$10,000');
   await expect(page.locator('#top-crew-pill')).toContainText('0/0');
   await expect(page.locator('#dock-deck-num')).toHaveText('Deck 1/1');
+  await expect.poll(async () => (await saved(page))?.walls).toEqual([]);
   await page.reload();
   await expect(page.locator('#top-funds')).toHaveText('$10,000');
+  await expect.poll(async () => (await saved(page))?.walls).toEqual([]);
 });
 
 test('ray picking still builds and selects the correct cells on an elevated, rotated, zoomed deck', async ({ page }) => {

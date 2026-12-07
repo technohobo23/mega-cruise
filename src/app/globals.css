@@ -628,9 +628,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .tier-ladder {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
 }
+.tier-ladder > :last-child { grid-column: 1 / -1; }
 .tier-pip {
   text-align: center;
   font-size: 0.62rem;

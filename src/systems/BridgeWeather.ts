@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 
 /** Bridge-top instruments share the ship's cosmetic clock, including berthed fleet ships. */
-export function buildBridgeWeather(bridge: THREE.Group, assets: ThreeAssets, beam: number): void {
+export function buildBridgeWeather(bridge: THREE.Group, assets: ThreeAssets, beam: number, scale = 1): THREE.Group {
   const hull = 0xe4e4d5, deck = 0xd6c39d, rail = 0xe2e4d7, metal = 0x334f5a;
   const weather = new THREE.Group();
   weather.name = 'bridge-weather-apparatus';
   weather.position.y = 0.66;
+  weather.scale.setScalar(scale);
+  // Keep sensors distributed across the roof when fitting a compact mast.
+  beam /= scale;
   bridge.add(weather);
   const rod = (parent: THREE.Group, from: THREE.Vector3, to: THREE.Vector3, diameter: number, color: number): void => {
     const direction = to.clone().sub(from), center = from.clone().add(to).multiplyScalar(0.5);
@@ -128,4 +131,5 @@ export function buildBridgeWeather(bridge: THREE.Group, assets: ThreeAssets, bea
   }
   assets.sphere(aerials, -0.45, 0.88, beam * 0.4, 0.055, 0xd5493b);
   assets.batch(aerials);
+  return weather;
 }
