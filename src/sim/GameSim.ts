@@ -40,6 +40,7 @@ import {
   janitorBudgetRemaining,
   janitorCellCostForRoom,
   normalizeStaffMember,
+  roomSpendStaffFactor,
   sumCabinSizeHappyDrag,
 } from '@/sim/staffing';
 import {
@@ -726,7 +727,10 @@ export class GameSim {
       }
 
       const cellsPer = def.cellsPerStaff ?? 4;
-      const requiredStaffCount = Math.max(1, Math.ceil(r.cells.length / cellsPer));
+      // Optional-crew rooms (Slot Floor): machines keep full throughput; crew is spend/UX only.
+      const requiredStaffCount = def.optionalCrew
+        ? 0
+        : Math.max(1, Math.ceil(r.cells.length / cellsPer));
 
       // 1. Manually stationed staff directly in this room (1.0 coverage each + Hands-On boost!)
       const manualMatching = this.staff.filter(
@@ -750,6 +754,10 @@ export class GameSim {
       let multiplier = 0;
       if (r.broken) {
         multiplier = 0;
+      } else if (def.optionalCrew) {
+        // No understaff Fun penalty — serve stays at unstaffedMult (1.0 for slots)
+        // whether or not a Waiter is pouring drinks.
+        multiplier = unstaffedMult;
       } else if (coveringStaffCount <= 0.01) {
         multiplier = unstaffedMult;
       } else {
@@ -762,7 +770,7 @@ export class GameSim {
       }
 
       multiplier = Math.round(multiplier * 100) / 100;
-      const status: RoomStaffingInfo['status'] =
+      let status: RoomStaffingInfo['status'] =
         multiplier <= 0
           ? 'closed'
           : multiplier < 0.96
@@ -772,7 +780,7 @@ export class GameSim {
               : 'staffed';
 
       const pct = Math.round(multiplier * 100);
-      const label =
+      let label =
         status === 'closed'
           ? `CLOSED · Needs ${roleLabel}`
           : status === 'understaffed'
@@ -782,6 +790,19 @@ export class GameSim {
             : status === 'boosted'
               ? `★ Boosted (${pct}%)`
               : `Crewed (${pct}%)`;
+
+      if (def.optionalCrew && !r.broken) {
+        if (coveringStaffCount <= 0.01) {
+          status = 'staffed';
+          label = `Self-Serve (${pct}% Fun) · ${roleLabel} optional for drink spend`;
+        } else if (manualMatching > 0) {
+          status = 'boosted';
+          label = `★ ${roleLabel} stationed · drink spend up`;
+        } else {
+          status = 'boosted';
+          label = `${roleLabel} on floor · drink spend up`;
+        }
+      }
 
       result[r.id] = {
         roomId: r.id,
@@ -1052,7 +1073,7 @@ export class GameSim {
           closedNotes.push(`Room ${room.code} (${def.shortLabel}) CLOSED — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'janitor'].label}!`);
           continue;
         }
-        if (stInfo?.status === 'understaffed' && def.spendPerRoom > 0) {
+        if (stInfo?.status === 'understaffed' && def.spendPerRoom > 0 && !def.optionalCrew) {
           understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
         if (def.spendPerRoom <= 0) continue;
@@ -1076,7 +1097,7 @@ export class GameSim {
             avgSpendMult *
             0.9 *
             sizeSpendMult *
-            Math.min(1.45, Math.max(0, staffMult)) *
+            roomSpendStaffFactor(room.typeId, stInfo) *
             totalSec) /
           26;
       }
@@ -3285,7 +3306,8 @@ export class GameSim {
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
       if (def.spendPerRoom <= 0 || room.broken) continue;
-      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      const stInfo = staffing[room.id];
+      const staffMult = stInfo?.multiplier ?? 1;
       if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
       const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
       const sizeFit = getCabinSizeFit(room);
@@ -3309,7 +3331,7 @@ export class GameSim {
           portSpendMult *
           cleanFactor *
           sizeSpendMult *
-          Math.min(1.45, Math.max(0, staffMult)) *
+          roomSpendStaffFactor(room.typeId, stInfo) *
           dt) /
         26;
       this.funds += rev;

@@ -16,6 +16,7 @@ import {
   LegacyStaffRole,
   RoomCategory,
   RoomInstance,
+  RoomStaffingInfo,
   RoomTypeId,
   StaffMember,
   StaffRole,
@@ -69,6 +70,23 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
 
 export function isPassengerCabin(typeId: RoomTypeId): boolean {
   return PASSENGER_CABIN_IDS.includes(typeId);
+}
+
+/**
+ * Onboard spend staffing factor. Optional-crew rooms (Slot Floor) use
+ * `spendStaffBonus` when covering > 0 so Fun throughput can stay at 100% unstaffed
+ * while a Waiter still nudges drink spend.
+ */
+export function roomSpendStaffFactor(
+  typeId: RoomTypeId,
+  staffing: Pick<RoomStaffingInfo, 'coveringStaffCount' | 'multiplier'> | undefined
+): number {
+  const def = ROOM_CATALOG[typeId];
+  if (def.spendStaffBonus != null) {
+    const covering = staffing?.coveringStaffCount ?? 0;
+    return Math.min(1.45, covering > 0.01 ? def.spendStaffBonus : 1);
+  }
+  return Math.min(1.45, Math.max(0, staffing?.multiplier ?? 1));
 }
 
 /**

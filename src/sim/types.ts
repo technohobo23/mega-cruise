@@ -336,6 +336,18 @@ export interface RoomDef {
   operatingRoles?: StaffRole[];
   /** Throughput & revenue multiplier when uncrewed (0 = CLOSED until crewed!). */
   unstaffedMultiplier?: number;
+  /**
+   * When true, operatingRoles are optional: Fun/serve stays at `unstaffedMultiplier`
+   * with or without crew (no understaff throughput penalty). Crew still tracks for
+   * spend bonuses / labels; `requiredStaffCount` is 0 for ship-wide crew fill.
+   */
+  optionalCrew?: boolean;
+  /**
+   * Onboard spend multiplier when any covering operating-role staff is present.
+   * Used by optional-crew rooms (e.g. Slot Floor waiter drink service) instead of
+   * folding spend into the Fun throughput multiplier.
+   */
+  spendStaffBonus?: number;
   /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
   cellsPerStaff?: number;
   /** Optional bonus combo role (e.g. Waiter alongside Chef in Michelin Restaurant). */

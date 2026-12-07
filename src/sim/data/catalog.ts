@@ -337,9 +337,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 1800,
     preferredRole: 'waiter',
     operatingRoles: ['waiter'],
-    unstaffedMultiplier: 0.85,
+    /** Machines run full Fun with nobody on the floor; waiter is drink-spend only. */
+    unstaffedMultiplier: 1,
+    optionalCrew: true,
+    /** Slight drink-service spend bump when a Waiter covers the floor. */
+    spendStaffBonus: 1.12,
     cellsPerStaff: 10,
-    description: 'Serves 2 gamblers/cell ($95/guest). Mostly automated (85% unstaffed); a Waiter on a long floor nudges payouts — Dealers are for Blackjack.',
+    description:
+      'Serves 2 gamblers/cell ($95/guest). Machines run at full Fun with no crew — station a Waiter for drink service (+spend). Dealers are for Blackjack.',
     chaosHint: 'Unlocks Grandma on Machine #4 & upgrades into Blackjack + Theater.',
   },
   cabin: {
