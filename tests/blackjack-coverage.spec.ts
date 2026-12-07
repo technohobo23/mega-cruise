@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { ROOM_CATALOG } from '@/sim/data/catalog';
 import { GameSim } from '@/sim/GameSim';
+import { roomSpendStaffFactor } from '@/sim/staffing';
 import type { StaffMember } from '@/sim/types';
 
 /** Slots → Blackjack on 3×2 → ceil(6/4) = 2 dealers required. */
@@ -36,12 +37,14 @@ function dealer(id: string, roomId: string): StaffMember {
   };
 }
 
-test('Blackjack catalog: strict dealer coverage; ≥1 dealer required', () => {
+test('Blackjack catalog: strict dealer Fun; Waiter optional drink spend', () => {
   const def = ROOM_CATALOG.blackjack;
   expect(def.unstaffedMultiplier).toBe(0);
   expect(def.strictCoverageThroughput).toBe(true);
   expect(def.optionalCrew).toBeFalsy();
   expect(def.operatingRoles).toEqual(['dealer']);
+  expect(def.spendRoles).toEqual(['waiter']);
+  expect(def.spendStaffBonus).toBe(ROOM_CATALOG.slots.spendStaffBonus);
   expect(def.cellsPerStaff).toBe(4);
   expect(def.preferredRole).toBe('dealer');
 });
@@ -98,4 +101,39 @@ test('2 of 2 dealers → 100%; janitor alone does not open blackjack', () => {
   expect(full.coveringStaffCount).toBe(2);
   expect(full.multiplier).toBe(1);
   expect(full.status).toBe('staffed');
+  expect(roomSpendStaffFactor('blackjack', full)).toBe(1);
+});
+
+test('Waiter on Blackjack bumps spend only — Fun stays dealer coverage', () => {
+  const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
+  const id = placeBlackjack3x2(sim);
+  const waiter: StaffMember = {
+    id: 'waiter-bj',
+    name: 'Pat Waiter',
+    role: 'waiter',
+    wagePerDay: 70,
+    assignedRoomId: id,
+    assignedRoomIds: [id],
+    activeRoomId: id,
+    tipsEarned: 0,
+  };
+
+  // Waiter alone does not open tables.
+  sim.importSaveData({ ...sim.exportSaveData(), staff: [waiter] });
+  const waiterOnly = sim.computeRoomStaffingMap()[id];
+  expect(waiterOnly.multiplier).toBe(0);
+  expect(waiterOnly.status).toBe('closed');
+  expect(waiterOnly.spendCoveringStaffCount).toBeGreaterThan(0);
+
+  // Full dealers + Waiter: Fun 100%, spend bonus 1.12.
+  sim.importSaveData({
+    ...sim.exportSaveData(),
+    staff: [dealer('d1', id), dealer('d2', id), waiter],
+  });
+  const withWaiter = sim.computeRoomStaffingMap()[id];
+  expect(withWaiter.multiplier).toBe(1);
+  expect(withWaiter.coveringStaffCount).toBe(2);
+  expect(withWaiter.spendCoveringStaffCount).toBeGreaterThan(0);
+  expect(roomSpendStaffFactor('blackjack', withWaiter)).toBe(ROOM_CATALOG.blackjack.spendStaffBonus);
+  expect(withWaiter.label.toLowerCase()).toContain('drink spend');
 });

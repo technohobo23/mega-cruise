@@ -485,9 +485,12 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     operatingRoles: ['dealer'],
     unstaffedMultiplier: 0,
     strictCoverageThroughput: true,
+    /** Waiter drink service: spend bump only — Fun stays dealer coverage. */
+    spendRoles: ['waiter'],
+    spendStaffBonus: 1.12,
     cellsPerStaff: 4,
     description:
-      'Upgraded Fun (Tier 2): $165/gambler! Needs Casino Dealers (1 per 4 cells) — Fun scales with coverage (half crew → half tables; none → closed). Janitor optional for dirt, not for Fun.',
+      'Upgraded Fun (Tier 2): $165/gambler! Needs Casino Dealers (1 per 4 cells) — Fun scales with coverage (half crew → half tables; none → closed). Station a Waiter for drink spend (+12%). Janitor optional for dirt.',
     chaosHint: 'Unlocks MIT Card Counters & Dealer Romance scandals.',
   },
   medbay: {
@@ -768,10 +771,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'entertainer',
     operatingRoles: ['entertainer'],
-    comboRole: 'bartender',
+    /** Show-bar: spend bump only — Fun stays entertainer coverage. */
+    spendRoles: ['bartender'],
+    spendStaffBonus: 1.12,
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 5,
-    description: 'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! REQUIRES an Entertainer; pair with a Bartender for show-bar revenue.',
+    description:
+      'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! Needs Entertainers (1 per 5 cells) — Fun scales with coverage (none → dark). Station a Bartender for show-bar spend (+12%). Uncovered filthy theaters go non-op after ~1 voyage day. Janitor optional for dirt.',
     chaosHint: 'Unlocks Vegas Magician Heists & Broadway Diva Meltdowns.',
   },
   brig: {
@@ -1083,7 +1090,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Bars, Cocktail Bars, Pool Deck & Cabanas — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
+    perkSummary: 'Bars, Cocktail Bars, Pool Deck, Cabanas & Grand Theater show-bar — pours drinks (+spend on Theater); Theater Fun still needs Entertainers.',
   },
   entertainer: {
     label: 'Entertainer',

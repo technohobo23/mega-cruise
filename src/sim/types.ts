@@ -144,6 +144,11 @@ export interface RoomStaffingInfo {
   effectiveCapacity: number;
   requiredStaffCount: number;
   coveringStaffCount: number;
+  /**
+   * Optional spend-crew coverage (e.g. Waiter drink service on Blackjack).
+   * When set, `spendStaffBonus` keys off this instead of Fun covering.
+   */
+  spendCoveringStaffCount?: number;
   primaryRole?: StaffRole;
   label: string;
 }
@@ -351,8 +356,14 @@ export interface RoomDef {
    * Onboard spend multiplier when any covering operating-role staff is present.
    * Used by optional-crew rooms (e.g. Slot Floor waiter drink service) instead of
    * folding spend into the Fun throughput multiplier.
+   * When `spendRoles` is set, the bonus keys off those roles instead of operatingRoles.
    */
   spendStaffBonus?: number;
+  /**
+   * Roles that unlock `spendStaffBonus` without affecting Fun/serve covering
+   * (e.g. Waiter drink service on Blackjack while Dealers gate Fun).
+   */
+  spendRoles?: StaffRole[];
   /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
   cellsPerStaff?: number;
   /** Optional bonus combo role (e.g. Waiter alongside Chef in Michelin Restaurant). */

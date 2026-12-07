@@ -59,9 +59,9 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet', 'hot_dog_stand', 'pizza_stand', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  bartender: ['bar', 'cocktail_bar', 'pool', 'cabana'],
+  bartender: ['bar', 'cocktail_bar', 'pool', 'cabana', 'theater'],
   chef: ['restaurant', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots'],
+  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots', 'blackjack'],
   dealer: ['blackjack'],
   medic: ['medbay'],
   entertainer: ['show_lounge', 'theater', 'waterslide', 'flowrider'],
@@ -76,15 +76,19 @@ export function isPassengerCabin(typeId: RoomTypeId): boolean {
 /**
  * Onboard spend staffing factor. Optional-crew rooms (Slot Floor) use
  * `spendStaffBonus` when covering > 0 so Fun throughput can stay at 100% unstaffed
- * while a Waiter still nudges drink spend.
+ * while a Waiter still nudges drink spend. Blackjack uses `spendRoles` (Waiter)
+ * via `spendCoveringStaffCount` so Dealers gate Fun without auto-bumping spend.
  */
 export function roomSpendStaffFactor(
   typeId: RoomTypeId,
-  staffing: Pick<RoomStaffingInfo, 'coveringStaffCount' | 'multiplier'> | undefined
+  staffing:
+    | Pick<RoomStaffingInfo, 'coveringStaffCount' | 'multiplier' | 'spendCoveringStaffCount'>
+    | undefined
 ): number {
   const def = ROOM_CATALOG[typeId];
   if (def.spendStaffBonus != null) {
-    const covering = staffing?.coveringStaffCount ?? 0;
+    const covering =
+      staffing?.spendCoveringStaffCount ?? staffing?.coveringStaffCount ?? 0;
     return Math.min(1.45, covering > 0.01 ? def.spendStaffBonus : 1);
   }
   return Math.min(1.45, Math.max(0, staffing?.multiplier ?? 1));

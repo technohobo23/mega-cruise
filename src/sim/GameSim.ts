@@ -757,6 +757,29 @@ export class GameSim {
       const primaryRole = roles[0];
       const roleLabel = STAFF_ROLE_INFO[primaryRole].label;
 
+      // Spend-only roles (e.g. Waiter on Blackjack) do not gate Fun covering.
+      const spendRoles = def.spendRoles ?? [];
+      let spendCoveringStaffCount = 0;
+      if (spendRoles.length > 0) {
+        const spendManual = this.staff.filter(
+          (s) => isStaffAssignedToRoom(s, r.id) && spendRoles.includes(s.role)
+        ).length;
+        let spendFloating = 0;
+        for (const role of spendRoles) {
+          const freeCount = unassignedByRole.get(role) ?? 0;
+          // Share floating spend-crew across rooms that list this spend role.
+          let spendDemandCells = 0;
+          for (const other of this.rooms) {
+            const otherSpend = ROOM_CATALOG[other.typeId].spendRoles;
+            if (otherSpend?.includes(role)) spendDemandCells += other.cells.length;
+          }
+          if (freeCount > 0 && spendDemandCells > 0) {
+            spendFloating += freeCount * (r.cells.length / spendDemandCells) * autoEfficiency;
+          }
+        }
+        spendCoveringStaffCount = spendManual + spendFloating;
+      }
+
       let multiplier = 0;
       if (r.broken) {
         multiplier = 0;
@@ -811,6 +834,13 @@ export class GameSim {
           status = 'boosted';
           label = `${roleLabel} on floor · drink spend up`;
         }
+      } else if (spendRoles.length > 0 && !r.broken && multiplier > 0) {
+        const spendLabel = STAFF_ROLE_INFO[spendRoles[0]].label;
+        if (spendCoveringStaffCount > 0.01) {
+          label = `${label} · ${spendLabel} drink spend up`;
+        } else {
+          label = `${label} · ${spendLabel} optional for drink spend`;
+        }
       }
 
       result[r.id] = {
@@ -821,6 +851,9 @@ export class GameSim {
         effectiveCapacity: Math.round(rawCap * multiplier),
         requiredStaffCount,
         coveringStaffCount: Math.round(coveringStaffCount * 10) / 10,
+        ...(spendRoles.length > 0
+          ? { spendCoveringStaffCount: Math.round(spendCoveringStaffCount * 10) / 10 }
+          : {}),
         primaryRole,
         label,
       };
@@ -3198,12 +3231,17 @@ export class GameSim {
         room.cleanliness <= 4 &&
         uncovered &&
         !hasManualStaff &&
-        (room.typeId === 'toilet' || room.typeId === 'buffet')
+        (room.typeId === 'toilet' || room.typeId === 'buffet' || room.typeId === 'theater')
       ) {
         if (!room.broken) {
           room.broken = true;
           this.voyageClogsCount += 1;
-          this.pushLog(`Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`, 'warn');
+          this.pushLog(
+            room.typeId === 'theater'
+              ? `Room ${room.code} (${def.name}) went dark — filthy & uncovered after a full day! Needs a Janitor!`
+              : `Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`,
+            'warn'
+          );
         }
       }
     }
