@@ -934,7 +934,7 @@ export class ShipRenderer {
   redrawWalls(deck: DeckManager): void {
     this.bindDeckQueries(deck);
     this.prepareHullView(deck);
-    this.activeGlazing = deck.getWallSegments().filter((segment) => isSlantedWall(segment.style));
+    this.activeGlazing = this.glazingInFrame(deck.getWallSegments(), deck.getActiveDeck());
     if (this.wallsSignature !== this.structureSignature) {
       this.assets.clear(this.walls); this.wallsSignature = this.structureSignature;
     }
@@ -953,17 +953,18 @@ export class ShipRenderer {
       facade.userData.deck = z;
       facade.position.x = deckEdgeRemainder(z, this.vesselClassId);
       level.add(facade);
-      const exterior = (segment: EdgeCell) => segment.edge === 0 && segment.y === 0
-        || segment.edge === 1 && segment.x === deck.getWidth(z) - 1
-        || segment.edge === 2 && segment.y === deck.getHeight() - 1
-        || segment.edge === 3 && segment.x === 0;
+      const exterior = (segment: EdgeCell) => this.isExteriorWall(segment, z);
       const straight = segments.filter(segment => {
         const corner = deckCorner(deck.getWidth(z), deck.getHeight(), segment.x, segment.y);
         return !corner || !isCornerExteriorEdge(corner, segment.edge);
       });
-      this.wallRun(level, straight.filter(segment => !exterior(segment)));
-      this.wallRun(facade, straight.filter(exterior));
-      for (const segment of deck.getDoorSegments(z)) this.wall(exterior(segment) ? facade : level, segment, true, false, undefined, undefined, segments);
+      // Both batches must see every pane, expressed in their own parent frame.
+      const glazing = this.glazingInFrame(segments, z);
+      const facadeGlazing = this.glazingInFrame(segments, z, facade.position.x);
+      this.wallRun(level, straight.filter(segment => !exterior(segment)), false, false, undefined, glazing);
+      this.wallRun(facade, straight.filter(exterior), false, false, undefined, facadeGlazing);
+      for (const segment of deck.getDoorSegments(z)) this.wall(exterior(segment) ? facade : level, segment,
+        true, false, undefined, undefined, exterior(segment) ? facadeGlazing : glazing);
       for (const corner of deckCorners(deck.getWidth(z), deck.getHeight())) {
         if (deck.isWalkableCell(corner.x, corner.y, z)) buildCornerPiece(facade, this.assets, this.panels, corner, cornerStyles(deck, corner, z));
       }
@@ -972,9 +973,25 @@ export class ShipRenderer {
     this.showDecks(this.walls, deck.getActiveDeck());
   }
 
-  private wallRun(parent: THREE.Group, segments: EdgeCell[], door = false, ghost = false, color = 0x70d5c5): void {
+  private isExteriorWall(segment: EdgeCell, z: number): boolean {
+    return Boolean(this.boundDeck && (segment.edge === 0 && segment.y === 0
+      || segment.edge === 1 && segment.x === this.boundDeck.getWidth(z) - 1
+      || segment.edge === 2 && segment.y === this.boundDeck.getHeight() - 1
+      || segment.edge === 3 && segment.x === 0));
+  }
+
+  /** Glass placement follows the facade; partitions stay on the construction grid. */
+  private glazingInFrame(segments: EdgeCell[], z: number, offsetX = 0): EdgeCell[] {
+    const remainder = deckEdgeRemainder(z, this.vesselClassId);
+    return segments.filter(segment => isSlantedWall(segment.style)).map(segment => ({ ...segment,
+      x: segment.x + (this.isExteriorWall(segment, z) ? remainder : 0) - offsetX,
+    }));
+  }
+
+  private wallRun(parent: THREE.Group, segments: EdgeCell[], door = false, ghost = false, color = 0x70d5c5,
+    glazing: EdgeCell[] = segments): void {
     const keys = new Set(segments.filter((s) => isSlantedWall(s.style)).map((s) => `${s.x},${s.y},${s.edge}`));
-    const glazing = ghost ? [...this.activeGlazing, ...segments] : segments;
+    if (ghost) glazing = [...this.activeGlazing, ...this.glazingInFrame(segments, this.activeDeck)];
     for (const segment of segments) {
       const ends = slantedPanelEnds(segment, keys);
       const join = this.boundDeck ? cornerPanelJoin(this.boundDeck, segment, Number(parent.userData.deck ?? this.activeDeck), ends)
@@ -990,11 +1007,7 @@ export class ShipRenderer {
     group.position.set(x, 0, z);
     if (ghost && this.boundDeck) {
       const deck = Number(parent.userData.deck ?? this.activeDeck);
-      const exterior = segment.edge === 0 && segment.y === 0
-        || segment.edge === 1 && segment.x === this.boundDeck.getWidth(deck) - 1
-        || segment.edge === 2 && segment.y === this.boundDeck.getHeight() - 1
-        || segment.edge === 3 && segment.x === 0;
-      if (exterior) group.position.x += deckEdgeRemainder(deck, this.vesselClassId);
+      if (this.isExteriorWall(segment, deck)) group.position.x += deckEdgeRemainder(deck, this.vesselClassId);
     }
     group.rotation.y = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][segment.edge];
     parent.add(group);
@@ -1004,7 +1017,8 @@ export class ShipRenderer {
       a.box(group, 0, 0.77, 0, 1.02, 0.12, 0.11, 0xd3b87b);
       a.box(group, 0, 0.02, 0, 0.58, 0.035, 0.12, 0x66a699);
     } else this.panels.build(group, segment.style ?? 'solid', ends);
-    trimWallMeshes(group, [...slantedWallCuts(segment, glazing), ...joinCuts]);
+    const placedSegment = { ...segment, x: segment.x + group.position.x - x };
+    trimWallMeshes(group, [...slantedWallCuts(placedSegment, glazing), ...joinCuts]);
     if (ghost) group.traverse((object) => {
       if (object instanceof THREE.Mesh) object.material = this.transparent(ghostColor, 0.52);
     });

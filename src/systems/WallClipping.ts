@@ -18,8 +18,9 @@ export function slantedWallCuts(wall: WallSegment, glazing: readonly WallSegment
     const offset = center.clone().sub(origin);
     const depth = normal.dot(offset);
     const across = normal.z * offset.x - normal.x * offset.z;
-    // Only the partition in the glass's own row meets its sloping footprint.
-    if (depth < -0.51 || depth > 0.01 || Math.abs(across) > 0.51) continue;
+    // Include the rake as well as half a partition's length: an offset facade
+    // can meet the top of a wall whose center is a full tile behind its sill.
+    if (depth < -0.53 - WINDOW_RAKE || depth > 0.01 || Math.abs(across) > 0.51) continue;
     const slope = WINDOW_RAKE / (WINDOW_TOP_Y - WINDOW_BASE_Y);
     const plane = new THREE.Plane(new THREE.Vector3(normal.x, slope, normal.z),
       -normal.dot(origin) - slope * WINDOW_BASE_Y).normalize();
