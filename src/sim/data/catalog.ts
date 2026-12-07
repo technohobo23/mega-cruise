@@ -928,15 +928,11 @@ export function isRoomTooSmall(typeId: RoomTypeId, cellCount: number): boolean {
   return typeId !== 'hallway' && cellCount < def.minCells;
 }
 
-/** Housekeeping weight budget per hire (~12). Tunable cabin costs below. */
+/**
+ * Housekeeping coverage budget in floor cells (cabin footprints).
+ * One hire covers e.g. twelve 1×1 Singles or one 3×4 cabin.
+ */
 export const HOUSEKEEPING_BUDGET = 12;
-
-/** Weight a housekeeper spends to cover one passenger cabin. */
-export const HOUSEKEEPING_CABIN_WEIGHT: Partial<Record<RoomTypeId, number>> = {
-  bunk: 1,
-  cabin: 2,
-  deluxe_cabin: 3,
-};
 
 /**
  * Janitor coverage budget in floor cells (not room-type weight).
@@ -992,7 +988,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 350,
     wagePerDay: 140,
     requiredTier: 1,
-    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} weight (Single ${HOUSEKEEPING_CABIN_WEIGHT.bunk}, Double ${HOUSEKEEPING_CABIN_WEIGHT.cabin}, Deluxe ${HOUSEKEEPING_CABIN_WEIGHT.deluxe_cabin}). Under-covered cabins get dirty!`,
+    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} cells by cabin size. Under-covered cabins get dirty!`,
   },
   short_order_cook: {
     label: 'Short Order Cook',

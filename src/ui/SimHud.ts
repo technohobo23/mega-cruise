@@ -18,7 +18,7 @@ import {
   getCabinSizeFit,
   getEligibleRoomsForRole,
   housekeepingBudgetRemaining,
-  housekeepingWeightForRoom,
+  housekeepingCellCostForRoom,
   isStaffAssignedToRoom,
   janitorBudgetRemaining,
   janitorCellCostForRoom,
@@ -1309,10 +1309,12 @@ export class SimHud {
               ${eligibleStaff
                 .map((s) => {
                   const on = isStaffAssignedToRoom(s, room.id);
-                  const weight =
-                    s.role === 'housekeeping' ? housekeepingWeightForRoom(room.typeId) : 0;
                   const cellCost =
-                    s.role === 'janitor' ? janitorCellCostForRoom(room) : 0;
+                    s.role === 'housekeeping'
+                      ? housekeepingCellCostForRoom(room)
+                      : s.role === 'janitor'
+                        ? janitorCellCostForRoom(room)
+                        : 0;
                   const remaining =
                     s.role === 'housekeeping'
                       ? housekeepingBudgetRemaining(s, snap.rooms)
@@ -1320,11 +1322,12 @@ export class SimHud {
                         ? janitorBudgetRemaining(s, snap.rooms)
                         : 0;
                   const dim =
-                    (s.role === 'housekeeping' && !on && weight > remaining) ||
-                    (s.role === 'janitor' && !on && cellCost > remaining);
+                    (s.role === 'housekeeping' || s.role === 'janitor') &&
+                    !on &&
+                    cellCost > remaining;
                   const budgetTag =
                     s.role === 'housekeeping'
-                      ? ` · ${remaining}/${HOUSEKEEPING_BUDGET}`
+                      ? ` · ${remaining}/${HOUSEKEEPING_BUDGET} cells`
                       : s.role === 'janitor'
                         ? ` · ${remaining}/${JANITOR_CELL_BUDGET} cells`
                         : '';
@@ -1996,7 +1999,7 @@ export class SimHud {
                           : 0;
                     const budgetHint =
                       m.role === 'housekeeping'
-                        ? ` · Budget left: ${remaining}/${HOUSEKEEPING_BUDGET}`
+                        ? ` · Cells left: ${remaining}/${HOUSEKEEPING_BUDGET}`
                         : m.role === 'janitor'
                           ? ` · Cells left: ${remaining}/${JANITOR_CELL_BUDGET}`
                           : '';
@@ -2011,17 +2014,20 @@ export class SimHud {
                             ${eligible
                               .map((r) => {
                                 const on = isStaffAssignedToRoom(m, r.id);
-                                const w = housekeepingWeightForRoom(r.typeId);
-                                const cells = janitorCellCostForRoom(r);
-                                const dim =
-                                  (m.role === 'housekeeping' && !on && w > remaining) ||
-                                  (m.role === 'janitor' && !on && cells > remaining);
-                                const costTag =
+                                const cells =
                                   m.role === 'housekeeping'
-                                    ? ` · ${w}`
+                                    ? housekeepingCellCostForRoom(r)
                                     : m.role === 'janitor'
-                                      ? ` · ${cells}c`
-                                      : '';
+                                      ? janitorCellCostForRoom(r)
+                                      : 0;
+                                const dim =
+                                  (m.role === 'housekeeping' || m.role === 'janitor') &&
+                                  !on &&
+                                  cells > remaining;
+                                const costTag =
+                                  m.role === 'housekeeping' || m.role === 'janitor'
+                                    ? ` · ${cells}c`
+                                    : '';
                                 return `<button type="button" class="assign-chip ${on ? 'selected' : ''} ${dim ? 'dimmed' : ''}" data-assign-room="${m.id}" data-room="${r.id}" ${dim ? 'disabled' : ''}>
                                   ${on ? '★ ' : ''}${r.code} ${ROOM_CATALOG[r.typeId].shortLabel}${costTag}
                                 </button>`;
@@ -2069,7 +2075,7 @@ export class SimHud {
         <div class="drawer-header">
           <div>
             <h3>Crew & Smart Manager (${snap.staff.length} / ${snap.staffCapacity} Crew Cabin Bunks)</h3>
-            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per cell) in 🛏 Cabins to hire more.' : 'Tap a crew member to open their stationing options (+30%); housekeeping multi-selects cabins until weight is spent.'}</p>
+            <p class="drawer-sub">${snap.staff.length >= snap.staffCapacity ? 'Crew quarters full! Zone or enlarge a Crew Cabin (1 bunk per cell) in 🛏 Cabins to hire more.' : 'Tap a crew member to open their stationing options (+30%); housekeeping multi-selects cabins until the cell budget is spent.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
