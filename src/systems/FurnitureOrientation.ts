@@ -1,5 +1,6 @@
 import { PlacementRotation, RoomTypeId } from '@/sim/types';
 import { isCabinType } from '@/systems/CabinMaterials';
+import { showLoungeStage, showStageOccupies } from '@/systems/ShowLoungeLayout';
 
 /** Matches DeckManager / wall edge indexing: 0=-Y, 1=+X, 2=+Y, 3=-X. */
 export type WallEdge = 0 | 1 | 2 | 3;
@@ -107,8 +108,10 @@ export interface PropPlacement {
   variant: PropVariant;
   rotation: PlacementRotation;
   doorEdges: WallEdge[];
-  /** Passenger-cabin annex index (1 = vanity, 2 = lounge). */
+  /** Cabin annex index (1 = vanity, 2 = lounge), including crew cabin furnishings. */
   moduleIndex?: 0 | 1 | 2;
+  /** Continuous room-wide stage; its selection anchor remains a real room cell. */
+  stage?: { position: { x: number; y: number }; width: number; depth: number };
 }
 
 /** FNV-ish hash shared with people appearance — stable across sessions. */
@@ -408,6 +411,62 @@ function planDualWallSpan(
   return [...first.placements, ...second.placements];
 }
 
+/** Bathroom fixtures keep their tiles when a doorway is added to a multi-cell room. */
+function planToilet(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
+): PropPlacement[] {
+  // Allocate stalls and sinks from the room footprint so adding a door cannot
+  // erase or replace fixtures. Built walls affect facing only; door tiles keep
+  // their fixtures with the open front aimed at the entrance.
+  const doors = new Map(roomCells.map((cell, index) => [takenKey(cell), [...doorEdgesFor(cell, index)]]));
+  return planDualWallSpan('toilet', 'toilet_stall', 'sink', roomCells, () => [], seedKey)
+    .map(slot => {
+      const doorEdges = doors.get(takenKey(slot.cell))!;
+      const walls = solidWallsFor({ ...slot, doorEdges }, roomCells, hasBuiltWall);
+      const rotation = walls.length && !walls.includes(slot.rotation)
+        ? pickStable(walls, furnitureSeedKey(seedKey, slot.cell)) : slot.rotation;
+      return { ...slot, doorEdges,
+        rotation: doorEdges.length ? oppositeEdge(doorEdges[0]) : rotation };
+    });
+}
+
+/** Keep the designed crew desk and lounge in the seeded wall-span layout. */
+function planCrewCabin(
+  roomCells: readonly { x: number; y: number }[],
+  doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
+  seedKey: string,
+  hasBuiltWall?: BuiltWallQuery
+): PropPlacement[] {
+  const placements = planDualWallSpan('staff_cabin', 'crew_bunk', 'locker', roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  const entries = indexRoom(roomCells, doorEdgesFor);
+  for (const moduleIndex of [1, 2] as const) {
+    const taken = new Set(placements.map(slot => takenKey(slot.cell)));
+    const vacant = entries.filter(entry => isDoorClear(entry, roomCells.length === 1) &&
+      !taken.has(takenKey(entry.cell)) && solidWallsFor(entry, roomCells).length > 0);
+    if (vacant.length > 0) {
+      const entry = pickStable(vacant, `${seedKey}:crew-annex:${moduleIndex}`);
+      const built = solidWallsFor(entry, roomCells, hasBuiltWall);
+      const walls = built.length > 0 ? built : solidWallsFor(entry, roomCells);
+      placements.push({ ...entry, variant: 'default', moduleIndex,
+        rotation: rotationToWall('staff_cabin', pickStable(walls, `${seedKey}:crew-annex-wall:${moduleIndex}`)) });
+      continue;
+    }
+    // Small rooms need a desk and lounge instead of filling every tile with
+    // repeated beds and lockers. Always retain a bunk with its integrated locker.
+    const bunks = placements.filter(slot => slot.variant === 'crew_bunk');
+    const lockers = placements.filter(slot => slot.variant === 'locker');
+    const candidates = bunks.length > lockers.length && bunks.length > 1 ? bunks
+      : lockers.length > 0 ? lockers : bunks.length > 1 ? bunks : [];
+    if (candidates.length === 0) continue;
+    const slot = pickStable(candidates, `${seedKey}:crew-annex:${moduleIndex}`);
+    placements[placements.indexOf(slot)] = { ...slot, variant: 'default', moduleIndex };
+  }
+  return placements;
+}
+
 /**
  * Yaw so local −Z points from `from` toward `to` (cell space; y → world Z).
  * Chair fronts and directed backs both use local −Z.
@@ -425,35 +484,28 @@ export function rotationFacingToward(
 }
 
 /**
- * Show lounge: stage spans a real wall; seats fill every other door-clear cell
- * facing toward the stage (not the open side).
+ * One centered stage grows with the footprint. Seating follows the complete layout.
  */
 function planShowLounge(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
-  seedKey: string,
-  hasBuiltWall?: BuiltWallQuery
+  hasBuiltWall?: BuiltWallQuery,
+  roomRotation: PlacementRotation = 0
 ): PropPlacement[] {
-  const taken = new Set<string>();
-  const stage = planWallSpan(
-    'show_lounge', 'show_stage', roomCells, doorEdgesFor, `${seedKey}:stage`, new Set(), taken, hasBuiltWall
-  );
-  const stageWall = stage.wall ?? 0;
-  const stageTarget = stage.placements.length > 0
-    ? {
-        x: stage.placements.reduce((s, p) => s + p.cell.x, 0) / stage.placements.length,
-        y: stage.placements.reduce((s, p) => s + p.cell.y, 0) / stage.placements.length,
-      }
-    : null;
+  const entries = indexRoom(roomCells, doorEdgesFor);
+  const doors = new Map(entries.map(entry => [takenKey(entry.cell), entry.doorEdges]));
+  const stage = showLoungeStage(roomCells, roomRotation, cell => doors.get(takenKey(cell)) ?? [], hasBuiltWall);
   const isSingle = roomCells.length === 1;
-  const placements = [...stage.placements];
-  for (const entry of indexRoom(roomCells, doorEdgesFor)) {
+  const placements: PropPlacement[] = stage ? [{
+    cell: stage.cell, cellIndex: roomCells.findIndex(c => c.x === stage.cell.x && c.y === stage.cell.y),
+    variant: 'show_stage', rotation: stage.rotation, doorEdges: doors.get(takenKey(stage.cell)) ?? [],
+    stage: { position: stage.position, width: stage.width, depth: stage.depth },
+  }] : [];
+  for (const entry of entries) {
     if (!isDoorClear(entry, isSingle)) continue;
-    if (taken.has(takenKey(entry.cell))) continue;
+    if (stage && showStageOccupies(stage, entry.cell)) continue;
     // Chair mesh faces local −Z (same as directed backs). Aim −Z at the stage.
-    const rotation = stageTarget
-      ? rotationFacingToward(entry.cell, stageTarget, stageWall)
-      : stageWall as PlacementRotation;
+    const rotation = stage ? rotationFacingToward(entry.cell, stage.position, stage.rotation) : roomRotation;
     placements.push({
       cell: entry.cell,
       cellIndex: entry.cellIndex,
@@ -696,7 +748,8 @@ export function planRoomProps(
   roomCells: readonly { x: number; y: number }[],
   doorEdgesFor: (cell: { x: number; y: number }, cellIndex: number) => readonly WallEdge[],
   seedKey: string,
-  hasBuiltWall?: BuiltWallQuery
+  hasBuiltWall?: BuiltWallQuery,
+  roomRotation: PlacementRotation = 0
 ): PropPlacement[] {
   if (furnitureKind(typeId) === 'none') return [];
 
@@ -723,12 +776,12 @@ export function planRoomProps(
   }
 
   if (typeId === 'staff_cabin') {
-    return planDualWallSpan('staff_cabin', 'crew_bunk', 'locker', roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+    return planCrewCabin(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
   if (typeId === 'toilet') {
-    return planDualWallSpan('toilet', 'toilet_stall', 'sink', roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+    return planToilet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   }
-  if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
+  if (typeId === 'show_lounge') return planShowLounge(roomCells, doorEdgesFor, hasBuiltWall, roomRotation);
   if (typeId === 'snack') return planSnack(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'buffet') return planBuffet(roomCells, doorEdgesFor, seedKey, hasBuiltWall);
   if (typeId === 'slots') return planSlots(roomCells, doorEdgesFor, seedKey, hasBuiltWall);

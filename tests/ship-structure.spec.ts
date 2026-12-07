@@ -8,7 +8,8 @@ import { slantedPanelEnds, WallPanels, WINDOW_BASE_Y, WINDOW_RAKE, WINDOW_TOP_Y 
 import { slantedWallCuts, trimWallMeshes } from '@/systems/WallClipping';
 import { bowLength, cabinWallOutline, HULL_BILGE_Y, HULL_KEEL_Y, HULL_WATERLINE_Y, shipOutline, underwaterHullGeometry } from '@/systems/ShipHull';
 import { BOARDING_WIDTH, buildBoardingRamp, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
-import { glazingRailGaps, visibleRailSegments } from '@/systems/ShipRails';
+import { wallRailGaps, visibleRailSegments } from '@/systems/ShipRails';
+import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { createDrydockLayout } from '@/systems/DrydockLayout';
 import { CameraController } from '@/systems/CameraController';
@@ -445,16 +446,16 @@ test('every upper deck plate sits at the existing low wall height without raisin
   } finally { panels.dispose(); assets.dispose(); }
 });
 
-test('glass removes only its adjacent rail span in every direction; solid walls leave rails intact', () => {
-  for (const style of ['solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
+test('every wall style replaces only its adjacent rail span in every direction', () => {
+  for (const style of [undefined, 'solid', 'window_wall', 'untinted_window_wall', 'glass', 'slanted_glass', 'tinted_glass', 'slanted_tinted_glass'] as const) {
     for (const edge of [0, 1, 2, 3] as const) {
       const wall = { x: 3, y: 3, edge, style }, horizontal = edge % 2 === 0;
       const offset = edge === 0 || edge === 3 ? -0.72 : 0.72;
       const from = horizontal ? new THREE.Vector2(1, 3 + offset) : new THREE.Vector2(3 + offset, 1);
       const to = horizontal ? new THREE.Vector2(5, 3 + offset) : new THREE.Vector2(3 + offset, 5);
-      const segments = visibleRailSegments(from, to, glazingRailGaps([wall]));
-      expect(segments).toHaveLength(style === 'solid' ? 1 : 2);
-      if (style !== 'solid' && !style.startsWith('slanted')) {
+      const segments = visibleRailSegments(from, to, wallRailGaps([wall]));
+      expect(segments).toHaveLength(2);
+      if (!style?.startsWith('slanted')) {
         expect(horizontal ? segments[0][1].x : segments[0][1].y).toBeCloseTo(2.5);
         expect(horizontal ? segments[1][0].x : segments[1][0].y).toBeCloseTo(3.5);
       }
@@ -504,7 +505,7 @@ test('rounded upper front corners retain every usable front corner tile', () => 
 
 test('slanted window end pieces replace the side rail along their full inward return', () => {
   for (const style of ['slanted_glass', 'slanted_tinted_glass'] as const) {
-    const gaps = glazingRailGaps(Array.from({ length: 6 }, (_, y) => ({ x: 9, y, edge: 1 as const, style })));
+    const gaps = wallRailGaps(Array.from({ length: 6 }, (_, y) => ({ x: 9, y, edge: 1 as const, style })));
     for (const z of [-0.72, 5.72]) {
       const segments = visibleRailSegments(new THREE.Vector2(7, z), new THREE.Vector2(9.5, z), gaps);
       expect(segments).toHaveLength(1);
@@ -558,7 +559,7 @@ test('boarding ramps meet the quay and deck at full tile width with continuous h
       }
       for (const dx of [-0.5, 0.5]) {
         const hit = new THREE.Raycaster(new THREE.Vector3(5 + dx, 3, SHIP_RAIL_Z), new THREE.Vector3(0, -1, 0)).intersectObject(ramp)[0];
-        expect(hit.point.y).toBeCloseTo(deckElevation(0) + 0.38, 1);
+        expect(hit.point.y).toBeCloseTo(deckElevation(0) + RAIL_HEIGHT, 1);
       }
       assets.clear(ramp);
     }

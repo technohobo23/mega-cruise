@@ -43,7 +43,7 @@ import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { soundFx } from '@/systems/SoundFx';
 import { hudIconMarkup, HudIconName } from '@/ui/hudIcons';
 
-export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'build' | 'demolish' | 'copy';
+export type HudToolMode = 'select' | 'wall' | 'door' | 'stairs' | 'balcony' | 'build' | 'demolish' | 'copy';
 type TopMenuId = 'shipyard' | 'finance' | 'crew' | 'voyage' | 'flags' | 'milestones' | 'settings';
 const FLEET_ICONS: Record<VesselClassId, HudIconName> = {
   coastal_bucket: 'boat-starter', party_ferry: 'boat-party', resort_liner: 'boat-liner', mega_leviathan: 'boat-mega',
@@ -61,6 +61,8 @@ type BottomMenuId =
   | 'unlocks'
   | 'achievements'
   | 'log';
+
+const BUILD_MENUS = new Set<BottomMenuId>(['walls', 'stairs', 'cabins', 'food', 'fun', 'ops']);
 
 const STAIR_OPTIONS: {
   id: StairMode;
@@ -133,7 +135,8 @@ const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; su
 };
 
 export interface HudBridge {
-  getDeckInfo: () => { activeDeck: number; deckCount: number; width: number; height: number };
+  getDeckInfo: () => { activeDeck: number; deckCount: number; width: number; height: number; layoutRevision?: number };
+  isBuildableCell?: (x: number, y: number, z: number) => boolean;
   onDeckUp: () => void;
   onDeckDown: () => void;
   onSelectDeck: (z: number) => void;
@@ -238,6 +241,7 @@ export class SimHud {
   }
 
   private toggleBottomMenu(menu: BottomMenuId): void {
+    if (BUILD_MENUS.has(menu) && this.sim.getSnapshot().phase !== 'drydock') return;
     this.openTopMenu = null;
     this.openBottomMenu = this.openBottomMenu === menu ? null : menu;
     this.lastDrawerSig = '';
@@ -399,6 +403,13 @@ export class SimHud {
 
   private render(snap: SimSnapshot): void {
     this.lastSnap = snap;
+    if (snap.phase !== 'drydock') {
+      if (this.openBottomMenu && BUILD_MENUS.has(this.openBottomMenu)) this.openBottomMenu = null;
+      if (this.toolMode !== 'select') {
+        this.toolMode = 'select';
+        this.bridge.onSelectTool('select');
+      }
+    }
     this.renderTopBar(snap);
     this.renderBottomDockChrome(snap);
     this.renderLiveTicker(snap);
@@ -631,6 +642,9 @@ export class SimHud {
   }
 
   private renderBottomDockChrome(snap: SimSnapshot): void {
+    const dock = document.getElementById('bottom-dock');
+    if (dock) dock.style.display = snap.phase === 'drydock' ? '' : 'none';
+
     const deck = this.bridge.getDeckInfo();
     this.setTextCached('dock-deck-num', `Deck ${deck.activeDeck + 1}/${deck.deckCount}`);
     this.setTextCached('dock-deck-size', `${deck.width}×${deck.height}`);
@@ -640,7 +654,7 @@ export class SimHud {
     document.getElementById('dock-tool-door')?.classList.toggle('active', this.toolMode === 'door');
     document
       .getElementById('dock-tool-stairs')
-      ?.classList.toggle('active', this.toolMode === 'stairs' || this.openBottomMenu === 'stairs');
+      ?.classList.toggle('active', this.toolMode === 'stairs' || this.toolMode === 'balcony' || this.openBottomMenu === 'stairs');
     document
       .getElementById('dock-tool-hallway')
       ?.classList.toggle('active', this.toolMode === 'build' && this.selectedBuildRoom === 'hallway');
@@ -710,7 +724,7 @@ export class SimHud {
           'active-tool-text',
           def.fixedFootprint
             ? `Place ${def.name} ($${minimumCost} · ${rule}) — click to place · R: rotate footprint · Esc to finish`
-            : `Zoning: ${def.name} (${minimumCost > 0 ? `$${minimumCost} · ` : ''}${rule}) — ${def.minFootprint ? 'drag rectangle' : 'click or drag rectangle'} · R: rotate footprint while dragging · drag from inside a zone to extend it · Esc to finish`
+            : `Zoning: ${def.name} (${minimumCost > 0 ? `$${minimumCost} · ` : ''}${rule}) — ${def.minFootprint ? 'drag rectangle' : 'click or drag rectangle'} · R: rotate furniture / dragged footprint · drag from inside a zone to extend it · Esc to finish`
         );
       } else if (this.toolMode === 'copy') {
         pill.className = 'active-tool-pill visible';
@@ -733,11 +747,14 @@ export class SimHud {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
           'active-tool-text',
-          `Stairs: ${opt.name} — click a cell to place · red ghost = room blocking · Clear removes stairs · Esc to finish`
+          `Stairs: ${opt.name} — click a cell to place · R to rotate · red ghost = room blocking · Clear removes stairs · Esc to finish`
         );
+      } else if (this.toolMode === 'balcony') {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached('active-tool-text', 'Balcony — click or drag to remove decking · Shift-drag to restore · rooms, stairs and Gangway protected · Esc to finish');
       } else if (this.toolMode === 'demolish') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-text', 'Clear Tool — drag to clear walls, doors, stairs, and whole rooms · Esc to finish');
+        this.setTextCached('active-tool-text', 'Clear Tool — drag to clear walls, doors, stairs, balconies and whole rooms · restores balcony decking · Esc to finish');
       } else {
         pill.className = 'active-tool-pill';
       }
@@ -1033,7 +1050,7 @@ export class SimHud {
       btn.setAttribute('aria-pressed', String(btn.dataset.overlay === mode));
     });
 
-    const sig = `${snap.activeShipId}|${snap.phase}|${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|` +
+    const sig = `${snap.activeShipId}|${snap.phase}|${mode}|${deck.activeDeck}/${deck.deckCount}|${deck.width}x${deck.height}|w${walls.length}|${deck.layoutRevision}|` +
       roomsOnDeck.map((r) => `${r.id}:${r.typeId}:${r.cells.length}:${r.broken ? 1 : 0}:${Math.round(r.cleanliness / 10)}`).join(',') +
       `|s${snap.staff.length}|d${snap.hallwayReport.disconnectedRoomIds.join(',')}|st${snap.hallwayReport.stairCells.map((c) => `${c.x},${c.y},${c.z}`).join(';')}`;
     if (sig === this.lastMinimapSig) return;
@@ -1056,6 +1073,7 @@ export class SimHud {
     for (let y = 0; y < deck.height; y++) {
       for (let x = 0; x < deck.width; x++) {
         if (!isVesselDeckCell(snap.vesselClassId, deck.width, deck.height, deck.deckCount, x, y, deck.activeDeck)) continue;
+        if (this.bridge.isBuildableCell?.(x, y, deck.activeDeck) === false) continue;
         const room = roomAtCell.get(`${x},${y}`);
         const idx = y * deck.width + x;
         let fill = '#001724';
@@ -1191,7 +1209,7 @@ export class SimHud {
     const stInfo = room ? snap.roomStaffing[room.id] : undefined;
     const envInfo = room ? snap.roomEnv[room.id] : undefined;
     const sig = room
-      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.rotation ?? 0}:${sel?.x},${sel?.y}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -1323,11 +1341,12 @@ export class SimHud {
         <strong>Room ${room.code} — ${def.name}</strong>
       </div>
       <div class="card-meta">${capDesc}</div>
-      ${snap.phase === 'drydock' && def.fixedFootprint
-        ? `<div class="card-sub">R: rotate footprint · ${(room.rotation ?? 0) * 90}°</div>`
-        : snap.phase === 'drydock'
-          ? `<div class="card-sub">Props face walls automatically</div>`
-          : ''}
+      ${snap.phase === 'drydock'
+        ? `<div class="card-sub">${def.fixedFootprint
+          ? `R: rotate footprint · ${(room.rotation ?? 0) * 90}°`
+          : room.typeId === 'show_lounge' ? 'R: rotate stage and seating together · stage stays centered'
+          : 'R: rotate hovered or selected furniture · Shift+R: rotate all room furniture'}</div>`
+        : ''}
       ${envChipsHtml}
       ${staffingBadgeHtml}
       ${sizeFitHtml}
@@ -1446,7 +1465,7 @@ export class SimHud {
           <div class="row space-between"><span>Ship sound effects</span><button type="button" data-toggle-sound aria-pressed="${!soundFx.isMuted()}">${soundFx.isMuted() ? 'Off' : 'On'}</button></div>
           <div class="row space-between"><span>Show all deck ceilings</span><button type="button" data-toggle-ceilings aria-pressed="${allCeilings}" title="Default: ceilings only on lower decks to hide rake gaps. On: also roof enclosed rooms on the viewed deck.">${allCeilings ? 'On' : 'Off'}</button></div>
         </div>
-        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate footprints / parks in drydock (props face walls automatically)<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
+        <p class="hint">Right-drag to pan · Alt/middle-drag to orbit · Scroll to zoom<br />V: reset view · R: rotate hovered or selected furniture, footprints or stairs in drydock<br />Shift+R: rotate all furniture in the hovered or selected room<br />Q / E: switch decks · Esc: select<br />Space: pause · 1 / 2: sailing speed</p>`;
     }
     if (menu === 'crew' || menu === 'voyage') {
       return this.renderBottomMenuHtml(snap, menu);
@@ -1730,14 +1749,21 @@ export class SimHud {
       return `
         <div class="drawer-header">
           <div>
-            <h3>Stairs &amp; Deck Links</h3>
+            <h3>Stairs, Balconies &amp; Deck Links</h3>
             <p class="drawer-sub">${inDrydock
               ? 'Pick a stair type, then click a deck cell. Stairs must link every deck to the Gangway for Set Sail — the boarding cell is not a stair shaft.'
               : 'Return to Drydock to place or remodel stairs.'}</p>
           </div>
           <button type="button" class="drawer-close" data-close-drawer>✕</button>
         </div>
-        <div class="submenu-grid">${cards}</div>`;
+        <div class="submenu-grid">${cards}
+          <button type="button" class="card clickable ${this.toolMode === 'balcony' ? 'selected' : ''} ${!inDrydock ? 'dim' : ''}"
+            data-build-balcony ${!inDrydock ? 'disabled' : ''}>
+            <div class="card-head"><span class="swatch" style="background:#73c9cd"></span><strong>Balcony</strong><span class="price">FREE</span></div>
+            <div class="card-meta">Remove decking</div>
+            <div class="card-sub">Click or drag to cut an opening in this deck. Use Clear or Shift-drag to restore decking. Clear rooms first; stairs and the Gangway stay protected.</div>
+          </button>
+        </div>`;
     }
 
     if (menu === 'cabins' || menu === 'food' || menu === 'fun' || menu === 'ops') {
@@ -2254,6 +2280,15 @@ export class SimHud {
         this.selectedStairMode = mode;
         this.openBottomMenu = null;
         this.bridge.onSelectTool('stairs', undefined, mode);
+        this.forceRefresh();
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-build-balcony]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.toolMode = 'balcony';
+        this.openBottomMenu = null;
+        this.bridge.onSelectTool('balcony');
         this.forceRefresh();
       });
     });

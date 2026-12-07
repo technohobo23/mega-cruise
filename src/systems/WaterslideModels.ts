@@ -4,8 +4,9 @@ import { ThreeAssets } from '@/systems/ThreeAssets';
 import { WaterslideWater } from '@/systems/WaterslideWater';
 import { WaterslideFinish, WaterslideMaterials } from '@/systems/WaterslideMaterials';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { PARK_SCALE, PARK_SLIDES, PARK_STAIRS, PARK_TUBE_WINDOWS, parkRunoutEnd, parkSlideCurve, parkTransform } from '@/systems/WaterslideLayout';
+import { PARK_DECK_Y, PARK_SCALE, PARK_SLIDES, PARK_STAIRS, PARK_TUBE_WINDOWS, parkRunoutEnd, parkSlideCurve, parkTransform } from '@/systems/WaterslideLayout';
 import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
+import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
 
 type Point = [number, number, number];
 interface FlumeMouth {
@@ -84,6 +85,8 @@ export class WaterslideModels {
     }
     new ChangingRoomModels(a).buildPark(parent);
     const stairs = PARK_STAIRS, towerLeft = -1.80, towerRight = -0.75;
+    // This attraction is authored in a scaled local frame; keep its handrails at human height.
+    const railHeight = RAIL_HEIGHT / PARK_SCALE, midRailHeight = RAIL_MID_HEIGHT / PARK_SCALE;
     for (const x of [towerLeft, towerRight]) for (const z of [-1.20, -0.28]) post(x, z, 2.53);
     for (let level = 0; level < 5; level++) {
       const y = 0.52 + level * 0.48;
@@ -95,15 +98,15 @@ export class WaterslideModels {
         const gate = z === -0.28 ? level === 1 ? stairs.left : level === 2 ? stairs.right : null : null;
         const spans = gate === null ? [[towerLeft, towerRight]] : [[towerLeft, gate - 0.14], [gate + 0.14, towerRight]];
         for (const [from, to] of spans) {
-          for (const x of [from, to]) beam([x, y + 0.04, z], [x, y + 0.31, z], 0.009);
-          for (const height of [0.17, 0.31]) beam([from, y + height, z], [to, y + height, z], height === 0.31 ? 0.018 : 0.009);
+          for (const x of [from, to]) beam([x, y + 0.0225, z], [x, y + 0.0225 + railHeight, z], 0.009);
+          for (const height of [midRailHeight, railHeight]) beam([from, y + 0.0225 + height, z], [to, y + 0.0225 + height, z], height === railHeight ? 0.018 : 0.009);
           box((from + to) / 2, y + 0.065, z, to - from, 0.07, 0.012, teal);
         }
       }
-      beam([towerLeft, y + 0.31, -1.20], [towerLeft, y + 0.31, -0.28]);
+      beam([towerLeft, y + 0.0225 + railHeight, -1.20], [towerLeft, y + 0.0225 + railHeight, -0.28]);
       const sideGate = level === 3 ? -0.55 : level === 4 ? -0.91 : null;
       for (const [from, to] of sideGate === null ? [[-1.20, -0.28]] : [[-1.20, sideGate - 0.14], [sideGate + 0.14, -0.28]])
-        beam([towerRight, y + 0.31, from], [towerRight, y + 0.31, to]);
+        beam([towerRight, y + 0.0225 + railHeight, from], [towerRight, y + 0.0225 + railHeight, to]);
       const light = box(-1.275, y + 0.031, level % 2 ? -0.995 : -0.275, 0.85, 0.008, 0.012, teal);
       light.material = this.finishes.light;
     }
@@ -115,12 +118,22 @@ export class WaterslideModels {
         box(x, 0.12 + flight * 0.48 + step * 0.08, z, 0.24, 0.035, 0.12, steel);
         patch(x, 0.139 + flight * 0.48 + step * 0.08, z + (reverse ? -0.035 : 0.035), 0.22, 0.022, this.finishes.finish('rubber', 0x28464b));
         if (step % 2 === 0) for (const dx of [-0.14, 0.14])
-          beam([x + dx, 0.12 + flight * 0.48 + step * 0.08, z], [x + dx, 0.4 + flight * 0.48 + step * 0.08, z], 0.007);
+          beam([x + dx, 0.1375 + flight * 0.48 + step * 0.08, z], [x + dx, 0.1375 + flight * 0.48 + step * 0.08 + railHeight, z], 0.007);
       }
       const startZ = reverse ? -0.43 : -1.08, endZ = reverse ? -1.03 : -0.48;
       for (const dx of [-0.14, 0.14]) {
         beam([x + dx, 0.12 + flight * 0.48, startZ], [x + dx, 0.6 + flight * 0.48, endZ], 0.012, teal);
-        beam([x + dx, 0.38 + flight * 0.48, startZ], [x + dx, 0.86 + flight * 0.48, endZ], 0.012);
+        // Follow the actual tread tops, joining the landing rails at both ends.
+        const handrail: Point[] = [
+          [x + dx, flight ? 0.0625 + flight * 0.48 : PARK_DECK_Y, startZ],
+          [x + dx, 0.1375 + flight * 0.48, reverse ? -0.49 : -1.02],
+          [x + dx, 0.5375 + flight * 0.48, reverse ? -0.99 : -0.52],
+          [x + dx, 0.5425 + flight * 0.48, endZ],
+        ];
+        for (let i = 1; i < handrail.length; i++) {
+          const from = handrail[i - 1], to = handrail[i];
+          beam([from[0], from[1] + railHeight, from[2]], [to[0], to[1] + railHeight, to[2]], 0.012);
+        }
       }
     }
     // Four small peaked canopy panels echo the bright resort structure in the reference.

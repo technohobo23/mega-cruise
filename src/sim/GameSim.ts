@@ -107,6 +107,8 @@ export interface DeckSyncCallbacks {
   };
   /** Player stairs + boarding gangway reserved cells (rooms cannot occupy). */
   isReservedAccessCell?: (x: number, y: number, z: number) => boolean;
+  /** Current floor, excluding player-made balcony openings. */
+  isBuildableCell?: (x: number, y: number, z: number) => boolean;
   /** All player stair cells for hallway / spawn reporting. */
   listStairCells?: () => { x: number; y: number; z: number }[];
   /** Optional persistence hook triggered after state-changing Drydock/Voyage actions. */
@@ -1251,6 +1253,9 @@ export class GameSim {
     if (cells.some(c => !isVesselDeckCell(this.vesselClassId, this.getDeckWidth(z), this.hullHeight, this.deckCount, c.x, c.y, z))) {
       return this.vesselClassId === 'tiamat' ? 'Keep the stern canyon open. Build on the deck wings or the lower aft promenade.' : 'The room must fit entirely on the deck.';
     }
+    if (cells.some(c => this.deckCallbacks.isBuildableCell?.(c.x, c.y, z) === false)) {
+      return 'The room needs solid decking. Shift-drag with Balcony to restore the floor first.';
+    }
     const def = ROOM_CATALOG[typeId];
     if (def.topDeckOnly && z !== this.deckCount - 1) {
       return `${def.name} can only be built on the top deck (Deck ${this.deckCount}).`;
@@ -1658,8 +1663,8 @@ export class GameSim {
         };
       }
       this.funds -= totalCost;
-      // Prop yaw is procedural from walls/doors; do not persist per-cell rotation.
-      extendTarget.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y })));
+      // New cells retain the orientation shown by the construction ghost.
+      extendTarget.cells.push(...cells.map((cell) => ({ x: cell.x, y: cell.y, rotation })));
       const serveCap = extendTarget.cells.length * def.servePerCell;
       const bunks = staffBunksForRoom(typeId, extendTarget.cells.length);
       this.pushLog(
@@ -1786,7 +1791,7 @@ export class GameSim {
         return { ok: false, message: `Need $${tileCost} to expand ${def.name} (Loans always available!).` };
       }
       this.funds -= tileCost;
-      adjacentSame.cells.push({ x, y });
+      adjacentSame.cells.push({ x, y, rotation });
       const newCap = adjacentSame.cells.length * def.servePerCell;
       this.pushLog(
         def.countMode === 'per_cell'
@@ -1899,8 +1904,9 @@ export class GameSim {
     this.funds -= totalCost;
     const anchor = placeCells[0];
     const room = this.createRoomInternal(typeId, anchor.x, anchor.y, z, rotation);
-    // Strip legacy per-cell prop rotations; draw-time proc-gen owns furniture yaw.
-    room.cells = placeCells.map((c) => ({ x: c.x, y: c.y }));
+    room.cells = placeCells.map((c) => ({ x: c.x, y: c.y,
+      ...(c.rotation === undefined ? {} : { rotation: c.rotation }),
+    }));
     this.pushLog(
       typeId === 'hallway'
         ? `Pasted ${def.name} (${room.code}) on Deck ${z + 1} — ${room.cells.length} cells of free walkway.`
@@ -1915,19 +1921,42 @@ export class GameSim {
     return { ok: true, roomId: room.id };
   }
 
+  /** Rotate one furniture tile without changing the rest of its room. */
+  rotateFurniture(roomId: string, x: number, y: number): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate furniture.' };
+    const room = this.rooms.find(candidate => candidate.id === roomId);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    const cell = room.cells.find(candidate => candidate.x === x && candidate.y === y);
+    if (!cell) return { ok: false, message: 'Select furniture inside this room.' };
+    if (room.typeId === 'show_lounge') return this.rotateRoom(roomId);
+    if (ROOM_CATALOG[room.typeId].fixedFootprint || room.typeId === 'hallway' || room.typeId === 'swimming_pool') {
+      return { ok: false, message: 'This room has no individual furniture to rotate.' };
+    }
+    cell.rotation = (((cell.rotation ?? room.rotation ?? 0) + 1) % 4) as PlacementRotation;
+    this.deckCallbacks.onRoomsChanged?.();
+    this.emit();
+    return { ok: true };
+  }
+
   /**
-   * Rotate a fixed-footprint attraction (waterslide park). Freeform room props use
-   * procedural wall-backed orientation, so R no longer spins their furnishings.
+   * Rotate furnishings in place, or resize a fixed attraction's footprint to its
+   * next orientation after checking deck bounds, access, other rooms and walls.
    */
   rotateRoom(roomId: string): { ok: boolean; message?: string } {
     if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to rotate rooms.' };
     const room = this.rooms.find((candidate) => candidate.id === roomId);
     if (!room) return { ok: false, message: 'Room not found.' };
     const fixed = ROOM_CATALOG[room.typeId].fixedFootprint;
-    if (!fixed) {
-      return { ok: false, message: 'Furniture faces walls automatically.' };
-    }
     const rotation = (((room.rotation ?? 0) + 1) % 4) as PlacementRotation;
+    if (!fixed) {
+      room.rotation = rotation;
+      for (const cell of room.cells) {
+        if (cell.rotation !== undefined) cell.rotation = ((cell.rotation + 1) % 4) as PlacementRotation;
+      }
+      this.deckCallbacks.onRoomsChanged?.();
+      this.emit();
+      return { ok: true };
+    }
     const width = rotation % 2 ? fixed.height : fixed.width, height = rotation % 2 ? fixed.width : fixed.height;
     const x = Math.min(...room.cells.map(c => c.x)), y = Math.min(...room.cells.map(c => c.y));
     if (x + width > this.getDeckWidth(room.z) || y + height > this.hullHeight) return { ok: false, message: 'The rotated park must fit entirely on the deck.' };

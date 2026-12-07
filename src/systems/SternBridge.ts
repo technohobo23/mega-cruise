@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { bridgePlacement } from '@/systems/BridgeLayout';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
+import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
 
 /** The bridge sits one level above the top deck, supported only by that deck's stern apron. */
 export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, height: number, deckCount: number): THREE.Group {
@@ -122,9 +123,9 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
     box(roof, 0.313, 0.6, side * (depth / 2 + 0.059), 0.077, 0.039, 0.012, navigationLight);
     // Narrow side balconies follow the original platform, clear of the build grid.
     for (const x of [-0.55, 0, 0.55]) rod(bridge, new THREE.Vector3(x, 0, side * (depth / 2 + 0.12)),
-      new THREE.Vector3(x, 0.25, side * (depth / 2 + 0.12)), 0.017);
-    for (const y of [0.12, 0.25]) rod(bridge, new THREE.Vector3(-0.55, y, side * (depth / 2 + 0.12)),
-      new THREE.Vector3(0.55, y, side * (depth / 2 + 0.12)), 0.016, y === 0.25 ? brass : trim);
+      new THREE.Vector3(x, RAIL_HEIGHT, side * (depth / 2 + 0.12)), 0.017);
+    for (const y of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) rod(bridge, new THREE.Vector3(-0.55, y, side * (depth / 2 + 0.12)),
+      new THREE.Vector3(0.55, y, side * (depth / 2 + 0.12)), 0.016, y === RAIL_HEIGHT ? brass : trim);
   }
   box(roof, 0.06, 0.753, -depth * 0.36, 0.31, 0.02, 0.28, roofFinish);
   box(roof, 0.06, 0.768, -depth * 0.36, 0.25, 0.012, 0.22, white);

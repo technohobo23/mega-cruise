@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DECK_HEIGHT, ThreeAssets } from '@/systems/ThreeAssets';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { bridgePlacement } from '@/systems/BridgeLayout';
+import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
 
 export { hasForwardBridge } from '@/systems/BridgeLayout';
 
@@ -90,11 +91,11 @@ export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
   const roof = outline(0.1);
   roof.forEach((from, index) => {
     const to = roof[(index + 1) % roof.length];
-    for (const y of [0.77, 0.88]) rod(rails, new THREE.Vector3(from.x, y, from.y), new THREE.Vector3(to.x, y, to.y), 0.018, y > 0.8 ? 0xd0b682 : rail);
+    for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) rod(rails, new THREE.Vector3(from.x, 0.66 + h, from.y), new THREE.Vector3(to.x, 0.66 + h, to.y), 0.018, h === RAIL_HEIGHT ? 0xd0b682 : rail);
     const count = Math.max(1, Math.ceil(from.distanceTo(to) / 0.85));
     for (let i = 0; i < count; i++) {
       const p = from.clone().lerp(to, i / count);
-      assets.cylinder(rails, p.x, 0.77, p.y, 0.022, 0.22, rail, 0.35);
+      assets.cylinder(rails, p.x, 0.66 + RAIL_HEIGHT / 2, p.y, 0.022, RAIL_HEIGHT, rail, 0.35);
     }
   });
   assets.batch(rails);

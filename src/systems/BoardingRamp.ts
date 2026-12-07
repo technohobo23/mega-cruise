@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { RAIL_HEIGHT, RAIL_MID_HEIGHT, RAIL_POST_SPACING, RAIL_POST_THICKNESS, RAIL_THICKNESS } from '@/systems/RailingDimensions';
 
 export const BOARDING_WIDTH = 1;
 export const SHIP_RAIL_Z = -0.72;
@@ -24,9 +25,9 @@ export function buildBoardingRamp(parent: THREE.Group, assets: ThreeAssets, x: n
   ramp.add(floor);
   assets.box(ramp, x, shipY - thickness / 2, (SHIP_RAIL_Z - 0.5) / 2,
     BOARDING_WIDTH, thickness, -0.5 - SHIP_RAIL_Z, 0xc1c8be, 0.45);
-  const beam = (from: THREE.Vector3, to: THREE.Vector3, color: number) => {
+  const beam = (from: THREE.Vector3, to: THREE.Vector3, color: number, thickness = RAIL_THICKNESS) => {
     const delta = to.clone().sub(from), mid = from.clone().add(to).multiplyScalar(0.5);
-    const mesh = assets.box(ramp, mid.x, mid.y, mid.z, 0.027, delta.length(), 0.027, color, 0.35);
+    const mesh = assets.box(ramp, mid.x, mid.y, mid.z, thickness, delta.length(), thickness, color, 0.35);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
   };
   const steps = Math.ceil(length / 0.25);
@@ -39,13 +40,13 @@ export function buildBoardingRamp(parent: THREE.Group, assets: ThreeAssets, x: n
   // Stop at the ship rail, leaving the landing onto the reserved cell unobstructed.
   for (const side of [-1, 1]) {
     const px = x + side * BOARDING_WIDTH / 2;
-    for (const h of [0.19, 0.38]) beam(new THREE.Vector3(px, shoreY + h, shoreZ),
-      new THREE.Vector3(px, shipY + h, SHIP_RAIL_Z), h > 0.3 ? 0xd0b682 : 0xe2e4d7);
-    const posts = Math.ceil((SHIP_RAIL_Z - shoreZ) / 0.7);
+    for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) beam(new THREE.Vector3(px, shoreY + h, shoreZ),
+      new THREE.Vector3(px, shipY + h, SHIP_RAIL_Z), h === RAIL_HEIGHT ? 0xd0b682 : 0xe2e4d7);
+    const posts = Math.ceil((SHIP_RAIL_Z - shoreZ) / RAIL_POST_SPACING);
     for (let i = 0; i <= posts; i++) {
       const t = i / posts, z = THREE.MathUtils.lerp(shoreZ, SHIP_RAIL_Z, t);
       const y = THREE.MathUtils.lerp(shoreY, shipY, t);
-      beam(new THREE.Vector3(px, y, z), new THREE.Vector3(px, y + 0.38, z), 0xe2e4d7);
+      beam(new THREE.Vector3(px, y, z), new THREE.Vector3(px, y + RAIL_HEIGHT, z), 0xe2e4d7, RAIL_POST_THICKNESS);
     }
   }
   assets.batch(ramp);

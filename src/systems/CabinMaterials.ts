@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomTypeId } from '@/sim/types';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { cruiseCarpet } from '@/systems/CarpetMaterials';
 
 export type CabinType = 'bunk' | 'cabin' | 'deluxe_cabin' | 'staff_cabin';
 export const isCabinType = (type: RoomTypeId): type is CabinType =>
@@ -58,7 +59,7 @@ export class CabinMaterials {
   floor(type: CabinType): THREE.MeshStandardMaterial {
     if (type === 'deluxe_cabin') return this.finish('planks', 0xb49371);
     if (type === 'staff_cabin') return this.finish('planks', 0xb5a58a);
-    return this.finish('carpet', type === 'bunk' ? 0x737c80 : 0x7c8e89);
+    return cruiseCarpet(this.assets, type === 'bunk' ? 'promenade' : 'cabin');
   }
 
   /** Soft, local contact and lamp spill survive static batching without adding lights. */

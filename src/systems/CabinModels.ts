@@ -12,7 +12,7 @@ export class CabinModels {
     const palette = CABIN_PALETTES[type], deluxe = type === 'deluxe_cabin';
     g.name = `cabin-interior-${type}`;
     this.rug(g, type);
-    if (type === 'staff_cabin') { this.crewBunk(g); return; }
+    if (type === 'staff_cabin') { this.crew(g); return; }
     const single = type === 'bunk', width = single ? 0.43 : 0.59, x = single ? -0.14 : -0.035;
     const wood = this.m.finish('wood', palette.wood), fabric = this.m.finish('linen', palette.accent);
 
@@ -41,18 +41,24 @@ export class CabinModels {
     spill.scale.set(0.27, 0.4, 1);
   }
 
-  /** Crew bunk cell: stacked beds with ladder flush on the room-facing long side. */
+  /** Original compact crew interior, selected by the randomized bunk placement. */
   buildCrewBunk(g: THREE.Group): void {
-    g.name = 'cabin-interior-bunk';
-    this.rug(g, 'staff_cabin');
-    this.crewBunk(g);
+    this.build('staff_cabin', g);
   }
 
-  /** Crew locker cell: wall-backed cabinets with doors facing into the room. */
+  /** Standalone locker stamp used by the randomized crew layout. */
   buildLocker(g: THREE.Group): void {
     g.name = 'cabin-interior-locker';
     this.rug(g, 'staff_cabin');
-    this.crewLocker(g);
+    const body = this.m.finish('wood', 0xcec7b3);
+    const door = this.m.solid(0xaeb5a8, 0.2, 0.6);
+    this.box(g, 0, 0.38, -0.28, 0.88, 0.7, 0.34, body);
+    for (const x of [-0.3, -0.1, 0.1, 0.3]) {
+      this.box(g, x, 0.38, -0.1, 0.18, 0.64, 0.02, door);
+      this.box(g, x + 0.06, 0.37, -0.085, 0.015, 0.08, 0.014, this.m.brass, 0);
+      for (let i = 0; i < 3; i++) this.box(g, x, 0.58 + i * 0.025, -0.09, 0.1, 0.006, 0.004, this.m.dark, 0);
+    }
+    this.box(g, 0, 0.74, -0.28, 0.9, 0.03, 0.36, this.m.finish('wood', CABIN_PALETTES.staff_cabin.wood));
   }
 
   annex(type: CabinType, g: THREE.Group, index: number): void {
@@ -94,7 +100,7 @@ export class CabinModels {
   }
 
   private bed(parent: THREE.Group, x: number, z: number, width: number, fabric: THREE.MeshStandardMaterial,
-    deluxe = false, y = 0): void {
+    deluxe = false, y = 0, coverThickness = 0.067): void {
     const g = new THREE.Group(); g.name = 'cabin-bed'; parent.add(g);
     this.box(g, x, y + 0.092, z, width - 0.04, 0.075, 0.7, this.m.dark).name = 'cabin-bed-plinth';
     // Remove the brown timber support; lower the intact bedding by its thickness.
@@ -104,27 +110,32 @@ export class CabinModels {
     mattress.name = 'cabin-bed-mattress';
     this.box(bedding, x, y + 0.272, z, width + 0.003, 0.006, 0.734, this.m.finish('linen', 0xd8d3c7), 0.003);
     const length = 0.49;
-    const duvet = this.a.geometry(`cabin/duvet/${width}`, () => {
-      const geometry = new RoundedBoxGeometry(width + 0.013, 0.067, length, 4, 0.028);
+    const thinCover = coverThickness < 0.067;
+    const coverY = thinCover ? 0.303 + coverThickness / 2 - 0.002 : 0.327;
+    const coverTop = coverY + coverThickness / 2;
+    const duvet = this.a.geometry(`cabin/duvet/${width}/${coverThickness}`, () => {
+      const geometry = new RoundedBoxGeometry(width + 0.013, coverThickness, length, 4, Math.min(0.028, coverThickness * 0.42));
       const vertices = geometry.getAttribute('position');
       for (let i = 0; i < vertices.count; i++) {
         const px = vertices.getX(i), py = vertices.getY(i), pz = vertices.getZ(i);
         const edge = Math.pow(Math.abs(px / (width * 0.52)), 3);
         const folds = Math.sin(pz * 55 + Math.sin(px * 21) * 1.4) * 0.004 * edge
           + Math.exp(-Math.pow((pz + 0.14) / 0.05, 2)) * (0.004 + Math.cos(px * 24) * 0.003);
-        if (py > 0) vertices.setY(i, py + folds);
+        if (py > 0) vertices.setY(i, py + folds * coverThickness / 0.067);
       }
       geometry.computeVertexNormals();
       return geometry;
     });
-    this.part(bedding, duvet, this.m.linen, x, y + 0.327, z + 0.115).name = 'cabin-bed-duvet';
-    this.box(bedding, x, y + 0.355, z - 0.093, width - 0.008, 0.02, 0.052, this.m.linen, 0.009);
+    this.part(bedding, duvet, this.m.linen, x, y + coverY, z + 0.115).name = 'cabin-bed-duvet';
+    this.box(bedding, x, y + (thinCover ? coverTop + 0.002 : 0.355), z - 0.093,
+      width - 0.008, thinCover ? 0.004 : 0.02, 0.052, this.m.linen, thinCover ? 0.002 : 0.009);
     const pillows = width > 0.5 ? [-0.145, 0.145] : [0];
     for (const dx of pillows) {
       const pw = width > 0.5 ? 0.26 : width * 0.84;
       this.pillow(bedding, x + dx, y + 0.347, z - 0.237, pw, 0.17, this.m.linen, -0.11);
     }
-    this.box(bedding, x, y + 0.366, z + 0.257, width + 0.018, 0.019, 0.17, fabric, 0.008);
+    this.box(bedding, x, y + (thinCover ? coverTop + 0.002 : 0.366), z + 0.257,
+      width + 0.018, thinCover ? 0.005 : 0.019, 0.17, fabric, thinCover ? 0.002 : 0.008);
     if (deluxe) for (const dx of [-0.105, 0.105]) {
       this.pillow(bedding, x + dx, y + 0.397, z - 0.159, 0.145, 0.1, fabric, -0.25);
     }
@@ -147,54 +158,72 @@ export class CabinModels {
     spill.rotation.x = -Math.PI / 2; spill.scale.set(0.27, 0.28, 1);
   }
 
-  /**
-   * Stacked naval bunks. Non-ladder long side sits on local −Z (wall);
-   * ladder is rotated flush against the +Z long side of the mattresses.
-   */
-  private crewBunk(g: THREE.Group): void {
+  private crew(g: THREE.Group): void {
     const wood = this.m.finish('wood', CABIN_PALETTES.staff_cabin.wood);
     const fabric = this.m.finish('linen', CABIN_PALETTES.staff_cabin.accent);
-    // Beds run along X so the non-ladder long side can hug the −Z wall.
-    for (const y of [0, 0.35]) {
-      const upper = y > 0;
-      // Upper bunk: shorter brown boxing so the lower bunk has more crawl space.
-      const boxH = upper ? 0.11 : 0.2;
-      const boxY = upper ? y + 0.175 : y + 0.13;
-      this.box(g, 0, boxY, -0.12, 0.78, boxH, 0.42, this.m.finish('wood', 0x5b4434));
-      this.box(g, 0, y + 0.25, -0.12, 0.74, 0.1, 0.38, this.m.finish('linen', 0xf7efe0));
-      // Blanket centered on the mattress (same z as mattress).
-      this.box(g, 0, y + 0.31, -0.12, 0.72, 0.05, 0.3, fabric);
-      // One pillow at the head (−X short end), not a pair along the long wall edge.
-      this.pillow(g, -0.28, y + 0.34, -0.12, 0.16, 0.28, this.m.finish('linen', 0xfff9ef), -0.08);
+    // Compact naval bunks retain full clearance beneath the deck above.
+    for (const y of [0, 0.35]) this.bed(g, -0.145, 0.025, 0.425, fabric, false, y, 0.014);
+    const frame = new THREE.Group();
+    frame.name = 'crew-bunk-frame';
+    g.add(frame);
+    const left = -0.391, right = 0.103, head = -0.376, foot = 0.421;
+    const floor = 0.04, postTop = 0.585, upperDeck = 0.442;
+    const ladderTop = postTop;
+    const entryHead = 0.229, entryFoot = 0.351, ladderX = right + 0.023;
+    type Point = readonly [number, number, number];
+    const up = new THREE.Vector3(0, 1, 0);
+    // Every tube terminates inside its adjoining member rather than stopping
+    // short of it. Shared endpoints also keep all joints aligned on rotation.
+    const tube = (parent: THREE.Group, name: string, from: Point, to: Point,
+      diameter = 0.018, material = this.m.dark) => {
+      const start = new THREE.Vector3(...from), end = new THREE.Vector3(...to);
+      const direction = end.clone().sub(start), center = start.add(end).multiplyScalar(0.5);
+      const mesh = this.cylinder(parent, center.x, center.y, center.z, diameter,
+        direction.length() + diameter * 0.5, material);
+      mesh.quaternion.setFromUnitVectors(up, direction.normalize());
+      mesh.name = name;
+      return mesh;
+    };
+    for (const x of [left, right]) for (const z of [head, foot]) {
+      tube(frame, 'bunk-corner-post', [x, floor, z], [x, postTop, z], 0.026);
     }
-    // Corner posts + rails.
-    for (const x of [-0.37, 0.37]) for (const z of [-0.3, 0.08]) {
-      this.cylinder(g, x, 0.414, z, 0.023, 0.765, this.m.dark);
+    for (const z of [head, foot]) {
+      tube(frame, 'bunk-top-end-crossbar', [left, postTop, z], [right, postTop, z], 0.02);
     }
-    for (const x of [-0.37, 0.37]) {
-      this.box(g, x, 0.737, -0.11, 0.017, 0.025, 0.42, this.m.dark, 0);
-      for (const z of [-0.28, 0.06]) this.box(g, x, 0.703, z, 0.016, 0.064, 0.016, this.m.dark, 0);
+    for (const y of [0.092, upperDeck]) {
+      const tier = y === upperDeck ? 'upper' : 'lower';
+      for (const x of [left, right]) tube(frame, `bunk-${tier}-side-support`, [x, y, head], [x, y, foot], 0.024);
+      for (const z of [head, foot]) tube(frame, `bunk-${tier}-end-support`, [left, y, z], [right, y, z], 0.024);
+      for (let i = 1; i <= 5; i++) {
+        const z = head + (foot - head) * i / 6;
+        tube(frame, `bunk-${tier}-slat`, [left, y, z], [right, y, z], 0.014);
+      }
     }
-    // Ladder flush on the +Z long side (room side), spanning bed length along X.
-    for (const x of [-0.12, 0.12]) this.box(g, x, 0.371, 0.14, 0.024, 0.65, 0.019, this.m.dark, 0);
-    for (let i = 0; i < 5; i++) this.box(g, 0, 0.095 + i * 0.117, 0.14, 0.28, 0.017, 0.025, this.m.brass, 0);
-    // Wall panel / reading strip on the non-ladder (−Z) side.
-    this.box(g, 0, 0.454, -0.36, 0.72, 0.12, 0.02, wood);
-    this.box(g, 0, 0.487, -0.345, 0.5, 0.008, 0.012, this.m.lightStrip, 0);
+    const ladder = new THREE.Group();
+    ladder.name = 'crew-bunk-ladder';
+    frame.add(ladder);
+    for (const z of [entryHead, entryFoot]) {
+      tube(ladder, 'bunk-ladder-upright', [ladderX, floor, z], [ladderX, ladderTop, z], 0.022);
+      for (const y of [0.092, upperDeck]) tube(ladder, 'bunk-ladder-bracket',
+        [right, y, z], [ladderX, y, z], 0.014);
+    }
+    for (let i = 0; i < 6; i++) {
+      const y = 0.1 + (ladderTop - 0.1) * i / 5;
+      tube(ladder, 'bunk-ladder-rung', [ladderX, y, entryHead], [ladderX, y, entryFoot], 0.017, this.m.brass);
+    }
+    this.crewLocker(g);
+    this.box(g, -0.145, 0.454, -0.391, 0.44, 0.12, 0.02, wood);
+    this.box(g, -0.145, 0.487, -0.376, 0.31, 0.008, 0.012, this.m.lightStrip, 0);
   }
 
-  /** Wall-backed lockers: cabinet backs on −Z, doors toward +Z into the room. */
+  /** Original compact two-door locker, shared by the cabin and standalone stamps. */
   private crewLocker(g: THREE.Group): void {
-    const body = this.m.finish('wood', 0xcec7b3);
-    const door = this.m.solid(0xaeb5a8, 0.2, 0.6);
-    // Full-width bank of lockers against the back wall.
-    this.box(g, 0, 0.38, -0.28, 0.88, 0.7, 0.34, body);
-    for (const x of [-0.3, -0.1, 0.1, 0.3]) {
-      this.box(g, x, 0.38, -0.1, 0.18, 0.64, 0.02, door);
-      this.box(g, x + 0.06, 0.37, -0.085, 0.015, 0.08, 0.014, this.m.brass, 0);
-      for (let i = 0; i < 3; i++) this.box(g, x, 0.58 + i * 0.025, -0.09, 0.1, 0.006, 0.004, this.m.dark, 0);
+    this.box(g, 0.304, 0.362, -0.213, 0.235, 0.63, 0.3, this.m.finish('wood', 0xcec7b3));
+    for (const x of [0.248, 0.36]) {
+      this.box(g, x, 0.362, -0.058, 0.105, 0.598, 0.012, this.m.solid(0xaeb5a8, 0.2, 0.6));
+      this.box(g, x + 0.028, 0.353, -0.046, 0.012, 0.075, 0.013, this.m.brass, 0);
+      for (let i = 0; i < 3; i++) this.box(g, x, 0.565 + i * 0.023, -0.05, 0.069, 0.006, 0.004, this.m.dark, 0);
     }
-    this.box(g, 0, 0.74, -0.28, 0.9, 0.03, 0.36, this.m.finish('wood', CABIN_PALETTES.staff_cabin.wood));
   }
 
   private chair(g: THREE.Group, x: number, z: number, fabric: THREE.MeshStandardMaterial,

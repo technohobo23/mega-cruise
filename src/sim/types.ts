@@ -330,15 +330,15 @@ export interface RoomInstance {
   code: string;
   typeId: RoomTypeId;
   /**
-   * Clockwise quarter turns for fixed-footprint templates (waterslide park).
-   * Freeform room props ignore this and use procedural wall-backed orientation.
+   * Clockwise quarter turns for fixed-footprint templates (waterslide park),
+   * or an offset from the planned wall-backed orientation of freeform props.
    */
   rotation?: PlacementRotation;
   /** Anchor cell (first tile placed). */
   x: number;
   y: number;
   z: number;
-  /** All grid tiles belonging to this room zone on deck z. */
+  /** All grid tiles on deck z; an optional rotation overrides the room's prop offset. */
   cells: { x: number; y: number; rotation?: PlacementRotation }[];
   /** 0 (filthy / biohazard) to 100 (sparkling). */
   cleanliness: number;

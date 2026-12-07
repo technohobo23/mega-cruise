@@ -9,6 +9,7 @@ import { ParkPoolConnection } from '@/systems/WaterslideLayout';
 import { ChangingRoomModels } from '@/systems/ChangingRoomModels';
 import { PropVariant } from '@/systems/FurnitureOrientation';
 import { FlowRiderModels } from '@/systems/FlowRiderModels';
+import { ShowLoungeModels } from '@/systems/ShowLoungeModels';
 
 /** Small, fully modeled room furnishings. Every room upgrade has its own silhouette. */
 export class RoomModels {
@@ -49,12 +50,19 @@ export class RoomModels {
     x: number,
     z: number,
     rotation: PlacementRotation = 0,
-    variant: PropVariant = 'default'
+    variant: PropVariant = 'default',
+    stageSize?: { width: number; depth: number }
   ): void {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.rotation.y = -rotation * Math.PI / 2;
     parent.add(g);
+    if (type === 'show_lounge') {
+      const lounge = new ShowLoungeModels(this.a);
+      if (variant === 'show_seats') lounge.seats(g);
+      else lounge.stage(g, stageSize?.width ?? 0.84, stageSize?.depth ?? 0.84);
+      return;
+    }
     const a = this.a;
     const box = (px: number, py: number, pz: number, w: number, h: number, d: number, c: number, metal = 0) =>
       a.box(g, px, py, pz, w, h, d, c, metal);
@@ -123,19 +131,6 @@ export class RoomModels {
         cylinder(px, 0.48, -0.34, 0.025, 0.14, 0xa7bab8, 0.8);
         cylinder(px, 0.44, -0.28, 0.14, 0.03, 0xb9d1d4, 0.4);
       }
-    } else if (variant === 'show_stage') {
-      // Wide stage filling the cell; backdrop/speakers pulled to the −Z border.
-      box(0, 0.08, -0.12, 0.94, 0.16, 0.62, 0x5d2f70);
-      box(0, 0.22, -0.12, 0.88, 0.05, 0.56, 0x9c5bb2);
-      box(0, 0.55, -0.44, 0.9, 0.7, 0.05, 0x2a1838);
-      for (const px of [-0.42, 0.42]) {
-        cylinder(px, 0.4, -0.42, 0.08, 0.55, 0x3d1c4d);
-        box(px, 0.72, -0.36, 0.14, 0.22, 0.06, 0xc45fd6);
-      }
-      cylinder(0, 0.92, -0.2, 0.1, 0.04, 0xffe082, 0.3);
-    } else if (variant === 'show_seats') {
-      // ~4 chairs facing −Z (toward the stage wall).
-      for (const px of [-0.22, 0.22]) for (const pz of [-0.12, 0.22]) chair(px, pz, 0x7e57c2);
     } else if (variant === 'snack_counter' || (type === 'snack' && variant === 'default')) {
       box(0, 0.22, -0.22, 0.9, 0.44, 0.36, 0xc94d45);
       box(0, 0.46, -0.22, 0.94, 0.06, 0.42, 0xf4e4c4);
@@ -250,16 +245,6 @@ export class RoomModels {
         }
         cylinder(0, 0.145, 0.03, 0.13, 0.025, 0xf0efe6);
         cylinder(0, 0.075, 0.03, 0.025, 0.14, 0xc6d2d1, 0.5);
-        break;
-      case 'show_lounge':
-        box(0, 0.08, -0.12, 0.94, 0.16, 0.62, 0x5d2f70);
-        box(0, 0.22, -0.12, 0.88, 0.05, 0.56, 0x9c5bb2);
-        box(0, 0.55, -0.44, 0.9, 0.7, 0.05, 0x2a1838);
-        for (const px of [-0.42, 0.42]) {
-          cylinder(px, 0.4, -0.42, 0.08, 0.55, 0x3d1c4d);
-          box(px, 0.72, -0.36, 0.14, 0.22, 0.06, 0xc45fd6);
-        }
-        cylinder(0, 0.92, -0.2, 0.1, 0.04, 0xffe082, 0.3);
         break;
       case 'theater':
         box(0, 0.1, -0.28, 0.89, 0.2, 0.3, 0x6f413e);

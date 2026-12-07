@@ -275,7 +275,7 @@ export function MegaCruiseApp() {
             <span className="dock-ico">🚶</span>
             <span className="dock-lbl">Hall</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, or Rooms">
+          <button type="button" className="dock-btn" id="dock-tool-demolish" title="Clear Walls, Doors, Stairs, Balconies, or Rooms">
             <HudIcon name="clear" />
             <span className="dock-lbl">Clear</span>
           </button>

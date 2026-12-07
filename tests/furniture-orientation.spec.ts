@@ -144,6 +144,18 @@ test('crew cabin wall-spans bunks on one wall and lockers on another', () => {
   expect(new Set(keys).size).toBe(keys.length);
 });
 
+test('randomized crew layouts include the designed vanity and lounge alongside their bunks', () => {
+  for (const [width, height] of [[2, 2], [3, 2], [6, 4]]) {
+    const cells = Array.from({ length: width * height }, (_, i) => ({ x: i % width, y: Math.floor(i / width) }));
+    const plan = planRoomProps('staff_cabin', cells, () => [], 'crew-reference');
+    expect(plan.some(slot => slot.variant === 'crew_bunk')).toBe(true);
+    expect(plan.filter(slot => slot.moduleIndex === 1)).toHaveLength(1);
+    expect(plan.filter(slot => slot.moduleIndex === 2)).toHaveLength(1);
+    expect(new Set(plan.map(slot => `${slot.cell.x},${slot.cell.y}`)).size).toBe(plan.length);
+    expect(planRoomProps('staff_cabin', cells, () => [], 'crew-reference')).toEqual(plan);
+  }
+});
+
 test('toilet wall-spans stalls and sinks on separate walls', () => {
   const roomCells = [
     { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
@@ -154,7 +166,7 @@ test('toilet wall-spans stalls and sinks on separate walls', () => {
   expect(plan.some((p) => p.variant === 'sink')).toBe(true);
 });
 
-test('show lounge stages one wall and seats fill the rest facing the stage', () => {
+test('show lounge has one continuous centered stage and seats face it', () => {
   const roomCells = [
     { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
     { x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 },
@@ -163,8 +175,10 @@ test('show lounge stages one wall and seats fill the rest facing the stage', () 
   const plan = planRoomProps('show_lounge', roomCells, () => [], 'cabaret');
   const stages = plan.filter((p) => p.variant === 'show_stage');
   const seats = plan.filter((p) => p.variant === 'show_seats');
-  expect(stages.length).toBeGreaterThanOrEqual(2);
-  expect(seats.length).toBe(roomCells.length - stages.length);
+  expect(stages).toHaveLength(1);
+  expect(stages[0].stage?.position).toEqual({ x: 1, y: 0 });
+  expect(stages[0].stage?.width).toBeGreaterThan(2);
+  expect(seats).toHaveLength(6);
   // Seats share the stage wall-back yaw so local −Z (chair front) aims at the stage.
   expect(new Set(seats.map((p) => p.rotation))).toEqual(new Set(stages.map((p) => p.rotation)));
 });
