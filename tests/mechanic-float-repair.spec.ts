@@ -85,12 +85,11 @@ test('Mechanic never counts as dirt coverage even when active in a room', () => 
   sim.importSaveData({
     ...sim.exportSaveData(),
     funds: 200000,
-    unlockedTech: ['unlock_buffet'],
     staff: [],
   });
-  expect(sim.placeZoneRect('buffet', 2, 2, 3, 3, 0).ok).toBe(true);
+  expect(sim.placeZoneRect('snack', 1, 3, 3, 4, 0).ok).toBe(true);
   expect(sim.placeRoom('bunk', 8, 1, 0).ok).toBe(true);
-  const id = sim.getRoomAt(2, 2, 0)!.id;
+  const id = sim.getRoomAt(1, 3, 0)!.id;
   const mechanic: StaffMember = {
     id: 'm1',
     name: 'Mac',
