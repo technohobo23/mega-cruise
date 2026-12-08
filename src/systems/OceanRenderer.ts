@@ -11,6 +11,7 @@ import { OceanWake } from '@/systems/OceanWake';
 import { OceanOptics } from '@/systems/OceanOptics';
 import { OceanSpray } from '@/systems/OceanSpray';
 import { OceanGpuTimer } from '@/systems/OceanGpuTimer';
+import { UnderwaterLightField } from '@/systems/UnderwaterLightField';
 import { tiamatHullBounds } from '@/systems/TiamatStructure';
 import { DayNightState, sampleDayNight } from '@/sim/DayNightCycle';
 
@@ -20,6 +21,7 @@ export class OceanRenderer {
   private simulation: OceanSimulation | null = null;
   private readonly wake = new OceanWake();
   private readonly optics = new OceanOptics();
+  private readonly underwaterLights = new UnderwaterLightField();
   private readonly poolOptics = new Map<number, OceanOptics>();
   private readonly poolFrustum = new THREE.Frustum();
   private readonly poolViewProjection = new THREE.Matrix4();
@@ -44,6 +46,7 @@ export class OceanRenderer {
     const material = new THREE.ShaderMaterial({
       vertexShader: oceanVertexShader, fragmentShader: oceanFragmentShader,
       uniforms: {
+        ...this.underwaterLights.uniforms,
         uFoamDetail: { value: this.foamDetail },
         uDisplacement0:{value:null}, uDisplacement1:{value:null}, uDisplacement2:{value:null},
         uSlope0:{value:null}, uSlope1:{value:null}, uSlope2:{value:null},
@@ -116,6 +119,7 @@ export class OceanRenderer {
     this.pendingDt = 0;
     renderer.setScissorTest(false);
     try {
+      this.underwaterLights.sync(this.scene);
       this.simulation ??= new OceanSimulation(renderer);
       this.timer.begin('spectrum');
       this.simulation.update(renderer,this.time,dt);
@@ -227,6 +231,7 @@ export class OceanRenderer {
     this.water.geometry.dispose();
     this.water.material.dispose();
     this.foamDetail.dispose();
+    this.underwaterLights.dispose();
     for (const optics of this.poolOptics.values()) optics.dispose();
     this.simulation?.dispose(); this.wake.dispose(); this.optics.dispose(); this.spray.dispose(); this.timer?.dispose();
   }

@@ -6,6 +6,60 @@ import { deckElevation } from '@/systems/ThreeAssets';
 
 type Probe = Window & { __THREE_DEVTOOLS__?: EventTarget; __deckFacade?: { scene: THREE.Scene; camera: THREE.OrthographicCamera } };
 
+test('rear bulkheads keep rounded stern plates evenly stepped after saving and reloading', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
+  const walls = [0, 1, 2].flatMap(z => Array.from({ length: 9 }, (_, y) =>
+    ({ x: 0, y: y + 1, z, edge: 3, style: z === 0 ? 'slanted_tinted_glass' : 'window_wall' })));
+  await page.addInitScript(save => {
+    if (!sessionStorage.getItem('stern-facade-seeded')) {
+      localStorage.setItem('mega_cruise_save_v2', JSON.stringify(save)); sessionStorage.setItem('stern-facade-seeded', 'yes');
+    }
+    const scope = window as Probe; scope.__THREE_DEVTOOLS__ = new EventTarget();
+    scope.__THREE_DEVTOOLS__.addEventListener('observe', event => {
+      const renderer = (event as CustomEvent).detail as THREE.WebGLRenderer;
+      if (typeof renderer.render !== 'function') return;
+      const render = renderer.render;
+      renderer.render = function(scene, camera) {
+        if (scene.getObjectByName('ship-renderer') && this.getRenderTarget() === null)
+          scope.__deckFacade = { scene: scene as THREE.Scene, camera: camera as THREE.OrthographicCamera };
+        return render.call(this, scene, camera);
+      };
+    });
+  }, { sim: { ...sim.exportSaveData(), vesselClassId: 'resort_liner', funds: 100000, rooms: [],
+    hullWidth: 18, hullHeight: 11, deckCount: 4 }, walls, doors: [], stairs: [], bowGlazingVersion: 1 });
+  const review = async () => {
+    await page.waitForFunction(() => Boolean((window as Probe).__deckFacade));
+    await page.locator('[data-mm-deck="3"]').click();
+    await expect(page.locator('#dock-deck-num')).toHaveText('Deck 4/4');
+    const sterns = await page.evaluate(levels => {
+      const root = (window as Probe).__deckFacade!.scene.getObjectByName('ship-renderer')!;
+      root.updateWorldMatrix(true, true);
+      const inverse = root.matrixWorld.clone().invert(), minima = [Infinity, Infinity, Infinity];
+      root.getObjectByName('ship-hull')!.traverse(object => {
+        const mesh = object as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+        if (!mesh.isMesh || mesh.material?.color?.getHex() !== 0xd6c39d) return;
+        const positions = mesh.geometry.getAttribute('position'), matrix = inverse.clone().multiply(mesh.matrixWorld);
+        for (let i = 0; i < positions.count; i++) {
+          const p = root.position.clone().fromBufferAttribute(positions, i).applyMatrix4(matrix);
+          levels.forEach((level, z) => { if (p.y >= level.low - 0.00001 && p.y <= level.high + 0.00001)
+            minima[z] = Math.min(minima[z], p.x); });
+        }
+      });
+      return minima;
+    }, [1, 2, 3].map(z => ({ low: deckElevation(z) - DECK_PLATE_THICKNESS, high: deckElevation(z) - 0.01 })));
+    sterns.forEach((x, i) => expect(x).toBeCloseTo(-1.85 + deckShellOffsetX(i + 1), 5));
+    expect(sterns[1] - sterns[0]).toBeCloseTo(0.5, 5);
+    expect(sterns[2] - sterns[1]).toBeCloseTo(0.5, 5);
+  };
+  await page.goto('/'); await review();
+  await page.reload(); await review();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mega_cruise_save_v2')!));
+  expect(saved.walls).toEqual(walls); expect(saved.sim.funds).toBe(100000);
+  expect(errors).toEqual([]);
+});
+
 for (const finish of ['round', 'glass', 'solid', 'straight_glass'] as const) test(`browser: ${finish} deck edges fit their facade and persist on reload`, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

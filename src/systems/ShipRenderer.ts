@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ShipLighting } from '@/systems/ShipLighting';
+import { NavigationLights } from '@/systems/NavigationLights';
 import type { ShipLight } from '@/sim/ShipLights';
 import { deckOutsideBand, openDeckPlate, type DeckOutsideBandLayout } from '@/systems/DeckOpenings';
 import { conformDeckBoundary, conformDeckOutline } from '@/systems/DeckFacade';
@@ -89,6 +90,7 @@ export interface PlacementPreview {
 export class ShipRenderer {
   readonly root = new THREE.Group();
   private readonly shipLighting: ShipLighting;
+  private readonly navigationLights: NavigationLights;
   private hull = new THREE.Group();
   private floors = new THREE.Group();
   private gangway = new THREE.Group();
@@ -138,6 +140,7 @@ export class ShipRenderer {
 
   constructor(scene: THREE.Scene, private readonly assets: ThreeAssets, private readonly exteriorOnly = false) {
     this.shipLighting = new ShipLighting(this.root, assets);
+    this.navigationLights = new NavigationLights(this.root, assets);
     this.materials = new DeckMaterials(assets);
     this.models = new RoomModels(assets);
     this.panels = new WallPanels(assets);
@@ -185,18 +188,27 @@ export class ShipRenderer {
     this.redrawRooms(deck, snap);
     this.redrawCeilings(deck, snap);
     this.redrawWalls(deck);
+    this.navigationLights.sync(deck);
     this.refreshLighting(deck, snap.rooms);
     this.gangway.visible = !this.exteriorOnly && deck.getActiveDeck() === 0 && snap.phase === 'drydock';
   }
 
   refreshLighting(deck: DeckManager, rooms: readonly RoomInstance[]): void { this.shipLighting.sync(deck, rooms); }
-  updateLighting(timeOfDay: number): void { this.shipLighting.update(timeOfDay); }
+  updateLighting(timeOfDay: number): void {
+    this.shipLighting.update(timeOfDay);
+    this.navigationLights.update(timeOfDay);
+  }
+  pickLight(ray: THREE.Ray, z: number): ShipLight | undefined { return this.shipLighting.pickLight(ray, z); }
 
   highlightLight(light: ShipLight, invalid = false): void {
-    this.highlight([{ x: light.x, y: light.y, color: invalid ? 0xe57373 : Number(light.color.replace('#', '0x')) }]);
+    this.highlight(light.mount === 'underwater' ? [] :
+      [{ x: light.x, y: light.y, color: invalid ? 0xe57373 : Number(light.color.replace('#', '0x')) }]);
     const group = new THREE.Group();
     group.userData.lightPreview = true;
-    group.position.set(light.x, 0, light.y);
+    if (this.boundDeck) {
+      this.shipLighting.positionFixture(group, this.boundDeck, light);
+      group.position.sub(this.preview.position);
+    }
     this.preview.add(group);
     this.shipLighting.buildFixture(group, { ...light, color: invalid ? '#ef665b' : light.color }, true);
   }
@@ -1370,6 +1382,7 @@ export class ShipRenderer {
 
   dispose(): void {
     this.shipLighting.dispose();
+    this.navigationLights.dispose();
     this.showStages.clear();
     this.clearHullViews();
     [this.hull, this.floors, this.rooms, this.ceilings, this.walls, this.overlays, this.labels, this.preview, this.selection, this.gangway].forEach((group) => this.assets.clear(group));

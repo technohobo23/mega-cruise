@@ -7,9 +7,10 @@ import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
 import { deckColumnOffsetX, deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
-import { deckSurfaceCells } from '@/systems/DeckSurface';
+import { deckSurfaceCells, deckSurfacePolygon, isInsideDeckSurface } from '@/systems/DeckSurface';
 import { isBridgeDeckCell } from '@/systems/BridgeLayout';
 import { ShipLight, shipLightKey, validShipLight } from '@/sim/ShipLights';
+import { nearestHullLightMount, underwaterLightContour } from '@/systems/ShipLightPlacement';
 
 export type WallEdge = 0 | 1 | 2 | 3; // top, right, bottom, left
 export type WallStyle = 'solid' | 'slanted_solid' | 'window_wall' | 'untinted_window_wall' | 'glass' | 'slanted_glass' | 'tinted_glass' | 'slanted_tinted_glass';
@@ -76,14 +77,26 @@ export interface DeckFootprint {
 
 export class DeckManager {
   private lights = new Map<string, ShipLight>();
+  private hullLightContour?: { revision: number; points: ReturnType<typeof underwaterLightContour> };
+
+  getHullLightMount(x: number, y: number) {
+    if (this.hullLightContour?.revision !== this.layoutRevision)
+      this.hullLightContour = { revision: this.layoutRevision, points: underwaterLightContour(this) };
+    return nearestHullLightMount(this.hullLightContour.points, x, y);
+  }
 
   getLights(z?: number): ShipLight[] {
     return [...this.lights.values()].filter(light => z === undefined || light.z === z).map(light => ({ ...light }));
   }
 
   canPlaceLight(light: ShipLight): boolean {
-    return validShipLight(light) && light.z >= 0 && light.z < this.getDeckCount()
-      && this.isWalkableCell(light.x, light.y, light.z) && !this.isReservedAccessCell(light.x, light.y, light.z)
+    if (!validShipLight(light)) return false;
+    if (light.mount === 'underwater') return light.z === 0 && this.getHullLightMount(light.x, light.y) !== null;
+    return light.z >= 0 && light.z < this.getDeckCount()
+      && this.isDeckingCell(light.x, light.y, light.z) && !this.isStructureCell(light.x, light.y, light.z)
+      && (this.isDeckCell(light.x, light.y, light.z) || isInsideDeckSurface(light,
+        deckSurfacePolygon(this.vesselClassId, this.getWidth(light.z), this.getHeight(), light.z)))
+      && !this.isReservedAccessCell(light.x, light.y, light.z)
       && !this.hasStair(light.x, light.y, light.z) && !this.hasDeckOpening(light.x, light.y, light.z)
       && (light.style !== 'wall_light' || this.hasWall(light.x, light.y, light.rotation, light.z));
   }
@@ -269,7 +282,7 @@ export class DeckManager {
   removeDecking(x: number, y: number, z = this.activeDeck): boolean {
     if (!this.canRemoveDecking(x, y, z)) return false;
     for (const edge of [0, 1, 2, 3] as WallEdge[]) this.removeRailing(x, y, edge, z);
-    for (const [key, light] of this.lights) if (light.x === x && light.y === y && light.z === z) this.lights.delete(key);
+    for (const [key, light] of this.lights) if (light.mount !== 'underwater' && light.x === x && light.y === y && light.z === z) this.lights.delete(key);
     this.deckOpenings[z].add(`${x},${y}`);
     this.decks[z].delete(`${x},${y}`);
     this.layoutChanged();
@@ -352,7 +365,7 @@ export class DeckManager {
       this.doors = this.doors.map(shift);
       this.railings = this.railings.map(shift);
       this.lights = new Map([...this.lights.values()].map(light => {
-        const shifted = { ...light, x: light.x + STERN_BALCONY_ROWS };
+        const shifted = { ...light, x: light.x < 0 ? light.x : light.x + STERN_BALCONY_ROWS };
         return [shipLightKey(shifted), shifted];
       }));
       this.stairs = this.stairs.map(shift);
@@ -421,7 +434,7 @@ export class DeckManager {
 
   private trimDeckToFootprint(z: number): void {
     const { width, height } = this.getFootprint(z);
-    for (const [key, light] of this.lights) if (light.z === z && (light.x >= width || light.y >= height)) this.lights.delete(key);
+    for (const [key, light] of this.lights) if (light.z === z && !this.canPlaceLight(light)) this.lights.delete(key);
     for (const key of this.railings[z].keys()) {
       const [x, y] = key.split(',').map(Number);
       if (x < 0 || y < 0 || x >= width || y >= height) this.railings[z].delete(key);

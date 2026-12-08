@@ -23,6 +23,7 @@ import { deckElevation, deckOffsetX, ThreeAssets } from '@/systems/ThreeAssets';
 import { soundFx } from '@/systems/SoundFx';
 import { HudToolMode, SimHud } from '@/ui/SimHud';
 import type { ShipLight, ShipLightOptions } from '@/sim/ShipLights';
+import { UNDERWATER_LIGHT_PROFILE } from '@/systems/ShipHull';
 
 const SAVE_STORAGE_KEY = 'mega_cruise_save_v2';
 
@@ -226,7 +227,10 @@ export class ShipDeckScene {
         if (wallStyle) this.wallStyle = wallStyle;
         if (mode === 'wall') this.wallShape = wallShape;
         if (railing) { this.railingStyle = railing.style; this.railingTermination = railing.termination; }
-        if (light) this.lightOptions = { ...light };
+        if (light) {
+          this.lightOptions = { ...light };
+          if (light.mount === 'underwater') this.selectDeck(0);
+        }
         this.cancelWallPlacement();
         this.cancelDemolishDrag();
         if (mode !== 'copy') {
@@ -1019,10 +1023,13 @@ export class ShipDeckScene {
 
     if (this.toolMode === 'light') {
       if (this.sim.getSnapshot().phase !== 'drydock') return;
-      const light = this.lightAtPointer();
+      const light = pointer.event.shiftKey
+        ? this.renderer.pickLight(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas), this.deckManager.getActiveDeck()) ?? this.lightAtPointer()
+        : this.lightAtPointer();
       if (!light) return;
       if (!pointer.event.shiftKey && !this.deckManager.canPlaceLight(light)) {
-        this.hud.showToast(light.style === 'wall_light' ? 'Wall lights need a bulkhead on the chosen edge. R rotates the mount.' : 'Keep stairs, openings and the Gangway clear.', 'err');
+        this.hud.showToast(light.mount === 'underwater' ? 'Place underwater lights along the hull perimeter.' :
+          light.style === 'wall_light' ? 'Wall lights need a bulkhead on the chosen edge. R rotates the mount.' : 'Keep stairs, openings and the Gangway clear.', 'err');
         return;
       }
       let changed = false;
@@ -1732,13 +1739,19 @@ export class ShipDeckScene {
   }
 
   private lightAtPointer(): ShipLight | null {
-    return this.hoveredCell ? { ...this.hoveredCell, z: this.deckManager.getActiveDeck(),
+    return this.hoveredCell ? { ...this.hoveredCell, z: this.lightOptions.mount === 'underwater' ? 0 : this.deckManager.getActiveDeck(),
       ...this.lightOptions, rotation: this.lightRotation } : null;
   }
 
   private demolishLightAtPointer(): ShipLight | undefined {
+    if (this.hoverPointer) {
+      const light = this.renderer.pickLight(GridInteraction.pointerRay(this.pointer(this.hoverPointer), this.cameraController.camera, this.canvas),
+        this.deckManager.getActiveDeck());
+      if (light) return light;
+    }
     const cell = this.hoveredCell;
     return cell ? this.deckManager.getLights(this.deckManager.getActiveDeck()).find(light => light.x === cell.x && light.y === cell.y
+      && light.mount !== 'underwater'
       && (!this.hoveredEdge || light.rotation === this.hoveredEdge.edge || light.style === 'deck_lamp')) : undefined;
   }
 
@@ -1752,8 +1765,9 @@ export class ShipDeckScene {
 
 
   private updateHover(pointer: GridPointer): void {
-    const elevation = deckElevation(this.deckManager.getActiveDeck());
-    const originX = this.shipOffsetX + deckOffsetX(this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
+    const underwater = this.toolMode === 'light' && this.lightOptions.mount === 'underwater';
+    const elevation = underwater ? UNDERWATER_LIGHT_PROFILE.y : deckElevation(this.deckManager.getActiveDeck());
+    const originX = this.shipOffsetX + deckOffsetX(underwater ? 0 : this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
     const furniture = this.toolMode === 'select'
       ? this.renderer.pickFurniture(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas),
         this.deckManager.getActiveDeck())
@@ -1765,18 +1779,22 @@ export class ShipDeckScene {
     const worldPoint = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation);
     const localPoint = worldPoint?.clone();
     if (localPoint) { localPoint.x -= originX; localPoint.z -= this.shipOffsetZ; }
-    const deckingTool = this.toolMode === 'balcony' || this.toolMode === 'demolish';
+    const deckingTool = this.toolMode === 'balcony' || this.toolMode === 'demolish' || this.toolMode === 'light';
     if (deckingTool && localPoint) cell = { x: Math.floor(localPoint.x + 0.5), y: Math.floor(localPoint.z + 0.5) };
     const perimeter = edgeTool && (endOffset || this.toolMode === 'railing' || this.toolMode === 'demolish') && localPoint
       ? GridInteraction.perimeterEdge(localPoint, this.deckManager.getWidth(), this.deckManager.getHeight(), endOffset) : null;
     if (perimeter) cell = { x: perimeter.x, y: perimeter.y };
-    if (!cell || !(deckingTool ? this.deckManager.isDeckingCell(cell.x, cell.y)
-      : this.deckManager.isWalkableCell(cell.x, cell.y)) || this.deckManager.isStructureCell(cell.x, cell.y)) {
+    const pickedLight = this.toolMode === 'demolish'
+      ? this.renderer.pickLight(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas), this.deckManager.getActiveDeck()) : undefined;
+    if (pickedLight) cell = { x: pickedLight.x, y: pickedLight.y };
+    if (!cell || (!pickedLight && !(underwater ? this.deckManager.getHullLightMount(cell.x, cell.y) !== null
+      : deckingTool ? this.deckManager.isDeckingCell(cell.x, cell.y)
+      : this.deckManager.isWalkableCell(cell.x, cell.y))) || (!underwater && this.deckManager.isStructureCell(cell.x, cell.y))) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }
     let nextEdge: WallSegment | null = null;
-    if (edgeTool && localPoint) {
+    if (edgeTool && localPoint && !pickedLight) {
       const nearest = perimeter ?? GridInteraction.nearestEdge(cell, localPoint);
       const hasWall = this.deckManager.hasBarrier(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));

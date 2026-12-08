@@ -76,7 +76,7 @@ function clip(points: Point[], nx: number, ny: number, limit: number): Point[] {
 
 /** Fit decking to its own facade sill and to the wall tops immediately beneath it. */
 export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z: number, original: Point[],
-  frameOffsetX: number, height = 0): Point[] {
+  frameOffsetX: number, height = 0, preserveStern = false): Point[] {
   const straight: Cut[] = [], curved: { nx: number; ny: number; limit: number }[] = [], extra: Point[] = [];
   const margin = (style?: WallStyle) =>
     isGlassWall(style) && !isWindowWall(style) ? 0.025 : WALL_CAP_THICKNESS / 2 + 0.005;
@@ -94,6 +94,9 @@ export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z:
     });
     const slantedKeys = new Set(walls.filter(wall => isSlantedWall(wall.style)).map(wall => `${wall.x},${wall.y},${wall.edge}`));
     for (const wall of walls) {
+      // Rear bulkheads stand inside the authored stern promenade. They constrain
+      // room floors, but must not cut the exterior plate or move its guardrails.
+      if (preserveStern && wall.edge === 3) continue;
       if (wall.shape === 'curved' || !(wall.edge === 0 && wall.y === 0 || wall.edge === 1 && wall.x === width - 1
         || wall.edge === 2 && wall.y === length - 1 || wall.edge === 3 && wall.x === 0)) continue;
       const [nx, ny] = [[0, -1], [1, 0], [0, 1], [-1, 0]][wall.edge];
@@ -108,6 +111,7 @@ export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z:
         for (const side of [-1, 1]) {
           if (!(side < 0 ? ends.left : ends.right)) continue;
           const ex = tx * side, ey = ty * side;
+          if (preserveStern && ex < 0) continue;
           // Interior run ends do not define the ship's outside boundary.
           if (!(ex < 0 && wall.x === 0 || ex > 0 && wall.x === width - 1
             || ey < 0 && wall.y === 0 || ey > 0 && wall.y === length - 1)) continue;
@@ -123,6 +127,7 @@ export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z:
     }
     for (const corner of deckCorners(width, length)) {
       const { x, y, inwardX: ix, inwardY: iy } = corner;
+      if (preserveStern && ix > 0) continue;
       const curve = curves.find(wall => wall.x === x && wall.y === y);
       if (curve) {
         const styles = curvedWallStyles(curve), shift = cornerTopShift(corner, styles).multiplyScalar(t);
@@ -157,6 +162,6 @@ export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z:
 export function conformDeckOutline(deck: DeckManager, vessel: VesselClassId, z: number, original: THREE.Shape): THREE.Shape {
   if (z === 0) return original;
   const points = original.getPoints(32).map(p => ({ x: p.x, y: -p.y }));
-  const fitted = conformDeckBoundary(deck, vessel, z, points, deckShellOffsetX(z, vessel));
+  const fitted = conformDeckBoundary(deck, vessel, z, points, deckShellOffsetX(z, vessel), 0, true);
   return fitted === points ? original : new THREE.Shape(fitted.map(p => new THREE.Vector2(p.x, -p.y)));
 }

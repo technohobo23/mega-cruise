@@ -1,7 +1,7 @@
 import type { PlacementRotation } from '@/sim/types';
 
 export type ShipLightStyle = 'neon_strip' | 'deck_lamp' | 'wall_light';
-export interface ShipLightOptions { style: ShipLightStyle; color: string; intensity: number }
+export interface ShipLightOptions { style: ShipLightStyle; color: string; intensity: number; mount?: 'deck' | 'underwater' }
 export interface ShipLight extends ShipLightOptions { x: number; y: number; z: number; rotation: PlacementRotation }
 
 export const SHIP_LIGHT_STYLES: { id: ShipLightStyle; name: string; detail: string }[] = [
@@ -23,9 +23,10 @@ export function validShipLight(value: unknown): value is ShipLight {
   return [light.x, light.y, light.z, light.rotation].every(Number.isInteger)
     && light.rotation >= 0 && light.rotation <= 3
     && SHIP_LIGHT_STYLES.some(style => style.id === light.style)
+    && (light.mount === undefined || light.mount === 'deck' || light.mount === 'underwater')
     && typeof light.color === 'string' && /^#[0-9a-f]{6}$/i.test(light.color)
     && Number.isFinite(light.intensity) && light.intensity >= 0.25 && light.intensity <= 2;
 }
 
-export const shipLightKey = (light: Pick<ShipLight, 'x' | 'y' | 'z' | 'style' | 'rotation'>): string =>
-  `${light.z}:${light.x},${light.y}:${light.style}:${light.style === 'deck_lamp' ? 0 : light.rotation}`;
+export const shipLightKey = (light: Pick<ShipLight, 'x' | 'y' | 'z' | 'style' | 'rotation' | 'mount'>): string =>
+  `${light.mount ?? 'deck'}:${light.z}:${light.x},${light.y}:${light.style}:${light.style === 'deck_lamp' ? 0 : light.rotation}`;

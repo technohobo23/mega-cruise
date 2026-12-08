@@ -7,6 +7,17 @@ export const HULL_WATERLINE_Y = -0.17;
 export const HULL_KEEL_Y = -1.05;
 export const HULL_BILGE_Y = -0.84;
 export const HULL_BILGE_BEAM = 0.76;
+/** A shared hull ring keeps submerged fixtures flush with the antifouling shell. */
+export const UNDERWATER_LIGHT_PROFILE = { y: -0.61, beam: 0.91, bow: 0.55, stern: 0.16 };
+
+export function hullProfilePoint(p: THREE.Vector2, width: number, height: number,
+  profile: { beam: number; bow: number; stern: number }): THREE.Vector2 {
+  const bowT = THREE.MathUtils.clamp((p.x - (width - 0.4)) / (bowLength(height) + 0.4), 0, 1);
+  const sternT = THREE.MathUtils.clamp((0.4 - p.x) / 2.25, 0, 1);
+  const center = (height - 1) / 2;
+  return new THREE.Vector2(p.x - profile.bow * bowT + profile.stern * sternT,
+    center + (-p.y - center) * profile.beam);
+}
 
 /** The shared bow profile runs from the port side around the rounded stem to starboard. */
 export function appendBow(shape: THREE.Shape, width: number, height: number, deck = 0): void {
@@ -46,19 +57,15 @@ export function underwaterHullGeometry(width: number, height: number, outline = 
   const profiles = [
     { y: HULL_WATERLINE_Y, beam: 1, bow: 0, stern: 0 },
     { y: -0.34, beam: 0.98, bow: 0.14, stern: 0.05 },
-    { y: -0.61, beam: 0.91, bow: 0.55, stern: 0.16 },
+    UNDERWATER_LIGHT_PROFILE,
     { y: HULL_BILGE_Y, beam: HULL_BILGE_BEAM, bow: 1.05, stern: 0.32 },
     { y: HULL_KEEL_Y, beam: 0.42, bow: 1.55, stern: 0.55 },
   ];
-  const centerZ = (height - 1) / 2;
   const positions: number[] = [], uv: number[] = [], indices: number[] = [];
   const rings: THREE.Vector2[][] = [];
   for (const profile of profiles) {
     const ring = contour.map((p) => {
-      const bowT = THREE.MathUtils.clamp((p.x - (width - 0.4)) / (bowLength(height) + 0.4), 0, 1);
-      const sternT = THREE.MathUtils.clamp((0.4 - p.x) / 2.25, 0, 1);
-      const x = p.x - profile.bow * bowT + profile.stern * sternT;
-      const z = centerZ + (-p.y - centerZ) * profile.beam;
+      const { x, y: z } = hullProfilePoint(p, width, height, profile);
       positions.push(x, profile.y, z);
       uv.push(x, z);
       return new THREE.Vector2(x, z);
