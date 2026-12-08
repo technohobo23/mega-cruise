@@ -3311,7 +3311,7 @@ export class GameSim {
             ? 10
             : target.typeId === 'theater'
               ? 12
-              : target.typeId === 'pool' || target.typeId === 'cabana'
+              : target.typeId === 'cabana'
                 ? 8
                 : 5;
         const barRev = barBoost * efficiency * portSpendMult * dt;
@@ -3533,7 +3533,7 @@ export class GameSim {
       return (
         eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
         eligible.find((r) => r.typeId === 'theater') ??
-        eligible.find((r) => r.typeId === 'pool' || r.typeId === 'cabana') ??
+        eligible.find((r) => r.typeId === 'cabana') ??
         eligible[0]
       );
     }
@@ -3556,6 +3556,7 @@ export class GameSim {
       return (
         eligible.find((r) => r.typeId === 'restaurant' || isSpecialtyRestaurant(r.typeId) || r.typeId === 'sushi_bar') ??
         eligible.find((r) => r.typeId === 'slots') ??
+        eligible.find((r) => r.typeId === 'pool') ??
         eligible[0]
       );
     }

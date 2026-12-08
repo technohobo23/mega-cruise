@@ -86,7 +86,7 @@ function estimateAutoTarget(
     return (
       eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
       eligible.find((r) => r.typeId === 'theater') ??
-      eligible.find((r) => r.typeId === 'pool') ??
+      eligible.find((r) => r.typeId === 'cabana') ??
       eligible[0]
     );
   }

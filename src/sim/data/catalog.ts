@@ -585,11 +585,16 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    preferredRole: 'bartender',
-    operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.7,
+    preferredRole: 'waiter',
+    operatingRoles: ['waiter'],
+    /** Loungers run full Fun with nobody on deck; waiter is drink-spend only. */
+    unstaffedMultiplier: 1,
+    optionalCrew: true,
+    /** Slight drink-service spend bump when a Waiter covers the deck (slots-style). */
+    spendStaffBonus: 1.12,
     cellsPerStaff: 4,
-    description: 'Serves 3 sunbathers/cell ($85/guest, Tier 2). Runs at 70% unattended; station a Bartender for 100%+ pool-bar service!',
+    description:
+      'Serves 3 sunbathers/cell ($85/guest, Tier 2). Deck runs at full Fun with no crew — station a Waiter for drink service (+spend). Janitor optional for dirt; filthy decks stay open.',
     chaosHint: 'Unlocks Rogue Wave Pool Slosh & Cannonball Floods.',
   },
   cabana: {
@@ -1096,7 +1101,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Bars, Cocktail Bars, Pool Deck, Cabanas & Grand Theater show-bar — pours drinks (+spend on Theater); Theater Fun still needs Entertainers.',
+    perkSummary: 'Bars, Cocktail Bars, Cabanas & Grand Theater show-bar — pours drinks (+spend on Theater); Theater Fun still needs Entertainers. Pool Deck uses Waiters.',
   },
   entertainer: {
     label: 'Entertainer',
@@ -1140,7 +1145,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 650,
     wagePerDay: 250,
     requiredTier: 1,
-    perkSummary: 'Hireable from Day 1 — adds a service bonus at Michelin and specialty restaurants; lightly covers large Slot Floors too.',
+    perkSummary: 'Hireable from Day 1 — service bonus at Michelin & specialty restaurants; optional drink spend on Slot Floors & Pool Deck.',
   },
   medic: {
     label: 'Ship Medic',

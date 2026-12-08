@@ -59,9 +59,9 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet', 'hot_dog_stand', 'pizza_stand', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  bartender: ['bar', 'cocktail_bar', 'pool', 'cabana', 'theater'],
+  bartender: ['bar', 'cocktail_bar', 'cabana', 'theater'],
   chef: ['restaurant', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots', 'blackjack'],
+  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots', 'blackjack', 'pool'],
   dealer: ['blackjack'],
   medic: ['medbay'],
   entertainer: ['show_lounge', 'theater', 'waterslide', 'flowrider'],
@@ -74,7 +74,7 @@ export function isPassengerCabin(typeId: RoomTypeId): boolean {
 }
 
 /**
- * Onboard spend staffing factor. Optional-crew rooms (Slot Floor) use
+ * Onboard spend staffing factor. Optional-crew rooms (Slot Floor, Pool Deck) use
  * `spendStaffBonus` when covering > 0 so Fun throughput can stay at 100% unstaffed
  * while a Waiter still nudges drink spend. Blackjack uses `spendRoles` (Waiter)
  * via `spendCoveringStaffCount` so Dealers gate Fun without auto-bumping spend.
@@ -380,7 +380,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} food stand, sushi, restaurant or buffet zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} bar, pool deck or cabana zone${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} bar, cabana or show-bar zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
     return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}, waterslide parks or FlowRider surf simulators. Park crew take tower/runout posts; FlowRider crew instruct from the dry side.`;
