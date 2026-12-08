@@ -149,9 +149,9 @@ export function connectedRailRuns(path: readonly THREE.Vector2[], gaps: readonly
   return runs;
 }
 
-/** Hull runs taper automatically; placed runs choose upright or deck-level ends, even on short spans. */
+/** Runs keep full-height ends by default; tapering is opt-in for hulls or placed sloped terminations. */
 export function railRunLayout(run: THREE.CurvePath<THREE.Vector2>, keepLevel: (point: THREE.Vector2) => boolean,
-  termination: 'auto' | 'regular' | 'sloped' = 'auto'): {
+  termination: 'auto' | 'regular' | 'sloped' = 'regular'): {
   topRail: THREE.Vector3[]; posts: THREE.Vector3[];
 } {
   const length = run.getLength();

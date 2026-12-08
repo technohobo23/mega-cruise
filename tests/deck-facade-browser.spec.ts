@@ -64,7 +64,7 @@ for (const finish of ['round', 'glass', 'solid', 'straight_glass'] as const) tes
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
-  const walls = finish === 'round' ? [] : [0, 1].flatMap(z => {
+  const walls = finish === 'round' ? [] : [0, 1, 2].flatMap(z => {
     const width = 12 - z;
     return [...Array.from({ length: 6 }, (_, y) => ({ x: width - 1, y, z, edge: 1,
       style: finish === 'straight_glass' ? 'slanted_tinted_glass' : finish === 'glass' ? 'slanted_glass' : 'slanted_solid' })),
@@ -112,7 +112,7 @@ for (const finish of ['round', 'glass', 'solid', 'straight_glass'] as const) tes
       });
       return { maxima, tips };
     }, { levels: [1, 2].map(z => ({ low: deckElevation(z) - DECK_PLATE_THICKNESS, high: deckElevation(z) - 0.01,
-      front: 12 - (z - 1) - 0.5 + deckShellOffsetX(z - 1) - SLANTED_WINDOW_RAKE })) });
+      front: 12 - z - 0.5 + deckShellOffsetX(z) - SLANTED_WINDOW_RAKE })) });
   };
   await page.goto('/');
   const result = await review(), { maxima } = result;
