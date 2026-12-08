@@ -116,9 +116,13 @@ export function isCrewCabin(typeId: RoomTypeId): boolean {
   return typeId === 'staff_cabin';
 }
 
-/** Food, entertainment (fun), and utility rooms — including toilets. Not passenger/crew cabins. */
+/**
+ * Food, entertainment (fun), and utility rooms — including toilets — plus Medbay.
+ * Not passenger/crew cabins or other ops (brig, etc.).
+ */
 export function isJanitorEligibleRoom(room: Pick<RoomInstance, 'typeId'>): boolean {
   if (isPassengerCabin(room.typeId) || isCrewCabin(room.typeId)) return false;
+  if (room.typeId === 'medbay') return true;
   return JANITOR_CATEGORIES.has(ROOM_CATALOG[room.typeId].category);
 }
 

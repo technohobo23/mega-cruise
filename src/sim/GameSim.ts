@@ -3234,13 +3234,16 @@ export class GameSim {
         (room.typeId === 'toilet' ||
           room.typeId === 'buffet' ||
           room.typeId === 'theater' ||
-          room.typeId === 'restaurant')
+          room.typeId === 'restaurant' ||
+          room.typeId === 'medbay')
       ) {
         if (!room.broken) {
           room.broken = true;
           this.voyageClogsCount += 1;
           this.pushLog(
-            room.typeId === 'theater' || room.typeId === 'restaurant'
+            room.typeId === 'theater' ||
+              room.typeId === 'restaurant' ||
+              room.typeId === 'medbay'
               ? `Room ${room.code} (${def.name}) went non-op — filthy & uncovered after a full day! Needs a Janitor!`
               : `Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`,
             'warn'

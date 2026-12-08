@@ -524,8 +524,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     preferredRole: 'medic',
     operatingRoles: ['medic'],
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell (Tier 3); requires Ship Medic (1 per 4 cells).',
+    description:
+      'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell — Health scales with Medic coverage (1 per 4 cells; none → closed). Uncovered filthy Medbays go non-op after ~1 voyage day. Janitor optional for dirt.',
     chaosHint: 'Unlocks safe quarantine & cure options during Norovirus outbreaks.',
   },
   deluxe_cabin: {
@@ -1073,7 +1075,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerDay: 120,
     requiredTier: 1,
-    perkSummary: `Food, entertainment & utility (incl. toilets): cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
+    perkSummary: `Food, entertainment, utility (incl. toilets) & Medbay: cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
   },
   housekeeping: {
     label: 'Housekeeping',
