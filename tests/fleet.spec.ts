@@ -63,6 +63,26 @@ test('purchase validation leaves fleet and funds untouched on failure', () => {
   expect(locked.getOwnedShips()).toHaveLength(1);
 });
 
+test('selling only the active fleet ship pays trade-in and selects the first remaining ship', () => {
+  const sim = simulation();
+  expect(sim.purchaseVessel('party_ferry').ok).toBe(true);
+  expect(sim.purchaseVessel('resort_liner').ok).toBe(true);
+  expect(sim.getSnapshot().activeShipId).toBe('ship-3');
+
+  expect(sim.sellVessel('ship-2').ok).toBe(false);
+  expect(sim.sellVessel('ship-3')).toEqual({ ok: true });
+  expect(sim.getSnapshot().funds).toBe(162_000);
+  expect(sim.getSnapshot().activeShipId).toBe('ship-1');
+  expect(sim.getOwnedShips().map((ship) => ship.id)).toEqual(['ship-1', 'ship-2']);
+
+  expect(sim.sellVessel('ship-1')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 166_000, vesselClassId: 'party_ferry' });
+  expect(sim.sellVessel('ship-1').ok).toBe(false);
+  expect(sim.sellVessel('ship-2')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: null, fleet: [], vesselClassId: 'coastal_bucket' });
+  expect(sim.getOwnedShips()).toHaveLength(0);
+});
+
 test('multiple Starter Boats can be purchased without trading in existing boats, including after reload', () => {
   const sim = simulation();
   for (let i = 0; i < 3; i++) expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);

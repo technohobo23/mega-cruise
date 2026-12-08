@@ -1039,18 +1039,22 @@ export class SimHud {
     if (selector && selectorSig !== this.lastFleetSelectorSig) {
       this.lastFleetSelectorSig = selectorSig;
       const emptyBerth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => !snap.fleet.some((ship) => ship.berth === i));
-      const activeShip = snap.fleet.find((ship) => ship.id === snap.activeShipId)!;
+      const activeShip = snap.fleet.find((ship) => ship.id === snap.activeShipId);
       selector.innerHTML = `
         <div class="fleet-selector-head">Active boat <span>${snap.fleet.length}/${MAX_BERTHS} berths</span></div>
         <div class="boat-selector-list" role="group" aria-label="Select active boat">
-          ${snap.fleet.map((ship) => `<button type="button" class="boat-select-btn${ship.id === snap.activeShipId ? ' active' : ''}" data-select-ship="${ship.id}"
-            aria-label="${VESSEL_CLASSES[ship.vesselClassId].name}, Berth ${ship.berth + 1}" aria-pressed="${ship.id === snap.activeShipId}"
-            title="Berth ${ship.berth + 1} · ${VESSEL_CLASSES[ship.vesselClassId].name}" ${!inDrydock ? 'disabled' : ''}>
-            ${hudIconMarkup(FLEET_ICONS[ship.vesselClassId])}<span class="boat-berth-number">${ship.berth + 1}</span>
-          </button>`).join('')}
+          ${snap.fleet.map((ship) => {
+            return `<div class="boat-selector-item">
+              <button type="button" class="boat-select-btn${ship.id === snap.activeShipId ? ' active' : ''}" data-select-ship="${ship.id}"
+                aria-label="${VESSEL_CLASSES[ship.vesselClassId].name}, Berth ${ship.berth + 1}" aria-pressed="${ship.id === snap.activeShipId}"
+                title="Berth ${ship.berth + 1} · ${VESSEL_CLASSES[ship.vesselClassId].name}" ${!inDrydock ? 'disabled' : ''}>
+                ${hudIconMarkup(FLEET_ICONS[ship.vesselClassId])}<span class="boat-berth-number">${ship.berth + 1}</span>
+              </button>
+            </div>`;
+          }).join('')}
         </div>
-        <div class="fleet-current-name">${VESSEL_CLASSES[activeShip.vesselClassId].name} · Berth ${activeShip.berth + 1}</div>
-        <div class="fleet-hint">${inDrydock ? `${emptyBerth === undefined ? 'All five berths occupied' : `Berth ${emptyBerth + 1} empty`} · Select a boat to activate it` : 'Return to drydock to switch boats'}</div>`;
+        <div class="fleet-current-name">${activeShip ? `${VESSEL_CLASSES[activeShip.vesselClassId].name} · Berth ${activeShip.berth + 1}` : 'No ship selected'}</div>
+        <div class="fleet-hint">${inDrydock ? `${emptyBerth === undefined ? 'All five berths occupied' : `Berth ${emptyBerth + 1} empty`}${activeShip ? ' · Select a boat to activate it' : ' · Buy a new ship in Ship Upgrades'}` : 'Return to drydock to switch boats'}</div>`;
       selector.querySelectorAll<HTMLButtonElement>('[data-select-ship]').forEach((button) => {
         button.addEventListener('click', () => {
           const result = this.sim.selectShip(button.dataset.selectShip!);
@@ -1534,6 +1538,7 @@ export class SimHud {
 
     if (menu === 'shipyard') {
       const v = VESSEL_CLASSES[snap.vesselClassId];
+      const activeShip = snap.fleet.find((ship) => ship.id === snap.activeShipId);
       const nextId = VESSEL_ORDER[VESSEL_ORDER.indexOf(snap.vesselClassId) + 1];
       const nextV = nextId ? VESSEL_CLASSES[nextId] : null;
       const hullMaxed = snap.hullWidth >= v.maxWidth && snap.hullHeight >= v.maxHeight;
@@ -1609,9 +1614,10 @@ export class SimHud {
         <div class="submenu-grid wide">
           <div class="card ${snap.hullAtMaxStats ? 'owned' : ''}">
             <div class="card-head">
-              <strong>Current Ship: ${v.name}</strong>
-              ${v.fixedStructure ? '<span class="pill ok-pill">Tier 5 · Full Size</span>' : snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/5</span>`}
+              <strong>${activeShip ? `Current Ship: ${v.name}` : 'No Ship Selected'}</strong>
+              ${activeShip ? (v.fixedStructure ? '<span class="pill ok-pill">Tier 5 · Full Size</span>' : snap.hullAtMaxStats ? '<span class="pill warn-pill">MAXED OUT</span>' : `<span class="pill ok-pill">Tier ${v.tier}/5</span>`) : '<span class="pill locked-pill">EMPTY FLEET</span>'}
             </div>
+            ${activeShip ? `
             <div class="card-meta">
               Top Deck ${snap.hullWidth}×${snap.hullHeight} (max ${v.maxWidth}×${v.maxHeight}) · ${snap.deckCount}/${v.maxDecks} Decks · ${snap.capacity}/${v.maxCapacity} Max Guests
             </div>
@@ -1624,6 +1630,14 @@ export class SimHud {
                 ${decksMaxed ? 'Decks Maxed' : `+Add Upper Deck ($${deckCost.toLocaleString()}${snap.builderDiscountPct > 0 ? ` · -${snap.builderDiscountPct}%` : ''})`}
               </button>
             </div>`}
+            ${activeShip ? `<div class="row" style="margin-top:8px;">
+              <button type="button" class="danger-btn" data-sell-vessel="${activeShip.id}" ${!inDrydock ? 'disabled' : ''}>
+                ${!inDrydock ? 'Return to Drydock to Sell' : `Sell Selected Ship (+$${v.tradeInValue.toLocaleString()})`}
+              </button>
+            </div>` : ''}
+            ` : `
+            <div class="card-sub">No ship is currently selected. Purchase a ship below to occupy an available berth.</div>
+            `}
           </div>
           ${nextCard}
         </div>
@@ -2530,6 +2544,14 @@ export class SimHud {
           this.showToast('New Vessel Class commissioned!', 'ok');
           soundFx.playUpgrade();
         }
+      });
+    });
+
+    container.querySelectorAll<HTMLElement>('[data-sell-vessel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const res = this.sim.sellVessel(btn.dataset.sellVessel!);
+        if (!res.ok && res.message) this.showToast(res.message, 'err');
+        else this.showToast('Selected ship sold. Trade-in proceeds added to cash.', 'ok');
       });
     });
 

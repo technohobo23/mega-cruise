@@ -595,7 +595,7 @@ export interface LogEntry {
 }
 
 export interface SimSnapshot {
-  activeShipId: string;
+  activeShipId: string | null;
   fleet: FleetShip[];
   phase: VoyagePhase;
   voyageNumber: number;
