@@ -663,8 +663,10 @@ export interface SimSnapshot {
   selectedRoute: string[];
   currentLegIndex: number;
   legProgress: number; // 0..1
-  /** Local solar hour shared by the ship, dock, sky, and water. */
+  /** Local solar hour shared by the ship, dock, sky, and water. Frozen in drydock/docked. */
   timeOfDay: number;
+  /** True while drydock or post-voyage docked — clock and tick-driven systems paused. */
+  timeFrozen: boolean;
   cruiseDay: number;
   selectedCruiseLength: CruiseLengthId;
   unlockedCruiseLengths: CruiseLengthId[];

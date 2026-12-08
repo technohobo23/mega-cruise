@@ -31,7 +31,7 @@ import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
-import { DEPARTURE_HOUR, DOCK_DAY_SECONDS, voyageHour, wrapHour } from '@/sim/DayNightCycle';
+import { DEPARTURE_HOUR, voyageHour, wrapHour } from '@/sim/DayNightCycle';
 import {
   cabinDirtSpendMult,
   getAssignedRoomIds,
@@ -518,6 +518,7 @@ export class GameSim {
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
+    this.applyDrydockInstantWork();
     this.pushLog(`Loaded saved ${VESSEL_CLASSES[this.vesselClassId].name} (Voyage #${this.voyageNumber}, $${Math.round(this.funds).toLocaleString()}).`, 'info');
     this.emit();
     return true;
@@ -1853,6 +1854,7 @@ export class GameSim {
       currentLegIndex: this.currentLegIndex,
       legProgress,
       timeOfDay: this.timeOfDay,
+      timeFrozen: this.phase === 'drydock' || this.phase === 'docked',
       cruiseDay: this.cruiseDay,
       selectedCruiseLength: this.selectedCruiseLength,
       unlockedCruiseLengths: [...this.unlockedCruiseLengths],
@@ -2742,6 +2744,7 @@ export class GameSim {
     this.staff.push(member);
     if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
     this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerDay}/day).`, 'good');
+    this.applyDrydockInstantWork();
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
@@ -2764,6 +2767,7 @@ export class GameSim {
     } else {
       this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
     }
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
@@ -2788,6 +2792,7 @@ export class GameSim {
         this.toggleHousekeepingRoom(staffId, roomId);
         return;
       }
+      this.applyDrydockInstantWork();
       this.deckCallbacks.onRoomsChanged?.();
       this.emit();
       return;
@@ -2806,6 +2811,7 @@ export class GameSim {
         this.toggleJanitorRoom(staffId, roomId);
         return;
       }
+      this.applyDrydockInstantWork();
       this.deckCallbacks.onRoomsChanged?.();
       this.emit();
       return;
@@ -2843,6 +2849,7 @@ export class GameSim {
         'info'
       );
     }
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
@@ -2894,6 +2901,7 @@ export class GameSim {
         : `${member.name} covers ${ids.length} cabin(s) · ${used}/${HOUSEKEEPING_BUDGET} cells.`,
       'info'
     );
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
@@ -2949,6 +2957,7 @@ export class GameSim {
         : `${member.name} covers ${ids.length} room(s) · ${used}/${JANITOR_CELL_BUDGET} cells.`,
       'info'
     );
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
@@ -3134,16 +3143,11 @@ export class GameSim {
   }
 
   tick(rawDtSec: number): void {
+    // Drydock / docked are timeless — no clock advance, no tick-driven work.
+    if (this.phase === 'drydock' || this.phase === 'docked') return;
     if (this.speed === 0 || this.activeEvent) return;
 
     const dt = Math.min(rawDtSec, 0.25) * this.speed;
-    if (this.phase === 'drydock' || this.phase === 'docked') {
-      this.timeOfDay = wrapHour(this.timeOfDay + dt * 24 / DOCK_DAY_SECONDS);
-    }
-    if (this.phase === 'drydock') {
-      this.simulateDrydockWork(dt);
-      return;
-    }
     if (this.phase !== 'sailing') return;
     const currentPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
     if (!currentPort) {
@@ -3239,17 +3243,22 @@ export class GameSim {
   }
 
   /**
-   * Drydock instant work (free — no wage drain / no one-time fee):
+   * Drydock is timeless: instant clean/repair runs on enter + staff changes,
+   * never on tick. Free — no wage drain / no one-time fee.
    * Any HK (auto or hand) instantly cleans every passenger cabin;
    * any Janitor cleans every janitor-eligible room (ignore voyage locks).
    * Then any Mechanic instantly repairs every clean (non-filthy) broken room.
    * No cleaner → no clean; no Mechanic → no repair.
+   * Does not emit — callers emit after.
    */
-  private simulateDrydockWork(_dt: number): void {
+  private applyDrydockInstantWork(): boolean {
+    if (this.phase !== 'drydock') return false;
     const housekeepers = this.staff.filter((member) => member.role === 'housekeeping');
     const janitors = this.staff.filter((member) => member.role === 'janitor');
     const mechanics = this.staff.filter((member) => member.role === 'mechanic');
-    if (housekeepers.length === 0 && janitors.length === 0 && mechanics.length === 0) return;
+    if (housekeepers.length === 0 && janitors.length === 0 && mechanics.length === 0) {
+      return false;
+    }
 
     let changed = false;
 
@@ -3299,7 +3308,7 @@ export class GameSim {
       for (const m of mechanics) m.activeRoomId = focus?.id ?? null;
     }
 
-    if (changed) this.emit();
+    return changed;
   }
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
@@ -4095,7 +4104,8 @@ export class GameSim {
     if (this.phase !== 'docked') return;
     this.phase = 'drydock';
     this.passengers = 0;
-    // Keep cleanliness / broken as-is — drydock clean/repair rules decide with staff.
+    // Keep incoming cleanliness / broken; then run timeless instant clean/repair with current staff.
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onSaveRequested?.();
     this.emit();
   }

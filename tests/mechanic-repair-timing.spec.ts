@@ -72,8 +72,7 @@ test('drydock: any janitor cleans role pool; Mechanic repairs; no staff = nothin
     ),
     staff: [],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
+  // No staff on load → timeless drydock does nothing.
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.cleanliness).toBe(20);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(true);
   expect(sim.getSnapshot().rooms.find((r) => r.id === cabinId)!.cleanliness).toBe(30);
@@ -99,19 +98,19 @@ test('drydock: any janitor cleans role pool; Mechanic repairs; no staff = nothin
     tipsEarned: 0,
   };
 
-  // Auto janitor: cleans snack (role pool), not cabin; still broken until Mechanic.
+  // Auto janitor on load: cleans snack (role pool), not cabin; still broken until Mechanic.
   save = sim.exportSaveData();
   sim.importSaveData({
     ...save,
     rooms: (save.rooms as RoomInstance[]).map((r) =>
       r.id === snackId
         ? { ...r, cleanliness: FILTHY_CLEANLINESS_THRESHOLD, broken: true }
-        : r
+        : r.id === cabinId
+          ? { ...r, cleanliness: 30, broken: false }
+          : r
     ),
     staff: [autoJanitor],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.cleanliness).toBe(100);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(true);
   expect(sim.getSnapshot().rooms.find((r) => r.id === cabinId)!.cleanliness).toBe(30);
@@ -122,8 +121,6 @@ test('drydock: any janitor cleans role pool; Mechanic repairs; no staff = nothin
     ...save,
     staff: [autoJanitor, mechanic],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(false);
 });
 
@@ -160,6 +157,7 @@ test('at sea: clean broken takes 1 voyage-day with Mechanic; filthy broken waits
     tipsEarned: 0,
   };
 
+  // Filthy + Mechanic only: drydock can't repair filthy; at sea still blocked.
   const save = sim.exportSaveData();
   sim.importSaveData({
     ...save,
@@ -173,25 +171,29 @@ test('at sea: clean broken takes 1 voyage-day with Mechanic; filthy broken waits
           }
         : r
     ),
-    // No janitor: stays filthy → Mechanic cannot start repair.
     staff: [mechanic],
   });
+  expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
   expect(sim.startVoyage().ok).toBe(true);
   advanceSail(sim, DAY_SEC + 1);
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
 
+  // Fresh voyage with janitor+mechanic; break the room underway (avoid drydock instant repair on load).
   const mid = sim.exportSaveData();
   sim.importSaveData({
     ...mid,
     rooms: (mid.rooms as RoomInstance[]).map((r) =>
-      r.id === id
-        ? { ...r, cleanliness: 80, broken: true, mechanicRepairProgressSec: 0 }
-        : r
+      r.id === id ? { ...r, cleanliness: 100, broken: false, mechanicRepairProgressSec: 0 } : r
     ),
-    // Janitor coverage keeps room clean so 1-day sea repair can finish.
     staff: [mechanic, janitor],
+    selectedCruiseLength: 'weekend',
+    unlockedCruiseLengths: ['day_trip', 'weekend'],
   });
   expect(sim.startVoyage().ok).toBe(true);
+  const live = (sim as unknown as { rooms: RoomInstance[] }).rooms.find((r) => r.id === id)!;
+  live.broken = true;
+  live.cleanliness = 80;
+  live.mechanicRepairProgressSec = 0;
   advanceSail(sim, DAY_SEC * 0.9);
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
   advanceSail(sim, DAY_SEC * 0.2);

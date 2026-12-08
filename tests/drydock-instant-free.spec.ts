@@ -64,10 +64,9 @@ test('auto (unassigned) janitor/HK clean whole role pool in drydock; Mechanic re
       return r;
     }),
     // Auto cleaners only — no hand stations; ignore voyage locks (none in drydock).
+    // importSaveData applies timeless drydock work immediately (no tick).
     staff: [autoJanitor, autoHk],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
 
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.cleanliness).toBe(100);
   expect(sim.getSnapshot().rooms.find((r) => r.id === toiletId)!.cleanliness).toBe(100);
@@ -80,8 +79,6 @@ test('auto (unassigned) janitor/HK clean whole role pool in drydock; Mechanic re
     ...mid,
     staff: [autoJanitor, autoHk, mechanic],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(false);
 });
 
@@ -158,8 +155,7 @@ test('no cleaner → no drydock clean; Mechanic alone cannot clear filthy broken
     ),
     staff: [mechanic],
   });
-  sim.setSpeed(1);
-  sim.tick(0.25);
+  // Mechanic alone cannot clean filthy cabin dirt or repair filthy broken.
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.cleanliness).toBe(
     FILTHY_CLEANLINESS_THRESHOLD
   );

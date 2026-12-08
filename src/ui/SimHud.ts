@@ -619,10 +619,11 @@ export class SimHud {
 
     const phaseEl = document.getElementById('top-phase-pill');
     if (phaseEl) {
+      phaseEl.style.display = 'inline-flex';
       if (snap.phase === 'drydock') {
-        phaseEl.style.display = 'none';
+        this.setTextCached('top-phase-pill', 'Time stopped');
+        if (phaseEl.className !== 'phase-pill docked') phaseEl.className = 'phase-pill docked';
       } else {
-        phaseEl.style.display = 'inline-flex';
         const phaseCls = snap.phase === 'sailing' ? 'phase-pill sailing' : 'phase-pill docked';
         const phaseText =
           snap.phase === 'sailing'
@@ -654,6 +655,7 @@ export class SimHud {
       this.setTextCached('btn-return-now', snap.isPerpetualVoyage ? '⚓ End & Dock' : '⚓ Return to Dock');
     }
     if (speedControls) {
+      // Drydock/docked are timeless — hide pause/speed; voyage-only controls.
       speedControls.style.display = snap.phase === 'sailing' ? 'inline-flex' : 'none';
     }
     for (const sp of [0, 1, 2] as const) {
@@ -2055,7 +2057,7 @@ export class SimHud {
         <div class="card staffing-plan">
           <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
-          ${snap.phase === 'drydock' ? `<div class="guide-ok">Drydock: any HK/Janitor instantly cleans their whole role pool (cabins / service); any Mechanic instantly repairs clean broken rooms. Free — no wage drain.</div>` : ''}
+          ${snap.phase === 'drydock' ? `<div class="guide-ok">Drydock is timeless (clock stopped). Any HK/Janitor instantly cleans their whole role pool on enter/hire/assign; any Mechanic instantly repairs clean broken rooms. Free — no wage drain.</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
           ${(() => {
             const popup = snap.brokenRoomPopup;

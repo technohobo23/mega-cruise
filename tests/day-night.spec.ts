@@ -24,18 +24,16 @@ function advance(sim: GameSim, seconds: number): void {
   for (let i = 0; i < seconds * 4; i++) { clearEvent(sim); sim.tick(0.25); }
 }
 
-test('dock cycles through a full day without crew, obeys pause/speed, and saves its solar hour', () => {
+test('drydock is timeless — clock frozen; save still preserves solar hour', () => {
   const sim = simulation();
   expect(sim.getSnapshot().timeOfDay).toBe(9);
-  advance(sim, DOCK_DAY_SECONDS / 2);
-  expect(sim.getSnapshot().timeOfDay).toBeCloseTo(21, 8);
-  expect(sampleDayNight(sim.getSnapshot().timeOfDay).night).toBe(1);
-  sim.setSpeed(0);
-  advance(sim, 10);
-  expect(sim.getSnapshot().timeOfDay).toBeCloseTo(21, 8);
+  expect(sim.getSnapshot().timeFrozen).toBe(true);
+  sim.setSpeed(1);
+  advance(sim, DOCK_DAY_SECONDS);
+  expect(sim.getSnapshot().timeOfDay).toBe(9);
   sim.setSpeed(2);
-  advance(sim, DOCK_DAY_SECONDS / 4);
-  expect(sim.getSnapshot().timeOfDay).toBeCloseTo(9, 8);
+  advance(sim, DOCK_DAY_SECONDS / 2);
+  expect(sim.getSnapshot().timeOfDay).toBe(9);
   const restored = simulation();
   restored.importSaveData(sim.exportSaveData());
   expect(restored.getSnapshot().timeOfDay).toBe(sim.getSnapshot().timeOfDay);
