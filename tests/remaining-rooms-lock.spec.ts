@@ -52,18 +52,17 @@ function baseUnlockSave(sim: GameSim) {
   };
 }
 
-function dirtToBrokenOrNot(
-  sim: GameSim,
-  roomId: string,
-  expectBroken: boolean
-): void {
+/** Filth alone never auto-closes; short sail only checks dirt swing. */
+function dirtStaysOpenWhenFilthy(sim: GameSim, roomId: string): void {
   expect(sim.placeRoom('bunk', 20, 1, 0).ok).toBe(true);
   const save = sim.exportSaveData();
   const rooms = save.rooms as RoomInstance[];
   sim.importSaveData({
     ...save,
     rooms: rooms.map((r) =>
-      r.id === roomId ? { ...r, cleanliness: 5, broken: false } : r
+      r.id === roomId
+        ? { ...r, cleanliness: 5, broken: false, filthyDayProgressSec: 0 }
+        : r
     ),
     staff: [],
   });
@@ -71,7 +70,7 @@ function dirtToBrokenOrNot(
   advanceSail(sim, 2);
   const room = sim.getSnapshot().rooms.find((r) => r.id === roomId)!;
   expect(room.cleanliness).toBeLessThanOrEqual(4);
-  expect(room.broken).toBe(expectBroken);
+  expect(room.broken).toBe(false);
 }
 
 test('leisure pools: no ops roles; janitor dirt; stay open filthy', () => {
@@ -89,7 +88,7 @@ test('leisure pools: no ops roles; janitor dirt; stay open filthy', () => {
   const id = sim.getRoomAt(1, 3, 0)!.id;
   const info = sim.computeRoomStaffingMap()[id];
   expect(info.multiplier).toBe(1);
-  dirtToBrokenOrNot(sim, id, false);
+  dirtStaysOpenWhenFilthy(sim, id);
 });
 
 test('Waterslide + FlowRider: no entertainer ops; janitor dirt; stay open filthy', () => {
@@ -103,12 +102,12 @@ test('Waterslide + FlowRider: no entertainer ops; janitor dirt; stay open filthy
   }
 });
 
-test('Cabana: strict bartender coverage; filthy → non-op', () => {
+test('Cabana: strict bartender coverage; filth does not auto-close', () => {
   const def = ROOM_CATALOG.cabana;
   expect(def.operatingRoles).toEqual(['bartender']);
   expect(def.strictCoverageThroughput).toBe(true);
   expect(def.unstaffedMultiplier).toBe(0);
-  expect(roomGoesNonOpWhenFilthy('cabana')).toBe(true);
+  expect(roomGoesNonOpWhenFilthy('cabana')).toBe(false);
 
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData(baseUnlockSave(sim));
@@ -132,29 +131,26 @@ test('Cabana: strict bartender coverage; filthy → non-op', () => {
   sim.importSaveData({ ...sim.exportSaveData(), staff: [bartender] });
   expect(sim.computeRoomStaffingMap()[id].multiplier).toBe(1);
 
-  dirtToBrokenOrNot(sim, id, true);
+  dirtStaysOpenWhenFilthy(sim, id);
 });
 
-test('Food venues: strict coverage; waiter spend on specialty; filthy rules', () => {
+test('Food venues: strict coverage; waiter spend on specialty; no filthy auto-close', () => {
   for (const typeId of FOOD_VENUE_IDS) {
     const def = ROOM_CATALOG[typeId];
     expect(def.strictCoverageThroughput).toBe(true);
     expect(def.unstaffedMultiplier).toBe(0);
     expect(def.comboRole).toBeFalsy();
+    expect(roomGoesNonOpWhenFilthy(typeId)).toBe(false);
     if (isSpecialtyRestaurant(typeId)) {
       expect(def.spendRoles).toEqual(['waiter']);
       expect(def.spendStaffBonus).toBe(1.12);
-      expect(roomGoesNonOpWhenFilthy(typeId)).toBe(true);
     } else if (typeId === 'hot_dog_stand' || typeId === 'pizza_stand') {
-      expect(roomGoesNonOpWhenFilthy(typeId)).toBe(false);
       expect(def.spendRoles).toBeFalsy();
-    } else if (typeId === 'bar' || typeId === 'sushi_bar') {
-      expect(roomGoesNonOpWhenFilthy(typeId)).toBe(true);
     }
   }
   expect(roomGoesNonOpWhenFilthy('snack')).toBe(false);
-  expect(roomGoesNonOpWhenFilthy('cocktail_bar')).toBe(true);
-  expect(roomGoesNonOpWhenFilthy('buffet')).toBe(true);
+  expect(roomGoesNonOpWhenFilthy('cocktail_bar')).toBe(false);
+  expect(roomGoesNonOpWhenFilthy('buffet')).toBe(false);
 
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData(baseUnlockSave(sim));
@@ -194,7 +190,7 @@ test('Food venues: strict coverage; waiter spend on specialty; filthy rules', ()
   expect(withWaiter.multiplier).toBe(1);
   expect(roomSpendStaffFactor('steakhouse', withWaiter)).toBe(1.12);
 
-  dirtToBrokenOrNot(sim, id, true);
+  dirtStaysOpenWhenFilthy(sim, id);
 });
 
 test('Changing room + hallway never dirty/broken; brig janitor dirt stays open; crew cabin spotless', () => {

@@ -104,7 +104,7 @@ test('1 medic → 100% Health; janitor alone does not open Medbay', () => {
   expect(full.status).toBe('staffed');
 });
 
-test('uncovered filthy Medbay goes non-op (broken) after day-filth', () => {
+test('uncovered filthy Medbay stays open until a filthy-day break roll', () => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   const id = placeMedbay2x2(sim);
   expect(sim.placeRoom('bunk', 6, 1, 0).ok).toBe(true);
@@ -114,7 +114,7 @@ test('uncovered filthy Medbay goes non-op (broken) after day-filth', () => {
   sim.importSaveData({
     ...save,
     rooms: rooms.map((r) =>
-      r.id === id ? { ...r, cleanliness: 5, broken: false } : r
+      r.id === id ? { ...r, cleanliness: 5, broken: false, filthyDayProgressSec: 0 } : r
     ),
     staff: [],
   });
@@ -123,7 +123,8 @@ test('uncovered filthy Medbay goes non-op (broken) after day-filth', () => {
   advanceSail(sim, 2);
   const room = sim.getSnapshot().rooms.find((r) => r.id === id)!;
   expect(room.cleanliness).toBeLessThanOrEqual(4);
-  expect(room.broken).toBe(true);
+  // Filth never auto-closes — still needs medic for Health, but not broken yet.
+  expect(room.broken).toBe(false);
   expect(sim.computeRoomStaffingMap()[id].multiplier).toBe(0);
   expect(sim.computeRoomStaffingMap()[id].status).toBe('closed');
 });

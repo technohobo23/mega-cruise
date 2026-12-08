@@ -144,7 +144,7 @@ test('Bartender on Theater bumps spend only — Fun stays entertainer coverage',
   expect(full.label.toLowerCase()).toContain('drink spend');
 });
 
-test('uncovered filthy theater goes non-op (broken) after one voyage day', () => {
+test('uncovered filthy theater stays open until a filthy-day break roll', () => {
   expect(DIRT_FULL_SWING).toBe(100);
   expect(DAY_SEC).toBe(24);
 
@@ -158,17 +158,16 @@ test('uncovered filthy theater goes non-op (broken) after one voyage day', () =>
   sim.importSaveData({
     ...save,
     rooms: rooms.map((r) =>
-      r.id === id ? { ...r, cleanliness: 5, broken: false } : r
+      r.id === id ? { ...r, cleanliness: 5, broken: false, filthyDayProgressSec: 0 } : r
     ),
     staff: [],
   });
 
   expect(sim.startVoyage().ok).toBe(true);
-  // From cleanliness 5, uncovered swing hits ≤4 then breaks well before a full day.
   advanceSail(sim, 2);
   const theater = sim.getSnapshot().rooms.find((r) => r.id === id)!;
   expect(theater.cleanliness).toBeLessThanOrEqual(4);
-  expect(theater.broken).toBe(true);
+  expect(theater.broken).toBe(false);
   expect(sim.computeRoomStaffingMap()[id].multiplier).toBe(0);
   expect(sim.computeRoomStaffingMap()[id].status).toBe('closed');
 });

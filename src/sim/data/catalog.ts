@@ -285,7 +285,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Uncovered filthy bars go non-op after ~1 voyage day. Janitor optional for dirt, not for serve.',
+      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt, not for serve.',
     chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
@@ -312,7 +312,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 1,
     preferredRole: 'janitor',
     description:
-      'Serves 4 guests/cell for Health while clean. Runs without a Janitor at first, but uncovered Heads hit filthy→clogged in about one voyage day — then Health capacity drops to zero until crewed & cleared.',
+      'Serves 4 guests/cell for Health while open. Filth never closes Heads by itself — uncovered toilets get filthy in ~1 voyage day (Happy hit) and risk breaking (Mechanic must repair). Janitor optional for dirt.',
     chaosHint: 'Unlocks Code Brown clogs & Poop Cruise escalations.',
   },
   slots: {
@@ -418,7 +418,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Uncovered filthy buffets go non-op after ~1 voyage day. Janitor optional for dirt, not for throughput.',
+      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt, not for throughput.',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
@@ -455,7 +455,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Max-tier Food (Tier 3): $190/diner! Needs Executive Chefs (1 per 4 cells) — Fed scales with coverage (none → closed). Station a Waiter for service spend (+12%). Uncovered filthy kitchens go non-op after ~1 voyage day. Janitor optional for dirt.',
+      'Max-tier Food (Tier 3): $190/diner! Needs Executive Chefs (1 per 4 cells) — Fed scales with coverage (none → closed). Station a Waiter for food/service spend (+12%, not drinks). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks Executive Chefs, Waiters & Celebrity Chef Meltdowns.',
   },
   blackjack: {
@@ -527,7 +527,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell — Health scales with Medic coverage (1 per 4 cells; none → closed). Uncovered filthy Medbays go non-op after ~1 voyage day. Janitor optional for dirt.',
+      'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell — Health scales with Medic coverage (1 per 4 cells; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks safe quarantine & cure options during Norovirus outbreaks.',
   },
   deluxe_cabin: {
@@ -627,7 +627,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2). Needs Bartenders (1 per 4 cells) — Fun scales with coverage (none → closed). Uncovered filthy cabanas go non-op after ~1 voyage day. Janitor optional for dirt.',
+      'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2). Needs Bartenders (1 per 4 cells) — Fun scales with coverage (none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Place beside a pool or anywhere you want a shaded retreat. Guests can relax in swimwear or regular clothes.',
   },
   swimming_pool: {
@@ -796,7 +796,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 5,
     description:
-      'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! Needs Entertainers (1 per 5 cells) — Fun scales with coverage (none → dark). Station a Bartender for show-bar spend (+12%). Uncovered filthy theaters go non-op after ~1 voyage day. Janitor optional for dirt.',
+      'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! Needs Entertainers (1 per 5 cells) — Fun scales with coverage (none → dark). Station a Bartender for show-bar spend (+12%). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks Vegas Magician Heists & Broadway Diva Meltdowns.',
   },
   brig: {
@@ -1028,6 +1028,29 @@ export const JANITOR_CELL_BUDGET = 18;
  */
 export const DIRT_FULL_SWING = 100;
 
+/** Cleanliness at or below this counts as filthy for break-risk streaks. */
+export const FILTHY_CLEANLINESS_THRESHOLD = 4;
+
+/**
+ * Break risk after each voyage-day spent filthy & uncovered (janitor/HK).
+ * First filthy day 10%, then +15% per consecutive filthy day, capped at 85%.
+ * Filth never auto-closes a room — only a failed roll (or event) sets `broken`.
+ */
+export const FILTHY_BREAK_RISK = {
+  firstDay: 0.1,
+  perExtraDay: 0.15,
+  cap: 0.85,
+} as const;
+
+/** Chance a room breaks after N consecutive filthy uncovered voyage-days (N ≥ 1). */
+export function filthyBreakChance(consecutiveFilthyDays: number): number {
+  if (consecutiveFilthyDays <= 0) return 0;
+  return Math.min(
+    FILTHY_BREAK_RISK.cap,
+    FILTHY_BREAK_RISK.firstDay + (consecutiveFilthyDays - 1) * FILTHY_BREAK_RISK.perExtraDay
+  );
+}
+
 /** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
 export type CabinIdealCellRange = { min: number; max: number };
 
@@ -1109,7 +1132,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Bars, Cocktail Bars & Cabanas (required) — pours drinks; Grand Theater show-bar (+spend). Theater Fun still needs Entertainers. Pool Deck uses Waiters.',
+    perkSummary: 'Bars, Cocktail Bars & Cabanas (required) — pours drinks; Grand Theater show-bar (+spend). Theater Fun still needs Entertainers.',
   },
   entertainer: {
     label: 'Entertainer',
@@ -1130,7 +1153,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 800,
     wagePerDay: 300,
     requiredTier: 2,
-    perkSummary: 'Repairs broken service rooms underway or in Drydock, shrinking costly downtime after clogs and breakdowns.',
+    perkSummary: 'Only role that clears `broken` underway or in Drydock. Filthy rooms risk breaking — cleaning alone will not restore them.',
   },
   dealer: {
     label: 'Casino Dealer',
@@ -1153,7 +1176,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 650,
     wagePerDay: 250,
     requiredTier: 1,
-    perkSummary: 'Hireable from Day 1 — service bonus at Michelin & specialty restaurants; optional drink spend on Slot Floors & Pool Deck.',
+    perkSummary: 'Hireable from Day 1 — food/service spend at Michelin & specialty restaurants; optional drink spend on Slot Floors, Pool Deck & Blackjack.',
   },
   medic: {
     label: 'Ship Medic',

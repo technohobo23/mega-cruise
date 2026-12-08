@@ -20,7 +20,6 @@ function venue(id: FoodVenueId, name: string, shortLabel: string, color: number,
   const restaurant = restaurantIds.has(id);
   const bar = id === 'bar';
   const sushi = id === 'sushi_bar';
-  const stand = id === 'hot_dog_stand' || id === 'pizza_stand';
   const kitchenOps = restaurant || sushi;
   return {
     id, name, shortLabel, category: 'food', cost,
@@ -54,11 +53,9 @@ function venue(id: FoodVenueId, name: string, shortLabel: string, color: number,
           : 'Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (none → closed).'
     }${
       restaurant
-        ? ' Station a Waiter for service spend (+12%). Uncovered filthy kitchens go non-op after ~1 voyage day.'
-        : bar || sushi
-          ? ' Uncovered filthy venues go non-op after ~1 voyage day.'
-          : ''
-    } Janitor optional for dirt${stand ? ' (stands stay open when filthy)' : ''}.`,
+        ? ' Station a Waiter for food/service spend (+12%, not drinks).'
+        : ''
+    } Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.`,
     chaosHint: 'Start with one compact kiosk; expand the zone to grow a connected kitchen and matching dining space.',
   };
 }

@@ -1284,7 +1284,7 @@ export class SimHud {
         : '';
 
     const staffingBadgeHtml =
-      stInfo && stInfo.requiredStaffCount > 0
+      stInfo && (stInfo.requiredStaffCount > 0 || def.optionalCrew)
         ? stInfo.status === 'closed'
           ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until crewed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
           : stInfo.status === 'understaffed'
@@ -1398,7 +1398,13 @@ export class SimHud {
       ${staffingBadgeHtml}
       ${sizeFitHtml}
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
-      <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
+      <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${
+        room.broken
+          ? '<span class="pill warn-pill">⚠ BROKEN — needs Mechanic</span>'
+          : room.cleanliness <= 4
+            ? '<span class="pill warn-pill">⚠ Filthy — may break</span>'
+            : ''
+      }</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
       ${upgradeHtml}
       ${staffPicker}

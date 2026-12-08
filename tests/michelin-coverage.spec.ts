@@ -123,10 +123,10 @@ test('Waiter alone does not open Michelin; 2 chefs → 100% Fed + spend bump', (
   expect(full.multiplier).toBe(1);
   expect(full.coveringStaffCount).toBe(2);
   expect(roomSpendStaffFactor('restaurant', full)).toBe(ROOM_CATALOG.restaurant.spendStaffBonus);
-  expect(full.label.toLowerCase()).toContain('drink spend');
+  expect(full.label.toLowerCase()).toContain('service spend');
 });
 
-test('uncovered filthy Michelin goes non-op (broken) after day-filth', () => {
+test('uncovered filthy Michelin stays open until a filthy-day break roll', () => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   const id = placeMichelin3x2(sim);
   expect(sim.placeRoom('bunk', 6, 1, 0).ok).toBe(true);
@@ -136,7 +136,7 @@ test('uncovered filthy Michelin goes non-op (broken) after day-filth', () => {
   sim.importSaveData({
     ...save,
     rooms: rooms.map((r) =>
-      r.id === id ? { ...r, cleanliness: 5, broken: false } : r
+      r.id === id ? { ...r, cleanliness: 5, broken: false, filthyDayProgressSec: 0 } : r
     ),
     staff: [],
   });
@@ -145,7 +145,7 @@ test('uncovered filthy Michelin goes non-op (broken) after day-filth', () => {
   advanceSail(sim, 2);
   const room = sim.getSnapshot().rooms.find((r) => r.id === id)!;
   expect(room.cleanliness).toBeLessThanOrEqual(4);
-  expect(room.broken).toBe(true);
+  expect(room.broken).toBe(false);
   expect(sim.computeRoomStaffingMap()[id].multiplier).toBe(0);
   expect(sim.computeRoomStaffingMap()[id].status).toBe('closed');
 });

@@ -6,6 +6,8 @@ import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
   DIRT_FULL_SWING,
+  FILTHY_CLEANLINESS_THRESHOLD,
+  filthyBreakChance,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
@@ -38,8 +40,9 @@ import {
   isCrewCabin,
   isJanitorEligibleRoom,
   isNeverDirtyRoom,
-  roomGoesNonOpWhenFilthy,
   isPassengerCabin,
+  roomWantsSharedServiceRole,
+  SHARED_SERVICE_SPEND_ROLES,
   isStaffAssignedToRoom,
   janitorBudgetRemaining,
   janitorCellCostForRoom,
@@ -660,13 +663,27 @@ export class GameSim {
       }
     }
 
-    // Track total demanded cells per role across rooms without manual coverage so floating staff split cleanly
+    // Track total demanded cells per role across rooms without manual coverage so floating staff split cleanly.
+    // Optional-crew Waiter/Bartender rooms join the shared service pool (not this map) so one floater
+    // is not double-counted across slots + blackjack + Michelin.
     const floatingDemandCells = new Map<StaffRole, number>();
     for (const r of this.rooms) {
       const def = ROOM_CATALOG[r.typeId];
       if (!def.operatingRoles || def.operatingRoles.length === 0) continue;
       for (const role of def.operatingRoles) {
+        if (def.optionalCrew && SHARED_SERVICE_SPEND_ROLES.includes(role)) continue;
         floatingDemandCells.set(role, (floatingDemandCells.get(role) ?? 0) + r.cells.length);
+      }
+    }
+
+    const sharedServiceDemandCells = new Map<StaffRole, number>();
+    for (const r of this.rooms) {
+      for (const role of SHARED_SERVICE_SPEND_ROLES) {
+        if (!roomWantsSharedServiceRole(r.typeId, role)) continue;
+        sharedServiceDemandCells.set(
+          role,
+          (sharedServiceDemandCells.get(role) ?? 0) + r.cells.length
+        );
       }
     }
 
@@ -693,8 +710,8 @@ export class GameSim {
         if (isPassengerCabin(r.typeId) && !hkCovered) {
           label = 'Needs Housekeeping';
         } else if (r.typeId === 'toilet' && !janitorCovered && !r.broken) {
-          // Health serve stays up until dirt day-swing clogs the Head.
-          label = 'Self-Serve Health · Janitor prevents day-filth clog';
+          // Health stays up while open; filth risks a break roll (Mechanic repairs).
+          label = 'Self-Serve Health · Janitor prevents filthy break risk';
         } else if (isJanitorEligibleRoom(r) && !janitorCovered && !isCrewCabin(r.typeId)) {
           label = 'Needs Janitor';
         }
@@ -749,7 +766,10 @@ export class GameSim {
       let floatingCoverage = 0;
       for (const role of roles) {
         const freeCount = unassignedByRole.get(role) ?? 0;
-        const demand = floatingDemandCells.get(role) ?? 0;
+        const demand =
+          def.optionalCrew && SHARED_SERVICE_SPEND_ROLES.includes(role)
+            ? sharedServiceDemandCells.get(role) ?? 0
+            : floatingDemandCells.get(role) ?? 0;
         if (freeCount > 0 && demand > 0) {
           floatingCoverage += freeCount * (r.cells.length / demand) * autoEfficiency;
         }
@@ -760,6 +780,7 @@ export class GameSim {
       const roleLabel = STAFF_ROLE_INFO[primaryRole].label;
 
       // Spend-only roles (e.g. Waiter on Blackjack) do not gate Fun covering.
+      // Unassigned Waiter/Bartender share one pool with optional-crew rooms (slots/pool).
       const spendRoles = def.spendRoles ?? [];
       let spendCoveringStaffCount = 0;
       if (spendRoles.length > 0) {
@@ -769,12 +790,17 @@ export class GameSim {
         let spendFloating = 0;
         for (const role of spendRoles) {
           const freeCount = unassignedByRole.get(role) ?? 0;
-          // Share floating spend-crew across rooms that list this spend role.
-          let spendDemandCells = 0;
-          for (const other of this.rooms) {
-            const otherSpend = ROOM_CATALOG[other.typeId].spendRoles;
-            if (otherSpend?.includes(role)) spendDemandCells += other.cells.length;
-          }
+          const spendDemandCells = SHARED_SERVICE_SPEND_ROLES.includes(role)
+            ? sharedServiceDemandCells.get(role) ?? 0
+            : (() => {
+                let cells = 0;
+                for (const other of this.rooms) {
+                  if (ROOM_CATALOG[other.typeId].spendRoles?.includes(role)) {
+                    cells += other.cells.length;
+                  }
+                }
+                return cells;
+              })();
           if (freeCount > 0 && spendDemandCells > 0) {
             spendFloating += freeCount * (r.cells.length / spendDemandCells) * autoEfficiency;
           }
@@ -838,10 +864,12 @@ export class GameSim {
         }
       } else if (spendRoles.length > 0 && !r.broken && multiplier > 0) {
         const spendLabel = STAFF_ROLE_INFO[spendRoles[0]].label;
+        const spendKind =
+          def.category === 'food' && spendRoles[0] === 'waiter' ? 'service spend' : 'drink spend';
         if (spendCoveringStaffCount > 0.01) {
-          label = `${label} · ${spendLabel} drink spend up`;
+          label = `${label} · ${spendLabel} ${spendKind} up`;
         } else {
-          label = `${label} · ${spendLabel} optional for drink spend`;
+          label = `${label} · ${spendLabel} optional for ${spendKind}`;
         }
       }
 
@@ -1135,10 +1163,10 @@ export class GameSim {
             : estPassengers > 0
               ? 1
               : 0;
-        // Uncovered cabins dirty over the sail — forecast mid-voyage dirt spend (~0.625).
+        // Uncovered cabins hit filthy in ~1 voyage-day — forecast full dirty spend, not mid-dirty.
         const cleanEst = isPassengerCabin(room.typeId)
           ? uncovered.has(room.id)
-            ? cabinDirtSpendMult(50)
+            ? cabinDirtSpendMult(0)
             : cabinDirtSpendMult(90)
           : 0.9;
         estOnboardSpend +=
@@ -3179,9 +3207,10 @@ export class GameSim {
       const before = target.cleanliness;
       const workRate = member.role === 'mechanic' ? 11 : member.role === 'janitor' ? 7 : 5;
       target.cleanliness = clamp(target.cleanliness + workRate * dt, 0, 100);
-      if (target.broken && target.cleanliness >= (member.role === 'mechanic' ? 45 : 75)) {
+      // Only Mechanics clear unified `broken` — Janitor/HK clean dirt but do not repair.
+      if (member.role === 'mechanic' && target.broken && target.cleanliness >= 45) {
         target.broken = false;
-        this.pushLog(`${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
+        this.pushLog(`Mechanic ${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
       }
       changed ||= target.cleanliness !== before;
     }
@@ -3222,28 +3251,32 @@ export class GameSim {
       const delta = (uncovered ? -dirtSwingPerSec : dirtSwingPerSec) * dt;
       room.cleanliness = clamp(room.cleanliness + delta, 0, 100);
 
-      // Covered rooms that were clogged clear once the day-swing restores them.
-      if (!uncovered && room.broken && room.cleanliness >= 38) {
-        room.broken = false;
-        this.pushLog(`Room ${room.code} (${def.name}) is clear again under crew coverage.`, 'good');
-      }
-
-      const hasManualStaff = this.staff.some((s) => isStaffAssignedToRoom(s, room.id));
-      if (
-        room.cleanliness <= 4 &&
-        uncovered &&
-        !hasManualStaff &&
-        roomGoesNonOpWhenFilthy(room.typeId)
-      ) {
-        if (!room.broken) {
-          room.broken = true;
-          this.voyageClogsCount += 1;
+      // Filth never auto-closes a room. Each voyage-day spent filthy & without real
+      // Janitor/HK coverage: warn, then roll break risk (10% / +15% / cap 85%).
+      // Stationed cooks/mechanics/etc. do not count as dirt coverage.
+      if (room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD || !uncovered) {
+        room.consecutiveFilthyDays = 0;
+        room.filthyDayProgressSec = 0;
+      } else {
+        room.filthyDayProgressSec = (room.filthyDayProgressSec ?? 0) + dt;
+        while (room.filthyDayProgressSec >= daySec) {
+          room.filthyDayProgressSec -= daySec;
+          room.consecutiveFilthyDays = (room.consecutiveFilthyDays ?? 0) + 1;
+          if (room.broken) continue;
+          const chance = filthyBreakChance(room.consecutiveFilthyDays);
+          const pct = Math.round(chance * 100);
           this.pushLog(
-            room.typeId === 'toilet'
-              ? `Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`
-              : `Room ${room.code} (${def.name}) went non-op — filthy & uncovered after a full day! Needs a Janitor!`,
+            `Room ${room.code} (${def.name}): Filthy — may break (${pct}% after ${room.consecutiveFilthyDays} filthy day${room.consecutiveFilthyDays === 1 ? '' : 's'}).`,
             'warn'
           );
+          if (Math.random() < chance) {
+            room.broken = true;
+            this.voyageClogsCount += 1;
+            this.pushLog(
+              `Room ${room.code} (${def.name}) broke from neglect — needs a Mechanic (cleaning alone won't fix it)!`,
+              'warn'
+            );
+          }
         }
       }
     }
@@ -3284,23 +3317,15 @@ export class GameSim {
       if (!target) continue;
 
       if (member.role === 'janitor') {
-        // Sailing dirt is coverage-day swing; janitor presence still unclogs once clean enough.
-        if (target.broken && target.cleanliness >= 38) {
-          target.broken = false;
-          this.pushLog(`${member.name} fixed & unclogged Room ${target.code}!`, 'good');
-        }
+        // Sailing dirt is coverage-day swing. Janitors clean; Mechanics repair `broken`.
       } else if (member.role === 'housekeeping') {
         // Cabin dirt is HK coverage-day swing (no separate sail scrub rate).
       } else if (member.role === 'short_order_cook') {
-        // Cooks feed & earn — they do not scrub janitor dirt (Snack can hit 0 clean with a cook).
+        // Cooks feed & earn — they do not scrub janitor dirt or clear `broken`.
         const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
         this.funds += cookRev;
         this.voyageOnboardRev += cookRev;
         this.stats.hunger = clamp(this.stats.hunger + 1.2 * efficiency * dt, 0, 100);
-        if (target.broken && target.cleanliness >= 35) {
-          target.broken = false;
-          this.pushLog(`Short Order Cook ${member.name} cleared the mess in Room ${target.code}!`, 'good');
-        }
       } else if (member.role === 'bartender') {
         const barBoost =
           target.typeId === 'cocktail_bar' || target.typeId === 'bar'
@@ -3344,11 +3369,11 @@ export class GameSim {
         this.stats.boredom = clamp(this.stats.boredom + 1.8 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 1.15 * efficiency * dt, 0, 100);
       } else if (member.role === 'mechanic') {
-        // Mechanics still scrub/repair non-coverage rooms; cabin/service dirt is day-swing.
+        // Mechanics repair unified `broken` underway; cabin/service dirt stays day-swing.
         if (!isPassengerCabin(target.typeId) && !isJanitorEligibleRoom(target)) {
           target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
         }
-        if (target.broken && target.cleanliness >= 24) {
+        if (target.broken) {
           target.broken = false;
           this.pushLog(`Mechanic ${member.name} restored Room ${target.code} while underway!`, 'good');
         }
@@ -3589,11 +3614,14 @@ export class GameSim {
       if (def.category === 'fun') funServe += areaCap;
       if (def.category === 'utility') utilServe += areaCap;
       if (room.typeId === 'medbay') medServe += areaCap;
-      // In-range footprint earns a comfort bonus; undersize drags happiness via sumCabinSizeHappyDrag.
-      const sizeFit = getCabinSizeFit(room);
-      const comfortExtra =
-        this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;
-      happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
+      // Amenity happiness only while the room is operating (not closed / zero throughput).
+      if (staffMult > 0.01) {
+        const sizeFit = getCabinSizeFit(room);
+        const comfortExtra =
+          this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;
+        happyBonus +=
+          (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
+      }
     }
 
     const sizeFitHappyDrag = sumCabinSizeHappyDrag(this.rooms, this.passengers);

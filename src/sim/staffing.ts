@@ -22,7 +22,7 @@ import {
   StaffMember,
   StaffRole,
 } from '@/sim/types';
-import { isSpecialtyRestaurant, SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
+import { SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
 
 export type CabinSizeFitInfo = {
   fit: CabinSizeFit;
@@ -134,24 +134,25 @@ export function isJanitorEligibleRoom(room: Pick<RoomInstance, 'typeId'>): boole
 }
 
 /**
- * Operated food (non snack-tier), Cabana, Theater, Toilet, Medbay:
- * uncovered day-filth → `broken` / non-op. Snack-tier food & leisure pools stay open dirty.
+ * @deprecated Filth no longer auto-closes rooms. Break risk uses filthy-day rolls
+ * (`filthyBreakChance`) for any dirtyable room. Kept as always-false for old tests.
  */
-export function roomGoesNonOpWhenFilthy(typeId: RoomTypeId): boolean {
-  if (
-    typeId === 'toilet' ||
-    typeId === 'buffet' ||
-    typeId === 'theater' ||
-    typeId === 'restaurant' ||
-    typeId === 'medbay' ||
-    typeId === 'cabana' ||
-    typeId === 'cocktail_bar' ||
-    typeId === 'bar' ||
-    typeId === 'sushi_bar'
-  ) {
-    return true;
-  }
-  return isSpecialtyRestaurant(typeId);
+export function roomGoesNonOpWhenFilthy(_typeId: RoomTypeId): boolean {
+  return false;
+}
+
+/** Roles that share one floating pool across optional-crew + spend-crew rooms. */
+export const SHARED_SERVICE_SPEND_ROLES: readonly StaffRole[] = ['waiter', 'bartender'];
+
+/** True when an unassigned Waiter/Bartender should float across this room for spend/optional coverage. */
+export function roomWantsSharedServiceRole(
+  typeId: RoomTypeId,
+  role: StaffRole
+): boolean {
+  if (!SHARED_SERVICE_SPEND_ROLES.includes(role)) return false;
+  const def = ROOM_CATALOG[typeId];
+  if (def.spendRoles?.includes(role)) return true;
+  return Boolean(def.optionalCrew && def.operatingRoles?.includes(role));
 }
 
 /** Housekeeping coverage cost = cabin footprint in cells. */

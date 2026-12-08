@@ -391,8 +391,18 @@ export interface RoomInstance {
   cells: { x: number; y: number; rotation?: PlacementRotation }[];
   /** 0 (filthy / biohazard) to 100 (sparkling). */
   cleanliness: number;
-  /** True if clogged/broken and needs staff attention. */
+  /**
+   * Unified non-op flag (toilet clog, buffet overwhelm, event breaks, filthy-day rolls).
+   * Stays set until a Mechanic repairs — cleaning alone does not clear it.
+   */
   broken: boolean;
+  /**
+   * Consecutive voyage-days spent filthy while uncovered by real Janitor/HK.
+   * Resets when cleanliness rises above filthy or coverage returns. Drives break risk.
+   */
+  consecutiveFilthyDays?: number;
+  /** Progress (seconds) toward the next filthy-day break roll while filthy & uncovered. */
+  filthyDayProgressSec?: number;
 }
 
 export interface StaffMember {
