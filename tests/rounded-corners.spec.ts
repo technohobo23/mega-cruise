@@ -250,7 +250,7 @@ test('slanted front glass has no triangular caps at curved joins and stays benea
       const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), slab = new THREE.Mesh(geometry, material);
       let checked = 0;
       renderer.root.getObjectByName(`deck-walls-${z}`)!.traverse(object => {
-        if (!(object instanceof THREE.Mesh) || Array.isArray(object.material) || object.material.opacity !== 0.72) return;
+        if (!(object instanceof THREE.Mesh) || Array.isArray(object.material) || !object.material.transparent) return;
         const positions = object.geometry.getAttribute('position');
         for (let i = 0; i < positions.count; i++) {
           if (Math.abs(positions.getY(i) - DECK_CLEAR_HEIGHT) > 0.00001) continue;

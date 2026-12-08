@@ -69,7 +69,13 @@ export class WallPanels {
     frame.position.y = WINDOW_BASE_Y;
     frame.rotation.x = -Math.atan2(rake, rise);
     parent.add(frame);
-    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1, length), material);
+    const geometry = new THREE.PlaneGeometry(1, length);
+    if (slanted && isTintedWall(style)) {
+      // Match the original upright glass and corner shading instead of catching overhead light.
+      const normals = geometry.getAttribute('normal');
+      for (let i = 0; i < normals.count; i++) normals.setXYZ(i, 0, -rake / length, rise / length);
+    }
+    const pane = new THREE.Mesh(geometry, material);
     pane.name = 'window-pane';
     pane.position.y = length / 2;
     pane.userData.ownedGeometry = true;

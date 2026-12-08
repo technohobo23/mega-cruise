@@ -21,9 +21,9 @@ import { buildBowMooring } from '@/systems/BowMooring';
 import { buildSternBridge } from '@/systems/SternBridge';
 import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
 import { BOARDING_WIDTH, SHIP_RAIL_Z } from '@/systems/BoardingRamp';
-import { balconyRailSegments, connectedRailRuns, railRunLayout, railSegmentRuns, wallRailGaps } from '@/systems/ShipRails';
+import { balconyRailSegments, connectedRailRuns, railRunLayout, railSegmentRuns, railingRailGaps, wallRailGaps } from '@/systems/ShipRails';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT, RAIL_POST_THICKNESS, RAIL_POST_SPACING, RAIL_THICKNESS } from '@/systems/RailingDimensions';
-import { buildPlacedRailings } from '@/systems/PlacedRailings';
+import { buildPlacedRailings, railingSegments } from '@/systems/PlacedRailings';
 import type { RailingSegment } from '@/core/DeckManager';
 import { ShipStairs, STAIR_OPENING_HALF, STAIR_OPENING_HALF_WIDTH } from '@/systems/ShipStairs';
 import { ParkRoomLayout, parkPoolConnection } from '@/systems/WaterslideLayout';
@@ -948,7 +948,7 @@ export class ShipRenderer {
   private outlineRails(shape: THREE.Shape, elevation: number, gateX: number | null, walls: WallSegment[], offsetX = 0, height = 0, deck = 0): void {
     const gaps = wallRailGaps(walls);
     if (this.boundDeck) {
-      gaps.push(...wallRailGaps(this.boundDeck.getRailings(deck).map(({ x, y, edge }) => ({ x, y, edge }))));
+      gaps.push(...railingRailGaps(this.boundDeck, deck));
       const edge = deckEdgeRemainder(deck, this.vesselClassId);
       for (const cell of this.boundDeck.getDeckCutouts(deck)) gaps.push({
         minX: cell.x - edge - 0.5, maxX: cell.x - edge + 0.5, minZ: cell.y - 0.5, maxZ: cell.y + 0.5,
@@ -973,6 +973,12 @@ export class ShipRenderer {
     const edge = deckEdgeRemainder(deck, this.vesselClassId);
     const joins = this.outsideBands.get(deck)?.paths.flatMap(points => [points[0], points[points.length - 1]])
       .map(p => new THREE.Vector2(p.x - edge, p.y)) ?? [];
+    // Explicit upright ends also keep the adjoining automatic rail upright.
+    if (this.boundDeck) for (const segment of this.boundDeck.getRailings(deck)) {
+      if (segment.termination !== 'regular') continue;
+      for (const points of railingSegments(this.boundDeck, deck, segment, shape))
+        joins.push(...points.map(p => new THREE.Vector2(p.x - edge, p.y)));
+    }
     // Aft terraces, Tiamat's stern canyon and the gangway retain full-height rail ends.
     const sternLimit = this.tiamat ? (deck >= TIAMAT_STERN.canyonStartDeck ? TIAMAT_STERN.canyonLength - 0.5 : -0.5)
       : sternExtension(this.deckCount, deck, undefined, this.vesselClassId) - 0.5;

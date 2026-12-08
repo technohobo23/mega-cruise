@@ -84,6 +84,7 @@ export class ShipDeckScene {
     walls: { dx: number; dy: number; edge: WallEdge; style?: WallStyle; shape?: 'curved' }[];
     doors: { dx: number; dy: number; edge: WallEdge }[];
   } | null = null;
+  private clipboardPlacementActive = false;
   /** Active drag box while the Copy tool is highlighting zones. */
   private copyBoxStart: { x: number; y: number } | null = null;
   private copyBoxEnd: { x: number; y: number } | null = null;
@@ -98,8 +99,6 @@ export class ShipDeckScene {
   constructor(private readonly canvas: HTMLCanvasElement, private readonly scene: THREE.Scene,
     private readonly cameraController: CameraController, private readonly assets: ThreeAssets, private readonly lighting: EnvironmentLighting) {
     this.deckManager = new DeckManager(STARTING_FOOTPRINT.width, STARTING_FOOTPRINT.height, STARTING_FOOTPRINT.decks);
-    // New games start with a blank deck, including the bow.
-    this.deckManager.clearAllWallsAndDoors();
     this.renderer = new ShipRenderer(scene, assets);
     this.agents = new ShipAgents(scene, assets);
     this.agents.setDoorQuery((x, y, edge, z) => this.deckManager.hasDoor(x, y, edge, z));
@@ -190,8 +189,7 @@ export class ShipDeckScene {
         this.hud?.setToolState('select');
       },
       onClearLayout: () => {
-        // Commissioning clears the interior while retaining the new ship's bow glazing.
-        this.deckManager.clearAllWallsAndDoors(true);
+        this.deckManager.clearAllWallsAndDoors();
         this.deckManager.clearAllRoomCellTags();
         this.deckManager.setActiveDeck(this.sim.getSnapshot().vesselClassId === 'tiamat' ? this.deckManager.getDeckCount() - 1 : 0);
         this.updateActiveDeck();
@@ -222,6 +220,7 @@ export class ShipDeckScene {
         if (mode !== this.toolMode || roomType && roomType !== this.buildRoomType) this.placementRotation = 0;
         this.zoneDragStart = this.zoneDragEnd = null;
         this.toolMode = mode;
+        this.clipboardPlacementActive = false;
         if (roomType) this.buildRoomType = roomType;
         if (stairMode) this.stairMode = stairMode;
         if (wallStyle) this.wallStyle = wallStyle;
@@ -255,7 +254,7 @@ export class ShipDeckScene {
       getWallSegments: (z) => this.deckManager.getWallSegments(z),
       onResetShip: () => this.resetToNewShip(),
       getClipboardInfo: () => {
-        if (!this.clipboard) return null;
+        if (!this.clipboard || !this.clipboardPlacementActive || this.sim.getSnapshot().phase !== 'drydock') return null;
         const rooms = this.clipboard.rooms;
         const label =
           rooms.length === 1
@@ -265,7 +264,6 @@ export class ShipDeckScene {
       },
       onCopyRoom: () => this.enterCopyMode(),
       onCancelCopy: () => this.cancelCopyMode(),
-      onPasteRoom: () => this.pasteClipboard(),
       getShowAllCeilings: () => this.renderer.getShowAllCeilings(),
       onToggleShowAllCeilings: () => {
         this.renderer.setShowAllCeilings(!this.renderer.getShowAllCeilings());
@@ -424,7 +422,7 @@ export class ShipDeckScene {
             this.cancelWallPlacement();
           } else if (this.hud.closeMenus()) {
             // Closed open top/bottom submenu drawer
-          } else if (this.toolMode === 'copy') {
+          } else if (this.toolMode === 'copy' || this.clipboardPlacementActive) {
             this.cancelCopyMode();
           } else {
             this.toolMode = 'select';
@@ -513,7 +511,7 @@ export class ShipDeckScene {
       return this.deckManager.hasStair(cell.x, cell.y, z) || Boolean(room && (wholeRoom
         || ROOM_CATALOG[room.typeId].fixedFootprint || this.renderer.hasFurniture(cell.x, cell.y, z)));
     };
-    const targetCell = this.toolMode === 'select'
+    const targetCell = this.toolMode === 'select' && !this.clipboardPlacementActive
       ? canRotate(this.hoveredCell) ? this.hoveredCell : this.selectedCell : null;
     const targetRoom = targetCell
       ? this.sim.getRoomAt(targetCell.x, targetCell.y, z)
@@ -553,7 +551,7 @@ export class ShipDeckScene {
       this.placementRotation = ((this.placementRotation + 1) % 4) as PlacementRotation;
       if (this.zoneDragStart) this.zoneTurns = (this.zoneTurns + 1) % 4;
       this.hud.showToast(`${def.name}: ${this.placementRotation * 90}° · R to rotate`, 'ok');
-    } else if (this.toolMode === 'select' && this.clipboard) {
+    } else if (this.toolMode === 'select' && this.clipboardPlacementActive && this.clipboard) {
       const clip = this.clipboard;
       const rotateCell = (cell: { dx: number; dy: number }) => ({ dx: clip.height - 1 - cell.dy, dy: cell.dx });
       this.clipboard = {
@@ -629,7 +627,7 @@ export class ShipDeckScene {
       const previousSternRows = savedSternBalconyRows(parsed.sim);
       const previousSternVersion = Number(parsed.sim.sternBalconyVersion ?? 0);
       const previousTiamatSternVersion = Number(parsed.sim.tiamatSternVersion ?? 0);
-      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], parsed.bowGlazingVersion !== 1, previousSternRows, previousTiamatSternVersion, previousSternVersion);
+      this.deckManager.importAllWalls(w, h, d, parsed.walls, parsed.doors ?? [], parsed.stairs ?? [], false, previousSternRows, previousTiamatSternVersion, previousSternVersion);
       this.deckManager.importDeckOpenings(parsed.deckOpenings);
       this.deckManager.importRailings(parsed.railings);
       this.deckManager.importLights(parsed.lights);
@@ -836,10 +834,8 @@ export class ShipDeckScene {
       return;
     }
     const cells: HighlightCell[] = [];
-    const hoveredRoom = this.hoveredCell
-      ? this.sim.getRoomAt(this.hoveredCell.x, this.hoveredCell.y, this.deckManager.getActiveDeck()) : undefined;
-    if (this.toolMode === 'select' && this.clipboard && this.hoveredCell && this.sim.getSnapshot().phase === 'drydock'
-      && (!hoveredRoom || hoveredRoom.typeId === 'hallway')) {
+    if (this.toolMode === 'select' && this.clipboardPlacementActive && this.clipboard && this.hoveredCell
+      && this.sim.getSnapshot().phase === 'drydock') {
       const clip = this.clipboard, anchor = this.hoveredCell;
       const z = this.deckManager.getActiveDeck();
       const placements = clip.rooms.map((room) => ({ typeId: room.typeId, rotation: room.rotation,
@@ -1001,7 +997,7 @@ export class ShipDeckScene {
 
   private readonly onPointerDown = (pointer: GridPointer): void => {
     if (pointer.rightButtonDown()) {
-      if (this.toolMode === 'copy') {
+      if (this.toolMode === 'copy' || this.clipboardPlacementActive) {
         this.cancelCopyMode();
         return;
       }
@@ -1132,6 +1128,10 @@ export class ShipDeckScene {
     }
 
     if (this.toolMode === 'select') {
+      if (this.clipboardPlacementActive && this.hoveredCell && this.sim.getSnapshot().phase === 'drydock') {
+        this.pasteClipboard();
+        return;
+      }
       const furniture = this.renderer.pickFurniture(
         GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas), this.deckManager.getActiveDeck());
       if (!furniture && !this.hoveredCell) return;
@@ -1408,6 +1408,7 @@ export class ShipDeckScene {
   /** Ctrl+C / Copy button: enter box-highlight mode so players can grab zones without over-dragging. */
   private enterCopyMode(): void {
     this.toolMode = 'copy';
+    this.clipboardPlacementActive = false;
     this.copyBoxStart = null;
     this.copyBoxEnd = null;
     this.selectedCell = null;
@@ -1419,15 +1420,16 @@ export class ShipDeckScene {
     this.redrawSelection();
     this.redrawHover();
     this.hud.showToast(
-      'Copy mode — drag a box around whole zones (or click one), then paste with Ctrl+V. Esc cancels.',
+      'Copy mode — drag a box around whole zones (or click one), then click to place the ghost. Esc cancels.',
       'ok'
     );
   }
 
-  /** Esc / Cancel button / right-click: leave copy mode without changing the clipboard. */
+  /** Esc / Cancel button / right-click: stop copying or placing without changing the clipboard. */
   private cancelCopyMode(): void {
     this.copyBoxStart = null;
     this.copyBoxEnd = null;
+    this.clipboardPlacementActive = false;
     this.toolMode = 'select';
     this.hud.setToolState('select');
     this.redrawHover();
@@ -1495,6 +1497,7 @@ export class ShipDeckScene {
     };
 
     this.toolMode = 'select';
+    this.clipboardPlacementActive = true;
     this.hud.setToolState('select');
     this.selectedCell = null;
     this.redrawSelection();
@@ -1506,12 +1509,12 @@ export class ShipDeckScene {
         ? ROOM_CATALOG[grabbed[0].typeId].name
         : `${grabbed.length} zones`;
     this.hud.showToast(
-      `Copied ${what} (${this.clipboard.width}×${this.clipboard.height}) — R to rotate · Ctrl+V to paste at the hovered tile.`,
+      `Copied ${what} (${this.clipboard.width}×${this.clipboard.height}) — click to place · R to rotate · Esc or right-click to finish.`,
       'ok'
     );
   }
 
-  /** Ctrl+V / Paste button: rebuild the copied zones + walls/doors at the hovered tile. */
+  /** Click the ghost / Ctrl+V: rebuild the copied zones + walls/doors at the hovered tile. */
   private pasteClipboard(): void {
     return this.sim.withBuildAction(() => this.pasteClipboardInternal());
   }
@@ -1659,7 +1662,7 @@ export class ShipDeckScene {
       const segments: RailingSegment[] = this.getWallPreviewSegments().map(segment => ({ ...segment,
         style: this.railingStyle, termination: this.railingTermination }));
       if (!segments.length || segments.some(s => !this.deckManager.canPlaceRailing(s.x, s.y, s.edge))) {
-        this.hud.showToast('Railings need clear deck edges. Keep walls, doors, stairs and the Gangway clear.', 'err');
+        this.hud.showToast('Railings need clear deck edges. Keep interior walls, doors, stairs and the Gangway clear.', 'err');
         this.cancelWallPlacement();
         return;
       }
@@ -1768,7 +1771,7 @@ export class ShipDeckScene {
     const underwater = this.toolMode === 'light' && this.lightOptions.mount === 'underwater';
     const elevation = underwater ? UNDERWATER_LIGHT_PROFILE.y : deckElevation(this.deckManager.getActiveDeck());
     const originX = this.shipOffsetX + deckOffsetX(underwater ? 0 : this.deckManager.getActiveDeck(), this.sim.getSnapshot().vesselClassId);
-    const furniture = this.toolMode === 'select'
+    const furniture = this.toolMode === 'select' && !this.clipboardPlacementActive
       ? this.renderer.pickFurniture(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas),
         this.deckManager.getActiveDeck())
       : null;

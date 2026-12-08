@@ -181,7 +181,6 @@ export class DeckManager {
       this.stairs.push(new Map());
       this.deckOpenings.push(new Set());
     }
-    for (let z = 0; z < deckCount; z++) this.addBowWindows(z);
   }
 
   getFootprint(z = this.activeDeck): DeckFootprint {
@@ -403,14 +402,6 @@ export class DeckManager {
     return z === this.decks.length - 1 ? 'tinted_glass' : 'slanted_tinted_glass';
   }
 
-  private addBowWindows(z: number): void {
-    if (this.decks.length > 1 && z === this.decks.length - 1) return;
-    for (let y = 0; y < this.getHeight(); y++) {
-      const x = this.getWidth(z) - 1;
-      if (!this.hasBarrier(x, y, 1, z)) this.walls[z].set(this.wallKey(x, y, 1), { style: this.defaultBowStyle(z), bowWindow: true });
-    }
-  }
-
   /**
    * Resize the core X/Y footprint for all decks, retaining their stern rows.
    * Rejects non-positive sizes. Trims cells/walls that fall outside the new bounds.
@@ -545,13 +536,20 @@ export class DeckManager {
     return null;
   }
 
+  /** The hull rail sits outside the facade, so an explicit rail can share its grid edge. */
+  private isExteriorRailingEdge(x: number, y: number, edge: WallEdge, z: number): boolean {
+    return edge === 0 && y === 0 || edge === 1 && x === this.getWidth(z) - 1
+      || edge === 2 && y === this.getHeight() - 1 || edge === 3 && x === 0;
+  }
+
   canPlaceRailing(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
     if (![x, y, edge, z].every(Number.isInteger) || edge < 0 || edge > 3 || z < 0 || z >= this.getDeckCount()) return false;
     const [dx, dy] = [[0, -1], [1, 0], [0, 1], [-1, 0]][edge];
     return this.isWalkableCell(x, y, z) && !this.isStructureCell(x, y, z)
       && !this.isReservedAccessCell(x, y, z) && !this.hasStair(x, y, z)
       && !this.hasStair(x + dx, y + dy, z) && !this.isReservedAccessCell(x + dx, y + dy, z)
-      && !this.hasWall(x, y, edge, z) && !this.hasDoor(x, y, edge, z);
+      && (this.isExteriorRailingEdge(x, y, edge, z) || !this.hasWall(x, y, edge, z))
+      && !this.hasDoor(x, y, edge, z);
   }
 
   addRailing(segment: RailingSegment, z = this.activeDeck): boolean {
@@ -720,7 +718,7 @@ export class DeckManager {
     }
     // Solid wall replaces a door on the same edge.
     this.clearEdgeKeys(this.doors[z], x, y, edge, z);
-    this.clearEdgeKeys(this.railings[z], x, y, edge, z);
+    if (!this.isExteriorRailingEdge(x, y, edge, z)) this.clearEdgeKeys(this.railings[z], x, y, edge, z);
     map.set(this.wallKey(x, y, edge), { style: 'solid' });
     return true;
   }
@@ -729,7 +727,7 @@ export class DeckManager {
   addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean, shape?: 'curved'): boolean {
     this.assertInBounds(x, y, z);
     for (const side of shape === 'curved' ? [edge, ((edge + 3) % 4) as WallEdge] : [edge])
-      this.removeRailing(x, y, side, z);
+      if (!this.isExteriorRailingEdge(x, y, side, z)) this.removeRailing(x, y, side, z);
     if (shape === 'curved') {
       const previous = this.getCurvedWall(x, y, z);
       if (previous?.edge === edge && (previous.style ?? 'solid') === style) return false;
@@ -1389,7 +1387,7 @@ export class DeckManager {
   }
 
   /** Wipe every wall, door, and stair on every deck (fresh redesign after buying a new vessel). */
-  clearAllWallsAndDoors(withBowWindows = false): void {
+  clearAllWallsAndDoors(): void {
     this.lights.clear();
     this.layoutChanged();
     for (let z = 0; z < this.walls.length; z++) {
@@ -1398,7 +1396,6 @@ export class DeckManager {
       this.railings[z].clear();
       this.stairs[z].clear();
       this.deckOpenings[z].clear();
-      if (withBowWindows) this.addBowWindows(z);
     }
   }
 
@@ -1422,11 +1419,13 @@ export class DeckManager {
     walls: SavedWallSegment[],
     doors: { x: number; y: number; edge: WallEdge; z: number }[] = [],
     stairs: StairCell[] = [],
-    initializeBowGlazing = false,
+    _initializeBowGlazing = false,
     _previousSternRows?: number,
     _previousTiamatSternVersion?: number,
     previousSternVersion = STERN_BALCONY_VERSION
   ): void {
+    // Keep the legacy argument position for stern migrations; imports never generate glazing.
+    void _initializeBowGlazing;
     void _previousSternRows;
     void _previousTiamatSternVersion;
     this.layoutChanged();
@@ -1493,12 +1492,6 @@ export class DeckManager {
         (s.graphic === 'column' || s.graphic === 'up_down' || s.graphic === 'up' || s.graphic === 'down')
       ) {
         this.setStair(x, s.y, s.graphic, s.z, s.rotation);
-      }
-    }
-    if (initializeBowGlazing) {
-      for (let z = 0; z < (deckCount > 1 ? deckCount - 1 : 1); z++) {
-        for (const panel of this.walls[z].values()) if (panel.bowWindow) panel.style = this.defaultBowStyle(z);
-        this.addBowWindows(z);
       }
     }
   }

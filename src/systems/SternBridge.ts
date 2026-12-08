@@ -4,6 +4,8 @@ import { bridgePlacement } from '@/systems/BridgeLayout';
 import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
 import { buildBridgeFlag } from '@/systems/BridgeFlag';
+import { BRIDGE_CLEAR_HEIGHT, BRIDGE_FLAG_SCALE, BRIDGE_ROOF_THICKNESS, BRIDGE_ROOF_Y,
+  BRIDGE_WEATHER_SCALE, BRIDGE_WINDOW_SILL } from '@/systems/BridgeDimensions';
 
 /** The bridge sits one level above the top deck, supported only by that deck's stern apron. */
 export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, height: number, deckCount: number): THREE.Group {
@@ -72,29 +74,31 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
   const cabin = new THREE.Group();
   cabin.name = 'stern-bridge-cabin';
   bridge.add(cabin);
-  slab(cabin, 'stern-bridge-bulkhead', 0, 0.22, 0.92, depth, 0.16, white);
-  slab(cabin, 'stern-bridge-wraparound-glazing', 0.22, 0.34, 0.92, depth, 0.16, glass);
-  slab(cabin, 'stern-bridge-window-header', 0.56, 0.06, 0.94, depth + 0.02, 0.17, white);
+  slab(cabin, 'stern-bridge-bulkhead', 0, BRIDGE_WINDOW_SILL, 0.92, depth, 0.16, white);
+  slab(cabin, 'stern-bridge-wraparound-glazing', BRIDGE_WINDOW_SILL,
+    BRIDGE_CLEAR_HEIGHT - BRIDGE_WINDOW_SILL, 0.92, depth, 0.16, glass);
+  slab(cabin, 'stern-bridge-window-header', BRIDGE_CLEAR_HEIGHT - 0.025, 0.025, 0.94, depth + 0.02, 0.17, white);
   const perimeter = outline(0.938, depth + 0.018, 0.17);
   perimeter.forEach((from, index) => {
     const to = perimeter[(index + 1) % perimeter.length];
     const divisions = Math.max(1, Math.ceil(from.distanceTo(to) / 0.44));
     for (let i = 0; i < divisions; i++) {
       const point = from.clone().lerp(to, i / divisions);
-      box(cabin, point.x, 0.39, point.y, 0.022, 0.35, 0.022);
+      box(cabin, point.x, (BRIDGE_WINDOW_SILL + BRIDGE_CLEAR_HEIGHT) / 2, point.y,
+        0.018, BRIDGE_CLEAR_HEIGHT - BRIDGE_WINDOW_SILL, 0.018);
     }
-    for (const y of [0.22, 0.555]) rod(cabin, new THREE.Vector3(from.x, y, from.y), new THREE.Vector3(to.x, y, to.y), 0.018, trim);
+    for (const y of [BRIDGE_WINDOW_SILL, BRIDGE_CLEAR_HEIGHT]) rod(cabin, new THREE.Vector3(from.x, y, from.y), new THREE.Vector3(to.x, y, to.y), 0.018, trim);
   });
   // Wipers sit on the forward panes; the aft weather door has a glazed inset and real hardware.
   for (const z of [-depth * 0.28, 0, depth * 0.28]) {
     rod(cabin, new THREE.Vector3(0.486, 0.245, z), new THREE.Vector3(0.486, 0.46, z + 0.07), 0.01, dark);
     rod(cabin, new THREE.Vector3(0.492, 0.36, z + 0.04), new THREE.Vector3(0.492, 0.5, z + 0.09), 0.012, dark);
   }
-  box(cabin, -0.477, 0.285, 0, 0.032, 0.54, 0.3, trim);
-  box(cabin, -0.497, 0.292, 0, 0.015, 0.49, 0.255);
-  box(cabin, -0.508, 0.405, 0, 0.014, 0.18, 0.19, glass);
-  box(cabin, -0.52, 0.245, 0.088, 0.022, 0.018, 0.075, brass);
-  for (const y of [0.13, 0.44]) box(cabin, -0.51, y, -0.14, 0.022, 0.065, 0.024, brass);
+  box(cabin, -0.477, 0.34, 0, 0.026, 0.66, 0.3, trim);
+  box(cabin, -0.497, 0.34, 0, 0.015, 0.62, 0.255);
+  box(cabin, -0.508, 0.47, 0, 0.014, 0.22, 0.19, glass);
+  box(cabin, -0.52, 0.3, 0.088, 0.022, 0.018, 0.075, brass);
+  for (const y of [0.15, 0.52]) box(cabin, -0.51, y, -0.14, 0.022, 0.065, 0.024, brass);
   for (const side of [-1, 1]) {
     box(cabin, -0.48, 0.13, side * depth * 0.31, 0.018, 0.16, 0.32, trim);
     for (let i = 0; i < 4; i++) box(cabin, -0.493, 0.077 + i * 0.034,
@@ -103,8 +107,10 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
 
   const roof = new THREE.Group();
   roof.name = 'stern-bridge-roof';
+  // Keep the existing roof fittings seated on the thinner, full-height cabin.
+  roof.position.y = BRIDGE_ROOF_Y - 0.743;
   bridge.add(roof);
-  slab(roof, 'stern-bridge-roof-visor', 0.61, 0.1, 1.08, roofDepth, 0.19, roofFinish);
+  slab(roof, 'stern-bridge-roof-visor', 0.743 - BRIDGE_ROOF_THICKNESS, 0.055, 1.08, roofDepth, 0.19, roofFinish);
   slab(roof, 'stern-bridge-roof-rim', 0.71, 0.025, 1.04, roofDepth - 0.04, 0.18, white);
   slab(roof, 'stern-bridge-roof-inset', 0.735, 0.008, 0.91, roofDepth - 0.17, 0.15, trim);
   for (const side of [-1, 1]) {
@@ -136,8 +142,8 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
     const y = -DECK_HEIGHT + 0.09 + i * 0.12;
     rod(ladder, new THREE.Vector3(-0.66, y, ladderZ - 0.075), new THREE.Vector3(-0.66, y, ladderZ + 0.075), 0.018, navy);
   }
-  const weather = buildBridgeWeather(bridge, assets, depth, 0.52);
-  weather.position.y = 0.745;
-  buildBridgeFlag(bridge, assets, 0.25, 0.743, -depth * 0.32, 0.9);
+  const weather = buildBridgeWeather(bridge, assets, depth, BRIDGE_WEATHER_SCALE);
+  weather.position.y = BRIDGE_ROOF_Y + 0.002;
+  buildBridgeFlag(bridge, assets, 0.25, BRIDGE_ROOF_Y, -depth * 0.32, BRIDGE_FLAG_SCALE);
   return bridge;
 }

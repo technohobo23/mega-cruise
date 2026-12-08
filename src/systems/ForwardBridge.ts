@@ -4,6 +4,8 @@ import { buildBridgeWeather } from '@/systems/BridgeWeather';
 import { bridgePlacement } from '@/systems/BridgeLayout';
 import { RAIL_HEIGHT, RAIL_MID_HEIGHT } from '@/systems/RailingDimensions';
 import { buildBridgeFlag } from '@/systems/BridgeFlag';
+import { BRIDGE_CLEAR_HEIGHT, BRIDGE_FLAG_SCALE, BRIDGE_ROOF_THICKNESS, BRIDGE_ROOF_Y,
+  BRIDGE_WEATHER_SCALE, BRIDGE_WINDOW_SILL } from '@/systems/BridgeDimensions';
 
 export { hasForwardBridge } from '@/systems/BridgeLayout';
 
@@ -64,12 +66,12 @@ export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
   const cabin = new THREE.Group();
   cabin.name = 'forward-bridge-cabin';
   bridge.add(cabin);
-  slab(cabin, 'bridge-bulkhead', 0, 0.22, 0, assets.material(hull, 0.08, 0.48));
+  slab(cabin, 'bridge-bulkhead', 0, BRIDGE_WINDOW_SILL, 0, assets.material(hull, 0.08, 0.48));
   const glass = assets.surface('bridge-windscreen', () => new THREE.MeshStandardMaterial({
     color: 0x294d60, metalness: 0.18, roughness: 0.12,
   }));
-  slab(cabin, 'bridge-wraparound-glazing', 0.22, 0.34, 0, glass);
-  slab(cabin, 'bridge-roof', 0.56, 0.1, 0.12, assets.material(deck, 0.08, 0.48));
+  slab(cabin, 'bridge-wraparound-glazing', BRIDGE_WINDOW_SILL, BRIDGE_CLEAR_HEIGHT - BRIDGE_WINDOW_SILL, 0, glass);
+  slab(cabin, 'bridge-roof', BRIDGE_CLEAR_HEIGHT, BRIDGE_ROOF_THICKNESS, 0.12, assets.material(deck, 0.08, 0.48));
 
   const framing = new THREE.Group();
   framing.name = 'bridge-window-frames';
@@ -80,9 +82,10 @@ export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
     const divisions = Math.max(1, Math.ceil(from.distanceTo(to) / 0.6));
     for (let i = 0; i < divisions; i++) {
       const point = from.clone().lerp(to, i / divisions);
-      assets.box(framing, point.x, 0.39, point.y, 0.028, 0.36, 0.028, frame, 0.25);
+      assets.box(framing, point.x, (BRIDGE_WINDOW_SILL + BRIDGE_CLEAR_HEIGHT) / 2, point.y,
+        0.022, BRIDGE_CLEAR_HEIGHT - BRIDGE_WINDOW_SILL, 0.022, frame, 0.25);
     }
-    rod(framing, new THREE.Vector3(from.x, 0.38, from.y), new THREE.Vector3(to.x, 0.38, to.y), 0.018, frame);
+    rod(framing, new THREE.Vector3(from.x, BRIDGE_WINDOW_SILL, from.y), new THREE.Vector3(to.x, BRIDGE_WINDOW_SILL, to.y), 0.018, frame);
   });
   assets.batch(framing);
 
@@ -92,16 +95,16 @@ export function buildForwardBridge(parent: THREE.Group, assets: ThreeAssets,
   const roof = outline(0.1);
   roof.forEach((from, index) => {
     const to = roof[(index + 1) % roof.length];
-    for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) rod(rails, new THREE.Vector3(from.x, 0.66 + h, from.y), new THREE.Vector3(to.x, 0.66 + h, to.y), 0.018, h === RAIL_HEIGHT ? 0xd0b682 : rail);
+    for (const h of [RAIL_MID_HEIGHT, RAIL_HEIGHT]) rod(rails, new THREE.Vector3(from.x, BRIDGE_ROOF_Y + h, from.y), new THREE.Vector3(to.x, BRIDGE_ROOF_Y + h, to.y), 0.018, h === RAIL_HEIGHT ? 0xd0b682 : rail);
     const count = Math.max(1, Math.ceil(from.distanceTo(to) / 0.85));
     for (let i = 0; i < count; i++) {
       const p = from.clone().lerp(to, i / count);
-      assets.cylinder(rails, p.x, 0.66 + RAIL_HEIGHT / 2, p.y, 0.022, RAIL_HEIGHT, rail, 0.35);
+      assets.cylinder(rails, p.x, BRIDGE_ROOF_Y + RAIL_HEIGHT / 2, p.y, 0.022, RAIL_HEIGHT, rail, 0.35);
     }
   });
   assets.batch(rails);
 
-  buildBridgeWeather(bridge, assets, beam);
-  buildBridgeFlag(bridge, assets, -0.35, 0.66, -height * 0.37, 1.1);
+  buildBridgeWeather(bridge, assets, beam, BRIDGE_WEATHER_SCALE).position.y = BRIDGE_ROOF_Y;
+  buildBridgeFlag(bridge, assets, -0.35, BRIDGE_ROOF_Y, -height * 0.37, BRIDGE_FLAG_SCALE);
   return bridge;
 }

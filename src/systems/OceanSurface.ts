@@ -89,6 +89,7 @@ export const oceanFragmentShader = `
   #ifdef POOL_WATER
     varying float vPoolDepth;
     varying vec3 vPoolAxisX, vPoolAxisZ;
+    uniform float uAquaticNight;
   #endif
   ${shared}
   uniform sampler2D uFoamDetail, uReflection, uSceneColor, uSceneDepth;
@@ -184,6 +185,10 @@ export const oceanFragmentShader = `
     vec3 scatter=mix(vec3(0.0015,0.066,0.078),vec3(0.001,0.048,0.071),uIntl);
     #endif
     scatter*=illumination;
+    #ifdef POOL_WATER
+    // A dim underwater fill is attenuated by depth, then refracted and reflected as water.
+    scatter+=vec3(0.0012,0.022,0.030)*uAquaticNight;
+    #endif
     vec3 submerged=texture2D(uSceneColor,refractUv).rgb;
     #ifdef POOL_WATER
     if(thickness<=0.001) submerged=texture2D(uSceneColor,screen).rgb;

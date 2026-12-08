@@ -3,20 +3,26 @@ import type { DeckManager, RailingSegment } from '@/core/DeckManager';
 import { deckEdgeRemainder } from '@/sim/DeckLayout';
 import { shipOutline } from '@/systems/ShipHull';
 import { tiamatDeckOutline } from '@/systems/TiamatStructure';
-import { railRunLayout, railSegmentRuns, wallRailGaps } from '@/systems/ShipRails';
+import { railRunLayout, railSegmentRuns, railingRailGaps } from '@/systems/ShipRails';
+import { conformDeckOutline } from '@/systems/DeckFacade';
 import { RAIL_HEIGHT, RAIL_POST_THICKNESS, RAIL_THICKNESS } from '@/systems/RailingDimensions';
 import { ThreeAssets } from '@/systems/ThreeAssets';
 
+function railingOutline(deck: DeckManager, z: number): THREE.Shape {
+  const original = deck.getVesselClass() === 'tiamat' ? tiamatDeckOutline(deck.getCoreWidth(), deck.getHeight(), z)
+    : shipOutline(deck.getWidth(z), deck.getHeight(), z);
+  return conformDeckOutline(deck, deck.getVesselClass(), z, original);
+}
+
 /** Match the existing hull rail on exterior edges; partitions follow the square grid. */
-export function railingSegments(deck: DeckManager, z: number, segment: RailingSegment): [THREE.Vector2, THREE.Vector2][] {
+export function railingSegments(deck: DeckManager, z: number, segment: RailingSegment, outline?: THREE.Shape): [THREE.Vector2, THREE.Vector2][] {
   const { x, y, edge } = segment;
   const exterior = edge === 0 && y === 0 || edge === 2 && y === deck.getHeight() - 1
     || edge === 1 && x === deck.getWidth(z) - 1 || edge === 3 && x === 0;
   if (exterior) {
-    const shape = deck.getVesselClass() === 'tiamat' ? tiamatDeckOutline(deck.getCoreWidth(), deck.getHeight(), z)
-      : shipOutline(deck.getWidth(z), deck.getHeight(), z);
+    const shape = outline ?? railingOutline(deck, z);
     const path = shape.getPoints(32).map(p => new THREE.Vector2(p.x, -p.y));
-    const gap = wallRailGaps([{ x, y, edge }])[0], pieces: [THREE.Vector2, THREE.Vector2][] = [];
+    const gap = railingRailGaps(deck, z, [segment])[0], pieces: [THREE.Vector2, THREE.Vector2][] = [];
     for (let i = 1; i < path.length; i++) {
       const from = path[i - 1], delta = path[i].clone().sub(from);
       let low = 0, high = 1;
@@ -53,7 +59,8 @@ export function buildPlacedRailings(parent: THREE.Group, assets: ThreeAssets, de
       RAIL_THICKNESS, RAIL_THICKNESS, ghost ?? color, 0.35);
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), direction.normalize());
   };
-  const pieces = railings.map(segment => ({ segment, edges: railingSegments(deck, z, segment) }));
+  const outline = railings.length ? railingOutline(deck, z) : undefined;
+  const pieces = railings.map(segment => ({ segment, edges: railingSegments(deck, z, segment, outline) }));
   const key = (p: THREE.Vector2) => `${Math.round(p.x * 1e6)},${Math.round(p.y * 1e6)}`;
   const degrees = new Map<string, number>();
   for (const piece of pieces) for (const edge of piece.edges) for (const p of edge)

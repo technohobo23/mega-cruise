@@ -29,16 +29,20 @@ export function beachSandMaterial(assets: ThreeAssets, waterY: number): THREE.Me
     material.userData.waterline = waterY;
     material.onBeforeCompile = shader => {
       shader.uniforms.uBeachWaterY = { value: waterY };
+      shader.uniforms.uAquaticNight = assets.nightGlow;
       shader.vertexShader = `varying float vSandHeight;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\nvSandHeight = (modelMatrix * vec4(position, 1.0)).y;');
-      shader.fragmentShader = `uniform float uBeachWaterY; varying float vSandHeight;\n${shader.fragmentShader}`
+      shader.fragmentShader = `uniform float uBeachWaterY, uAquaticNight; varying float vSandHeight;\n${shader.fragmentShader}`
         .replace('#include <color_fragment>', `#include <color_fragment>
           float damp = 1.0 - smoothstep(uBeachWaterY + 0.005, uBeachWaterY + 0.048, vSandHeight);
           diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.66, 0.60), damp * 0.65);`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          roughnessFactor = mix(0.98, 0.68, damp);`);
+          roughnessFactor = mix(0.98, 0.68, damp);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float poolSubmerged = 1.0 - smoothstep(uBeachWaterY - 0.02, uBeachWaterY + 0.005, vSandHeight);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(0.055, 0.065, 0.075) * uAquaticNight * poolSubmerged;`);
     };
-    material.customProgramCacheKey = () => 'tiamat-beach-sand-v2';
+    material.customProgramCacheKey = () => 'tiamat-beach-sand-v3';
     return material;
   });
 }
@@ -53,7 +57,7 @@ export function beachWaterMaterial(assets: ThreeAssets, waterline?: number): THR
       uSceneColor: { value: null }, uSceneDepth: { value: null },
       uInverseProjection: { value: new THREE.Matrix4() }, uResolution: { value: new THREE.Vector2(1, 1) },
       uSky: { value: null }, uSunDirection: { value: new THREE.Vector3(-8, 24, 12).normalize() },
-      uDaylight: { value: 1 },
+      uDaylight: { value: 1 }, uAquaticNight: assets.nightGlow,
     };
     const material = new THREE.ShaderMaterial({
       vertexShader: poolOceanVertexShader, fragmentShader: oceanFragmentShader, uniforms,
@@ -77,16 +81,19 @@ export function beachOverflowMaterial(assets: ThreeAssets): THREE.MeshStandardMa
     material.userData.waterslideTime = assets.visualTime;
     material.onBeforeCompile = shader => {
       shader.uniforms.uBeachTime = assets.visualTime;
+      shader.uniforms.uAquaticNight = assets.nightGlow;
       shader.vertexShader = `varying vec2 vOverflow;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\nvOverflow = uv;');
-      shader.fragmentShader = `uniform float uBeachTime; varying vec2 vOverflow;\n${shader.fragmentShader}`
+      shader.fragmentShader = `uniform float uBeachTime, uAquaticNight; varying vec2 vOverflow;\n${shader.fragmentShader}`
         .replace('#include <color_fragment>', `#include <color_fragment>
           float streak = pow(0.5 + 0.5 * sin(vOverflow.x * 190.0 + sin(vOverflow.x * 39.0) * 2.0 - uBeachTime * 0.8), 8.0);
           float fall = 0.65 + 0.35 * sin(vOverflow.y * 28.0 + uBeachTime * 2.5);
           diffuseColor.rgb += vec3(0.22, 0.30, 0.28) * streak * fall;
-          diffuseColor.a *= smoothstep(0.0, 0.22, vOverflow.y) * (0.55 + streak * 0.45);`);
+          diffuseColor.a *= smoothstep(0.0, 0.22, vOverflow.y) * (0.55 + streak * 0.45);`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          totalEmissiveRadiance += diffuseColor.rgb * 0.045 * uAquaticNight;`);
     };
-    material.customProgramCacheKey = () => 'tiamat-beach-overflow-v1';
+    material.customProgramCacheKey = () => 'tiamat-beach-overflow-v3';
     return material;
   });
 }

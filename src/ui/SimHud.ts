@@ -101,7 +101,7 @@ const WALL_OPTIONS: { id: WallStyle; name: string; accent: string; detail: strin
   { id: 'glass', name: 'Full Glass', accent: '#8ccbd6', detail: 'Low, clear frameless glass with slim brass top and bottom edges.' },
   { id: 'slanted_glass', name: 'Slanted Glass', accent: '#5bafc5', detail: 'Low, sloping frameless glass. Matching glass end pieces automatically enclose each run.' },
   { id: 'tinted_glass', name: 'Tinted Full Glass', accent: '#294d60', detail: 'Low, frameless glass with a dark blue smoke tint and slim brass edges.' },
-  { id: 'slanted_tinted_glass', name: 'Slanted Tinted Glass', accent: '#24485b', detail: 'Low, sloping smoke-tinted glass with matching tinted end pieces. No interior bars.' },
+  { id: 'slanted_tinted_glass', name: 'Slanted Tinted Glass', accent: '#294d60', detail: 'Low, sloping smoke-tinted glass with matching tinted end pieces. No interior bars.' },
 ];
 
 const ROOM_GROUPS: Record<'cabins' | 'food' | 'fun' | 'ops', { title: string; sub: string; ids: RoomTypeId[] }> = {
@@ -141,11 +141,10 @@ export interface HudBridge {
   getOverlayData: () => DeckOverlayData;
   getWallSegments: (z: number) => WallSegment[];
   onResetShip: () => void;
-  /** Human-readable clipboard contents, or null when nothing is copied. */
+  /** Human-readable copied ghost contents, or null when placement is inactive. */
   getClipboardInfo: () => string | null;
   onCopyRoom: () => void;
   onCancelCopy: () => void;
-  onPasteRoom: () => void;
   /** Roof enclosed rooms on the viewed deck as well as lower decks (default off). */
   getShowAllCeilings: () => boolean;
   onToggleShowAllCeilings: () => void;
@@ -322,11 +321,6 @@ export class SimHud {
 
     document.getElementById('active-tool-cancel')?.addEventListener('click', () => {
       this.bridge.onCancelCopy();
-      this.forceRefresh();
-    }, { signal });
-
-    document.getElementById('dock-tool-paste')?.addEventListener('click', () => {
-      this.bridge.onPasteRoom();
       this.forceRefresh();
     }, { signal });
 
@@ -710,14 +704,6 @@ export class SimHud {
       copyBtn.classList.toggle('active', this.toolMode === 'copy');
       copyBtn.title = 'Copy zones — drag a box to grab whole zones + walls/doors (Ctrl+C)';
     }
-    const pasteBtn = document.getElementById('dock-tool-paste') as HTMLButtonElement | null;
-    if (pasteBtn) {
-      pasteBtn.disabled = !clipInfo;
-      pasteBtn.title = clipInfo
-        ? `Paste ${clipInfo} at the hovered tile (Ctrl+V · R to rotate)`
-        : 'Paste — copy a zone first (Ctrl+C)';
-    }
-
     document.querySelectorAll<HTMLElement>('[data-bottom-menu]').forEach((btn) => {
       const id = btn.dataset.bottomMenu as BottomMenuId;
       btn.classList.toggle('open', this.openBottomMenu === id);
@@ -774,6 +760,9 @@ export class SimHud {
           'active-tool-text',
           'Copy — drag a box to grab whole zones + walls/doors · click a zone to grab it · Esc cancels'
         );
+      } else if (this.toolMode === 'select' && clipInfo) {
+        pill.className = 'active-tool-pill visible';
+        this.setTextCached('active-tool-text', `Copied ${clipInfo} — click to place · R to rotate · Esc or right-click to finish`);
       } else if (this.toolMode === 'wall') {
         pill.className = 'active-tool-pill visible';
         const name = WALL_OPTIONS.find((option) => option.id === this.selectedWallStyle)!.name;
@@ -809,7 +798,7 @@ export class SimHud {
         pill.className = 'active-tool-pill';
       }
       if (cancelBtn) {
-        cancelBtn.style.display = this.toolMode === 'copy' ? 'inline-flex' : 'none';
+        cancelBtn.style.display = this.toolMode === 'copy' || this.toolMode === 'select' && clipInfo ? 'inline-flex' : 'none';
       }
     }
   }

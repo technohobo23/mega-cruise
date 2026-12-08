@@ -279,8 +279,20 @@ async function saved(page: Page): Promise<SavedGame> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), STORAGE_KEY);
 }
 
+async function wallMeshCounts(page: Page, decks: number[]): Promise<number[]> {
+  return page.evaluate(levels => {
+    const ship = (window as ProbedWindow).__fleetProbe!.scene.getObjectByName('ship-renderer')!;
+    return levels.map(z => {
+      let meshes = 0;
+      ship.getObjectByName(`deck-walls-${z}`)!.traverse(object => { if ((object as THREE.Mesh).isMesh) meshes++; });
+      return meshes;
+    });
+  }, decks);
+}
+
 async function seedBrowser(page: Page, overrides: Record<string, unknown> = {},
-  layout: { sim?: Record<string, unknown>; walls?: SavedWallSegment[]; shipLayouts?: Record<string, unknown> } = {}): Promise<void> {
+  layout: { sim?: Record<string, unknown>; walls?: SavedWallSegment[]; doors?: SavedGame['doors']; stairs?: SavedGame['stairs'];
+    shipLayouts?: Record<string, unknown>; bowGlazingVersion?: number } = {}): Promise<void> {
   const sim = simulation({ rooms: [{ ...structuredClone(cabin), cleanliness: 100 }],
     staff: [{ ...structuredClone(crew), activeRoomId: null }], ...overrides }).exportSaveData();
   const initial = { sim,
@@ -597,6 +609,18 @@ test('an existing Tiamat extends on reload, preserves authored layout and suppor
   expect((await saved(page)).sim.hullWidth).toBe(70);
 });
 
+test('legacy saves with empty decks stay unglazed across reload', async ({ page }) => {
+  await seedBrowser(page, { vesselClassId: 'party_ferry', hullWidth: 12, hullHeight: 8, deckCount: 2, rooms: [], staff: [] },
+    { walls: [], doors: [], stairs: [], bowGlazingVersion: undefined });
+  for (let load = 0; load < 2; load++) {
+    if (load) await page.reload();
+    await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+    await expect.poll(async () => (await saved(page)).walls).toEqual([]);
+    await page.locator('[data-mm-deck="1"]').click();
+    expect(await wallMeshCounts(page, [0, 1])).toEqual([0, 0]);
+  }
+});
+
 test('buying, building and selecting ships moves the camera and preserves layouts across reload', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -611,8 +635,9 @@ test('buying, building and selecting ships moves the camera and preserves layout
   await expect(page.locator('#fleet-selector')).toContainText('Berth 3 empty');
   await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-2');
   const purchase = await saved(page);
-  expect(purchase.walls.filter((wall) => wall.z === 1)).toEqual([]);
-  expect(purchase.walls.filter((wall) => wall.z === 0 && wall.bowWindow)).toHaveLength(8);
+  expect(purchase.walls).toEqual([]);
+  expect(purchase.doors).toEqual([]);
+  expect(purchase.stairs).toEqual([]);
   expect(purchase.sim.funds).toBe(182_000);
   expect(purchase.sim.rooms).toEqual([]);
   expect(purchase.sim.inactiveShips[0].rooms).toEqual(original.sim.rooms);
@@ -633,8 +658,7 @@ test('buying, building and selecting ships moves the camera and preserves layout
   // Close the drawer, then construct on the boat in the second berth using actual world projection.
   await page.keyboard.press('Escape');
   await page.locator('[data-mm-deck="1"]').click();
-  expect(await page.evaluate(() => (window as ProbedWindow).__fleetProbe!.scene
-    .getObjectByName('ship-renderer')!.getObjectByName('deck-walls-1')!.children.length)).toBe(0);
+  expect(await wallMeshCounts(page, [0, 1])).toEqual([0, 0]);
   await page.screenshot({ path: 'test-results/open-top-deck.png' });
   await page.locator('[data-mm-deck="0"]').click();
   await page.locator('[data-bottom-menu="cabins"]').click();

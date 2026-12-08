@@ -15,6 +15,15 @@ export class WaterslideMaterials {
     return this.a.surface(`waterslide/finish/${kind}/${color}`, () => {
       const material = base.clone();
       material.color.setHex(color);
+      if (kind === 'fiberglass') {
+        material.onBeforeCompile = shader => {
+          shader.uniforms.uAquaticNight = this.a.nightGlow;
+          shader.fragmentShader = `uniform float uAquaticNight;\n${shader.fragmentShader}`
+            .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+              totalEmissiveRadiance += diffuseColor.rgb * uAquaticNight * 1.15;`);
+        };
+        material.customProgramCacheKey = () => 'waterslide-fiberglass-night-v1';
+      }
       return material;
     });
   }

@@ -291,10 +291,6 @@ export function MegaCruiseApp() {
             <span className="dock-ico">📋</span>
             <span className="dock-lbl">Copy</span>
           </button>
-          <button type="button" className="dock-btn" id="dock-tool-paste" title="Paste the copied zones at the hovered tile (Ctrl+V)">
-            <span className="dock-ico">📥</span>
-            <span className="dock-lbl">Paste</span>
-          </button>
         </div>
 
         <div className="dock-divider" />

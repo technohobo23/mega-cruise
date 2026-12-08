@@ -39,7 +39,8 @@ test('forward wheelhouses fit both liners at every supported deck count and hull
           for (const name of ['bridge-radar-mast', 'bridge-weather-radome', 'bridge-anemometer-and-vane', 'bridge-roof-antennas']) {
             const apparatus = new THREE.Box3().setFromObject(bridge.getObjectByName(name)!);
             expect(apparatus.min.y).toBeGreaterThanOrEqual(cabin.max.y - 0.001);
-            expect(apparatus.max.y).toBeGreaterThan(cabin.max.y + 0.5);
+            expect(apparatus.max.y).toBeGreaterThan(cabin.max.y + 0.3);
+            expect(apparatus.max.y - cabin.max.y).toBeLessThan(1.1);
           }
           // No opaque bridge support enters the top deck's playable cells.
           const lastCell = new THREE.Raycaster(new THREE.Vector3(frontEdge - 0.02, deckElevation(count - 1) + 0.4, -2), new THREE.Vector3(0, 0, 1));
