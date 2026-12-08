@@ -5,6 +5,7 @@ import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
+  FILTHY_CLEANLINESS_THRESHOLD,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
@@ -1254,7 +1255,7 @@ export class SimHud {
     const stInfo = room ? snap.roomStaffing[room.id] : undefined;
     const envInfo = room ? snap.roomEnv[room.id] : undefined;
     const sig = room
-      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.rotation ?? 0}:${sel?.x},${sel?.y}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.rotation ?? 0}:${sel?.x},${sel?.y}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${stInfo?.dirtCovered ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -1400,9 +1401,13 @@ export class SimHud {
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
       <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${
         room.broken
-          ? '<span class="pill warn-pill">⚠ BROKEN — needs Mechanic</span>'
-          : room.cleanliness <= 4
-            ? '<span class="pill warn-pill">⚠ Filthy — may break</span>'
+          ? room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD
+            ? '<span class="pill warn-pill">⚠ BROKEN — needs cleaning first, then Mechanic</span>'
+            : '<span class="pill warn-pill">⚠ BROKEN — needs Mechanic</span>'
+          : room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD
+            ? stInfo?.dirtCovered
+              ? '<span class="pill micro-pill">Filthy — recovering</span>'
+              : '<span class="pill warn-pill">⚠ Filthy — may break</span>'
             : ''
       }</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
@@ -1994,26 +1999,43 @@ export class SimHud {
       };
 
       const staffingRows = snap.rooms
-        .map((room) => ({ room, staffing: snap.roomStaffing[room.id] }))
-        .filter(({ staffing }) => staffing?.requiredStaffCount > 0)
+        .map((room) => ({ room, staffing: snap.roomStaffing[room.id], def: ROOM_CATALOG[room.typeId] }))
+        .filter(
+          ({ staffing, def }) =>
+            (staffing?.requiredStaffCount ?? 0) > 0 || Boolean(def.optionalCrew)
+        )
         .sort((a, b) => {
-          const aShort = a.staffing.coveringStaffCount < a.staffing.requiredStaffCount ? 0 : 1;
-          const bShort = b.staffing.coveringStaffCount < b.staffing.requiredStaffCount ? 0 : 1;
-          return aShort - bShort || a.room.code.localeCompare(b.room.code);
+          const aOpt = a.def.optionalCrew ? 1 : 0;
+          const bOpt = b.def.optionalCrew ? 1 : 0;
+          const aShort =
+            !a.def.optionalCrew && a.staffing.coveringStaffCount < a.staffing.requiredStaffCount
+              ? 0
+              : 1;
+          const bShort =
+            !b.def.optionalCrew && b.staffing.coveringStaffCount < b.staffing.requiredStaffCount
+              ? 0
+              : 1;
+          return aShort - bShort || aOpt - bOpt || a.room.code.localeCompare(b.room.code);
         })
-        .map(({ room, staffing }) => {
+        .map(({ room, staffing, def }) => {
           const role = staffing.primaryRole;
+          const roleLabel = role ? STAFF_ROLE_INFO[role].label : 'crew';
           const supplied = Math.floor(staffing.coveringStaffCount);
           const required = Math.ceil(staffing.requiredStaffCount);
-          const ready = supplied >= required;
+          const ready = def.optionalCrew || supplied >= required;
           const assigned = snap.staff
             .filter((member) => isStaffAssignedToRoom(member, room.id))
             .map((member) => member.name)
             .join(', ');
+          const coverage = def.optionalCrew
+            ? supplied > 0
+              ? `${roleLabel} on floor · drink spend up`
+              : `${roleLabel} optional · full Fun unattended`
+            : `${supplied}/${required} ${roleLabel}`;
           return `<div class="staffing-row ${ready ? 'ready' : 'short'}">
-            <strong>${room.code} · ${ROOM_CATALOG[room.typeId].shortLabel}</strong>
-            <span>${supplied}/${required} ${role ? STAFF_ROLE_INFO[role].label : 'crew'}</span>
-            <em>${assigned || (snap.smartManagerEnabled ? 'Auto-dispatch' : 'Needs assignment')}</em>
+            <strong>${room.code} · ${def.shortLabel}</strong>
+            <span>${coverage}</span>
+            <em>${assigned || (snap.smartManagerEnabled ? 'Auto-dispatch' : def.optionalCrew ? 'Optional' : 'Needs assignment')}</em>
           </div>`;
         })
         .join('');
@@ -2024,7 +2046,7 @@ export class SimHud {
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
           ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners and mechanics repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
-          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No required-crew rooms built yet. Slot Floors run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
+          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No crew rooms built yet. Slot Floors & Pool Decks run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;
 
       const positionCards = roles

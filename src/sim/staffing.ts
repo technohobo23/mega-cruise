@@ -75,9 +75,9 @@ export function isPassengerCabin(typeId: RoomTypeId): boolean {
 
 /**
  * Onboard spend staffing factor. Optional-crew rooms (Slot Floor, Pool Deck) use
- * `spendStaffBonus` when covering > 0 so Fun throughput can stay at 100% unstaffed
- * while a Waiter still nudges drink spend. Blackjack uses `spendRoles` (Waiter)
- * via `spendCoveringStaffCount` so Dealers gate Fun without auto-bumping spend.
+ * `spendStaffBonus` scaled by covering share so Fun can stay 100% unstaffed while a
+ * Waiter nudges drink spend. Blackjack / Theater use `spendCoveringStaffCount`.
+ * Fractional float coverage → proportional bump (one floater split across rooms).
  */
 export function roomSpendStaffFactor(
   typeId: RoomTypeId,
@@ -89,7 +89,9 @@ export function roomSpendStaffFactor(
   if (def.spendStaffBonus != null) {
     const covering =
       staffing?.spendCoveringStaffCount ?? staffing?.coveringStaffCount ?? 0;
-    return Math.min(1.45, covering > 0.01 ? def.spendStaffBonus : 1);
+    const share = Math.min(1, Math.max(0, covering));
+    if (share <= 0) return 1;
+    return Math.min(1.45, 1 + (def.spendStaffBonus - 1) * share);
   }
   return Math.min(1.45, Math.max(0, staffing?.multiplier ?? 1));
 }
@@ -141,10 +143,18 @@ export function roomGoesNonOpWhenFilthy(_typeId: RoomTypeId): boolean {
   return false;
 }
 
-/** Roles that share one floating pool across optional-crew + spend-crew rooms. */
+/**
+ * Roles that share one floating pool so one auto crew member cannot fully cover
+ * multiple rooms at once (e.g. Cocktail ops + Theater show-bar spend).
+ */
 export const SHARED_SERVICE_SPEND_ROLES: readonly StaffRole[] = ['waiter', 'bartender'];
 
-/** True when an unassigned Waiter/Bartender should float across this room for spend/optional coverage. */
+/**
+ * True when an unassigned Waiter/Bartender should share one demand pool for this room.
+ * Includes: optional-crew (slots/pool), spend-only (theater/blackjack/specialty),
+ * and required Bartender rooms (bar / cocktail / cabana) so one floater cannot
+ * staff a cocktail AND fully bump theater spend.
+ */
 export function roomWantsSharedServiceRole(
   typeId: RoomTypeId,
   role: StaffRole
@@ -152,7 +162,9 @@ export function roomWantsSharedServiceRole(
   if (!SHARED_SERVICE_SPEND_ROLES.includes(role)) return false;
   const def = ROOM_CATALOG[typeId];
   if (def.spendRoles?.includes(role)) return true;
-  return Boolean(def.optionalCrew && def.operatingRoles?.includes(role));
+  if (def.optionalCrew && def.operatingRoles?.includes(role)) return true;
+  if (role === 'bartender' && def.operatingRoles?.includes('bartender')) return true;
+  return false;
 }
 
 /** Housekeeping coverage cost = cabin footprint in cells. */
@@ -380,7 +392,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'short_order_cook':
         return `${label}: zone a food stand, Sushi Bar, restaurant or Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone a Bar, Cocktail Bar, Pool Deck or Cabana to assign.`;
+        return `${label}: zone a Bar, Cocktail Bar, Cabana or Grand Theater show-bar to assign.`;
       case 'entertainer':
         return `${label}: zone a Show Lounge or Grand Theater to assign.`;
       case 'mechanic':
@@ -390,7 +402,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'chef':
         return `${label}: zone a restaurant or Sushi Bar to assign.`;
       case 'waiter':
-        return `${label}: zone a restaurant or Slot Floor to assign.`;
+        return `${label}: zone a restaurant, Slot Floor, Pool Deck or Blackjack to assign.`;
       case 'dealer':
         return `${label}: zone Blackjack to assign.`;
       case 'medic':
@@ -409,7 +421,10 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} food stand, sushi, restaurant or buffet zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} bar, cabana or show-bar zone${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} bar, cocktail, cabana or Grand Theater show-bar zone${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'waiter') {
+    return `Can be assigned to ${eligibleCount} restaurant, Slot Floor, Pool Deck or Blackjack zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
     return `Can cover ${eligibleCount} show lounge${eligibleCount === 1 ? '' : 's'} or Grand Theater${eligibleCount === 1 ? '' : 's'}.`;

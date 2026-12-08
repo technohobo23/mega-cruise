@@ -149,6 +149,11 @@ export interface RoomStaffingInfo {
    * When set, `spendStaffBonus` keys off this instead of Fun covering.
    */
   spendCoveringStaffCount?: number;
+  /**
+   * True when real Janitor (service) / Housekeeping (cabins) covers this room
+   * for dirt day-swing — hand-stationed or voyage-locked auto.
+   */
+  dirtCovered?: boolean;
   primaryRole?: StaffRole;
   label: string;
 }

@@ -693,15 +693,15 @@ export class GameSim {
       }
     }
 
-    // Track total demanded cells per role across rooms without manual coverage so floating staff split cleanly.
-    // Optional-crew Waiter/Bartender rooms join the shared service pool (not this map) so one floater
-    // is not double-counted across slots + blackjack + Michelin.
+    // Track demanded cells per role. Waiter/Bartender rooms that want the shared
+    // service pool (slots/pool, spend-only, bar/cocktail/cabana) are excluded here
+    // so one floater cannot fully cover cocktail ops AND theater show-bar spend.
     const floatingDemandCells = new Map<StaffRole, number>();
     for (const r of this.rooms) {
       const def = ROOM_CATALOG[r.typeId];
       if (!def.operatingRoles || def.operatingRoles.length === 0) continue;
       for (const role of def.operatingRoles) {
-        if (def.optionalCrew && SHARED_SERVICE_SPEND_ROLES.includes(role)) continue;
+        if (roomWantsSharedServiceRole(r.typeId, role)) continue;
         floatingDemandCells.set(role, (floatingDemandCells.get(role) ?? 0) + r.cells.length);
       }
     }
@@ -763,6 +763,13 @@ export class GameSim {
         }
         const boosted = manualHere || hkCovered || janitorCovered;
         const mult = r.broken ? 0 : boosted ? 1.15 : 1;
+        const dirtCovered = isNeverDirtyRoom(r.typeId)
+          ? true
+          : isPassengerCabin(r.typeId)
+            ? hkCovered
+            : isJanitorEligibleRoom(r)
+              ? janitorCovered
+              : true;
         result[r.id] = {
           roomId: r.id,
           status:
@@ -779,6 +786,7 @@ export class GameSim {
           requiredStaffCount:
             isPassengerCabin(r.typeId) || isJanitorEligibleRoom(r) ? 1 : 0,
           coveringStaffCount: hkCovered || janitorCovered || manualHere ? 1 : 0,
+          dirtCovered,
           primaryRole: isPassengerCabin(r.typeId)
             ? 'housekeeping'
             : isJanitorEligibleRoom(r)
@@ -809,10 +817,9 @@ export class GameSim {
       let floatingCoverage = 0;
       for (const role of roles) {
         const freeCount = unassignedByRole.get(role) ?? 0;
-        const demand =
-          def.optionalCrew && SHARED_SERVICE_SPEND_ROLES.includes(role)
-            ? sharedServiceDemandCells.get(role) ?? 0
-            : floatingDemandCells.get(role) ?? 0;
+        const demand = roomWantsSharedServiceRole(r.typeId, role)
+          ? sharedServiceDemandCells.get(role) ?? 0
+          : floatingDemandCells.get(role) ?? 0;
         if (freeCount > 0 && demand > 0) {
           floatingCoverage += freeCount * (r.cells.length / demand) * autoEfficiency;
         }
@@ -823,7 +830,7 @@ export class GameSim {
       const roleLabel = STAFF_ROLE_INFO[primaryRole].label;
 
       // Spend-only roles (e.g. Waiter on Blackjack) do not gate Fun covering.
-      // Unassigned Waiter/Bartender share one pool with optional-crew rooms (slots/pool).
+      // Unassigned Waiter/Bartender share one pool with bar/cocktail/cabana + optional rooms.
       const spendRoles = def.spendRoles ?? [];
       let spendCoveringStaffCount = 0;
       if (spendRoles.length > 0) {
@@ -835,7 +842,7 @@ export class GameSim {
         let spendFloating = 0;
         for (const role of spendRoles) {
           const freeCount = unassignedByRole.get(role) ?? 0;
-          const spendDemandCells = SHARED_SERVICE_SPEND_ROLES.includes(role)
+          const spendDemandCells = roomWantsSharedServiceRole(r.typeId, role)
             ? sharedServiceDemandCells.get(role) ?? 0
             : (() => {
                 let cells = 0;
@@ -852,6 +859,22 @@ export class GameSim {
         }
         spendCoveringStaffCount = spendManual + spendFloating;
       }
+
+      const dirtCovered = isNeverDirtyRoom(r.typeId)
+        ? true
+        : isJanitorEligibleRoom(r)
+          ? this.staff.some(
+              (s) =>
+                s.role === 'janitor' &&
+                (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+            )
+          : isPassengerCabin(r.typeId)
+            ? this.staff.some(
+                (s) =>
+                  s.role === 'housekeeping' &&
+                  (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+              )
+            : true;
 
       let multiplier = 0;
       if (r.broken) {
@@ -929,6 +952,7 @@ export class GameSim {
         ...(spendRoles.length > 0
           ? { spendCoveringStaffCount: Math.round(spendCoveringStaffCount * 10) / 10 }
           : {}),
+        dirtCovered,
         primaryRole,
         label,
       };
@@ -3365,9 +3389,14 @@ export class GameSim {
           .filter((r): r is RoomInstance => Boolean(r));
         target = this.pickStickyDirtTarget(covered, member.activeRoomId);
         efficiency = 1.3;
-      } else       if (assignedIds.length > 0) {
+      } else if (assignedIds.length > 0) {
         target = this.rooms.find((r) => r.id === assignedIds[0]);
         efficiency = 1.3;
+      } else if (member.role === 'mechanic') {
+        // Mechanics never voyage-lock — float ship-wide to the next clean+broken room.
+        this.voyageDispatchLock.delete(member.id);
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
+        efficiency = this.smartManagerEnabled ? 1.0 : 0.35;
       } else {
         // Voyage-locked auto station — no per-tick retarget thrash.
         const lockedIds = this.voyageDispatchLock.get(member.id) ?? [];
@@ -3570,6 +3599,11 @@ export class GameSim {
 
   private lockStaffVoyageDispatch(member: StaffMember, claimed?: Set<string>): void {
     if (getAssignedRoomIds(member).length > 0) {
+      this.voyageDispatchLock.delete(member.id);
+      return;
+    }
+    // Mechanics float ship-wide — never voyage-lock, never claim a room as coverage.
+    if (member.role === 'mechanic' || member.role === 'builder') {
       this.voyageDispatchLock.delete(member.id);
       return;
     }
