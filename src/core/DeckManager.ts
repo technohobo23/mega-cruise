@@ -6,7 +6,7 @@ import { RoomType, roomFloorColor } from '@/config/rooms';
 import type { PlacementRotation, VesselClassId } from '@/sim/types';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner, isCornerExteriorEdge } from '@/sim/DeckCorners';
-import { deckColumnOffsetX, deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
+import { deckColumnOffsetX, deckEdgeRemainder, deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_ROWS, STERN_BALCONY_VERSION } from '@/sim/DeckLayout';
 import { deckSurfaceCells, deckSurfacePolygon, isInsideDeckSurface } from '@/systems/DeckSurface';
 import { isBridgeDeckCell } from '@/systems/BridgeLayout';
 import { ShipLight, shipLightKey, validShipLight } from '@/sim/ShipLights';
@@ -708,7 +708,7 @@ export class DeckManager {
   }
 
   toggleWall(x: number, y: number, edge: WallEdge, z = this.activeDeck): boolean {
-    this.assertInBounds(x, y, z);
+    this.assertWallInBounds(x, y, edge, z);
     this.layoutChanged();
     const map = this.walls[z];
     const existing = this.allWallKeys(x, y, edge, z).find((k) => map.has(k));
@@ -725,7 +725,9 @@ export class DeckManager {
 
   /** Add a panel, or replace an existing wall with the chosen style. */
   addWall(x: number, y: number, edge: WallEdge, z = this.activeDeck, style: WallStyle = 'solid', bowWindow?: boolean, shape?: 'curved'): boolean {
-    this.assertInBounds(x, y, z);
+    this.assertWallInBounds(x, y, edge, z);
+    if (this.isBowHalfWallCell(x, y, edge, z) && shape === 'curved')
+      throw new Error('Curved walls cannot be placed in the bow half-tile');
     for (const side of shape === 'curved' ? [edge, ((edge + 3) % 4) as WallEdge] : [edge])
       if (!this.isExteriorRailingEdge(x, y, side, z)) this.removeRailing(x, y, side, z);
     if (shape === 'curved') {
@@ -1452,8 +1454,9 @@ export class DeckManager {
       // Remove the old factory front from uppermost decks, preserving authored panels and lower glazing.
       if (deckCount > 1 && w.z === deckCount - 1 && w.bowWindow && w.style === 'tinted_glass' &&
         w.edge === 1 && x === this.getWidth(w.z) - 1) continue;
-      if (w.z >= 0 && w.z < deckCount && x >= 0 && x < this.getWidth(w.z) && w.y >= 0 && w.y < height &&
-        this.isWalkableCell(x, w.y, w.z)) {
+      const bowHalfWall = w.z >= 0 && w.z < deckCount && this.isBowHalfWallCell(x, w.y, w.edge, w.z);
+      if (w.z >= 0 && w.z < deckCount && x >= 0 && (x < this.getWidth(w.z) || bowHalfWall) && w.y >= 0 && w.y < height &&
+        (bowHalfWall || this.isWalkableCell(x, w.y, w.z))) {
         const style = isGlassWall(w.style) || w.style === 'slanted_solid' ? w.style : 'solid';
         this.addWall(x, w.y, w.edge, w.z, style, w.bowWindow, w.shape);
       }
@@ -1502,6 +1505,18 @@ export class DeckManager {
         `Cell (${x},${y}) outside Deck ${z + 1} footprint ${this.getWidth(z)}×${this.getHeight()}`
       );
     }
+  }
+
+  private isBowHalfWallCell(x: number, y: number, edge: WallEdge, z: number): boolean {
+    return Number.isInteger(z) && z >= 0 && z < this.getDeckCount()
+      && deckEdgeRemainder(z, this.vesselClassId) > 0
+      && x === this.getWidth(z) && y >= 0 && y < this.getHeight()
+      && (edge === 0 || edge === 2);
+  }
+
+  private assertWallInBounds(x: number, y: number, edge: WallEdge, z = this.activeDeck): void {
+    if (this.isBowHalfWallCell(x, y, edge, z)) return;
+    this.assertInBounds(x, y, z);
   }
 }
 

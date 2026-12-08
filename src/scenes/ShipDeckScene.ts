@@ -985,14 +985,19 @@ export class ShipDeckScene {
 
   private getWallPreviewSegments(): { x: number; y: number; edge: WallEdge }[] {
     if (!this.wallStart || !this.wallPreviewEnd) return [];
-    return DeckManager.orthogonalWallLine(
-      this.wallStart,
-      this.wallPreviewEnd.x,
-      this.wallPreviewEnd.y,
-      this.deckManager.getWidth(),
-      this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y)
-      && !this.deckManager.isStructureCell(c.x, c.y));
+    return this.wallRunSegments(this.wallStart, this.wallPreviewEnd);
+  }
+
+  private wallRunSegments(start: { x: number; y: number; edge: WallEdge }, end: { x: number; y: number }):
+    { x: number; y: number; edge: WallEdge }[] {
+    const width = this.deckManager.getWidth(), z = this.deckManager.getActiveDeck();
+    const halfBow = deckEdgeRemainder(z, this.sim.getSnapshot().vesselClassId) > 0;
+    return DeckManager.orthogonalWallLine(start, end.x, end.y, width + Number(halfBow), this.deckManager.getHeight())
+      .filter(segment => {
+        const partial = halfBow && segment.x === width && (segment.edge === 0 || segment.edge === 2);
+        return (partial || this.deckManager.isWalkableCell(segment.x, segment.y))
+          && (partial || !this.deckManager.isStructureCell(segment.x, segment.y));
+      });
   }
 
   private readonly onPointerDown = (pointer: GridPointer): void => {
@@ -1708,14 +1713,7 @@ export class ShipDeckScene {
     const end = this.wallPreviewEnd ?? this.hoveredCell;
     if (!end) return;
 
-    const segs = DeckManager.orthogonalWallLine(
-      this.wallStart,
-      end.x,
-      end.y,
-      this.deckManager.getWidth(),
-      this.deckManager.getHeight()
-    ).filter(c => this.deckManager.isWalkableCell(c.x, c.y)
-      && !this.deckManager.isStructureCell(c.x, c.y));
+    const segs = this.wallRunSegments(this.wallStart, end);
     if (segs.length === 1 && this.deckManager.getWallStyle(segs[0].x, segs[0].y, segs[0].edge) === this.wallStyle) {
       // Clicking the same single edge twice toggles (lets you punch doorways or erase a wall!)
       this.deckManager.toggleWall(segs[0].x, segs[0].y, segs[0].edge);
@@ -1782,17 +1780,30 @@ export class ShipDeckScene {
     const worldPoint = GridInteraction.worldPoint(pointer, this.cameraController.camera, this.canvas, elevation);
     const localPoint = worldPoint?.clone();
     if (localPoint) { localPoint.x -= originX; localPoint.z -= this.shipOffsetZ; }
+    const halfWallTarget = this.toolMode === 'demolish'
+      || this.toolMode === 'wall' && this.wallShape !== 'curved';
+    const bowHalfCell = halfWallTarget && endOffset > 0 && localPoint
+      ? (() => {
+        const x = this.deckManager.getWidth(), y = Math.floor(localPoint.z + 0.5);
+        return localPoint.x >= x - 0.5 && localPoint.x <= x && y >= 0 && y < this.deckManager.getHeight()
+          && this.deckManager.isDeckingCell(x, y) ? { x, y } : null;
+      })()
+      : null;
+    if (bowHalfCell) cell = bowHalfCell;
     const deckingTool = this.toolMode === 'balcony' || this.toolMode === 'demolish' || this.toolMode === 'light';
     if (deckingTool && localPoint) cell = { x: Math.floor(localPoint.x + 0.5), y: Math.floor(localPoint.z + 0.5) };
-    const perimeter = edgeTool && (endOffset || this.toolMode === 'railing' || this.toolMode === 'demolish') && localPoint
+    const perimeter = edgeTool && !bowHalfCell && (endOffset || this.toolMode === 'railing' || this.toolMode === 'demolish') && localPoint
       ? GridInteraction.perimeterEdge(localPoint, this.deckManager.getWidth(), this.deckManager.getHeight(), endOffset) : null;
     if (perimeter) cell = { x: perimeter.x, y: perimeter.y };
     const pickedLight = this.toolMode === 'demolish'
       ? this.renderer.pickLight(GridInteraction.pointerRay(pointer, this.cameraController.camera, this.canvas), this.deckManager.getActiveDeck()) : undefined;
     if (pickedLight) cell = { x: pickedLight.x, y: pickedLight.y };
-    if (!cell || (!pickedLight && !(underwater ? this.deckManager.getHullLightMount(cell.x, cell.y) !== null
+    const validCell = Boolean(bowHalfCell || cell && (underwater
+      ? this.deckManager.getHullLightMount(cell.x, cell.y) !== null
       : deckingTool ? this.deckManager.isDeckingCell(cell.x, cell.y)
-      : this.deckManager.isWalkableCell(cell.x, cell.y))) || (!underwater && this.deckManager.isStructureCell(cell.x, cell.y))) {
+      : this.deckManager.isWalkableCell(cell.x, cell.y)));
+    if (!cell || (!pickedLight && !validCell)
+      || (!underwater && !bowHalfCell && this.deckManager.isStructureCell(cell.x, cell.y))) {
       if (this.hoveredCell || this.hoveredEdge) { this.hoveredCell = this.hoveredEdge = null; this.redrawHover(); }
       return;
     }
@@ -1802,7 +1813,8 @@ export class ShipDeckScene {
       const hasWall = this.deckManager.hasBarrier(cell.x, cell.y, nearest.edge);
       const hasRoom = Boolean(this.sim.getRoomAt(cell.x, cell.y, this.deckManager.getActiveDeck()));
       // Clear tool: allow wall targeting near shared edges between adjacent rooms (looser than 0.2).
-      if (this.toolMode !== 'demolish' || (hasWall && (!hasRoom || nearest.distance < 0.32))) {
+      if ((!bowHalfCell || nearest.edge === 0 || nearest.edge === 2)
+        && (this.toolMode !== 'demolish' || (hasWall && (!hasRoom || nearest.distance < 0.32)))) {
         nextEdge = { ...cell, edge: nearest.edge };
       }
       const curve = this.deckManager.getCurvedWall(cell.x, cell.y);
