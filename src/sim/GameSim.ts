@@ -28,6 +28,10 @@ import { EVENT_CATALOG } from '@/sim/data/events';
 import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
+import {
+  accumulateRoomMeterServe,
+  emptyMeterServeTotals,
+} from '@/sim/meterServe';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
@@ -3750,11 +3754,8 @@ export class GameSim {
     let happyBonus = 0;
     let brokenCount = 0;
     let cleanSum = 0;
-    let foodServe = 0;
-    let funServe = 0;
-    let utilServe = 0;
-    let medServe = 0;
     let habitableRoomCount = 0;
+    const serve = emptyMeterServeTotals();
 
     const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
@@ -3767,12 +3768,8 @@ export class GameSim {
         continue;
       }
       const staffMult = staffing[room.id]?.multiplier ?? 1;
-      const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
-      const areaCap = room.cells.length * def.servePerCell * eff;
-      if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' || isSpecialtyRestaurant(def.id) ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
-      if (def.category === 'fun') funServe += areaCap;
-      if (def.category === 'utility') utilServe += areaCap;
-      if (room.typeId === 'medbay') medServe += areaCap;
+      // Catalog hunger/boredom/health relief × throughput (cells × serve × clean × staff).
+      accumulateRoomMeterServe(serve, room, def, staffMult);
       // Amenity happiness only while the room is operating (not closed / zero throughput).
       if (staffMult > 0.01) {
         const sizeFit = getCabinSizeFit(room);
@@ -3797,9 +3794,9 @@ export class GameSim {
     }
 
     // "Sink or float" coverage ratios: does your zoned area actually cover the guests aboard?
-    const foodRatio = foodServe / pax;
-    const funRatio = funServe / pax;
-    const utilRatio = (utilServe + medServe * 0.8) / pax;
+    const foodRatio = serve.foodServe / pax;
+    const funRatio = serve.funServe / pax;
+    const utilRatio = serve.healthServe / pax;
 
     const hungerDelta = (foodRatio >= 0.85 ? (foodRatio - 0.7) * 1.9 : (foodRatio - 0.9) * 3.1) * dt;
     const boredomDelta =
@@ -4145,7 +4142,10 @@ export class GameSim {
       triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
       portName,
     };
-    this.firedEventIdsThisVoyage.add(evt.id);
+    // random_room_breakdown stays in the pool every pick (same Mech/deck share).
+    if (evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID) {
+      this.firedEventIdsThisVoyage.add(evt.id);
+    }
     if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
     this.voyageEventsFaced.push(def.title);
     this.pushLog(`EVENT: ${def.title}`, def.severity === 'catastrophe' ? 'chaos' : 'warn');
@@ -4157,7 +4157,11 @@ export class GameSim {
     while (this.queuedEventIds.length > 0) {
       const nextId = this.queuedEventIds.shift()!;
       const queued = EVENT_CATALOG.find((e) => e.id === nextId);
-      if (queued && !this.firedEventIdsThisVoyage.has(queued.id)) {
+      if (
+        queued &&
+        (queued.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID ||
+          !this.firedEventIdsThisVoyage.has(queued.id))
+      ) {
         return queued;
       }
     }
@@ -4172,7 +4176,13 @@ export class GameSim {
     const stars = this.getStars();
 
     const eligible = EVENT_CATALOG.filter((evt) => {
-      if (this.firedEventIdsThisVoyage.has(evt.id)) return false;
+      // Breakdown can re-roll every checkpoint; other events fire once per voyage pool.
+      if (
+        evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID &&
+        this.firedEventIdsThisVoyage.has(evt.id)
+      ) {
+        return false;
+      }
       if (evt.oneTime && this.firedOneTimeEvents.has(evt.id)) return false;
       const req = evt.requirements;
       if (req.minTier && stars < req.minTier) return false;

@@ -305,7 +305,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     minCells: 1,
     hungerRelief: 0,
     boredomRelief: 0,
-    healthRelief: 2.2,
+    // Tuned with METER_RELIEF_SCALE (0.35) so 1 toilet cell ≈ prior util serve weight.
+    healthRelief: 2.86,
     happinessBonus: 0.3,
     spendPerRoom: 0,
     messRate: 3.1,

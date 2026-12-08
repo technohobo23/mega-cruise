@@ -175,6 +175,8 @@ test('at sea: clean broken takes 1 voyage-day with Mechanic; filthy broken waits
   });
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
   expect(sim.startVoyage().ok).toBe(true);
+  // Isolate repair timing from voyage pop-ups (breakdown can re-roll every pick).
+  Object.assign(sim, { legEventCheckpoints: [] });
   advanceSail(sim, DAY_SEC + 1);
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
 
@@ -190,6 +192,7 @@ test('at sea: clean broken takes 1 voyage-day with Mechanic; filthy broken waits
     unlockedCruiseLengths: ['day_trip', 'weekend'],
   });
   expect(sim.startVoyage().ok).toBe(true);
+  Object.assign(sim, { legEventCheckpoints: [] });
   const live = (sim as unknown as { rooms: RoomInstance[] }).rooms.find((r) => r.id === id)!;
   live.broken = true;
   live.cleanliness = 80;

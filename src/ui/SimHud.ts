@@ -2059,13 +2059,14 @@ export class SimHud {
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
           ${snap.phase === 'drydock' ? `<div class="guide-ok">Drydock is timeless (clock stopped). Any HK/Janitor instantly cleans their whole role pool on enter/hire/assign; any Mechanic instantly repairs clean broken rooms. Free — no wage drain.</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
+          <div class="guide-ok">Fed / Fun / Health: each open room adds its catalog hungerRelief / boredomRelief / healthRelief × throughput (cells × servePerCell × clean × staff). Bars raise Fed. Cooks/chefs/bartenders/dealers/entertainers/medics still add role boosts.</div>
           ${(() => {
             const popup = snap.brokenRoomPopup;
             const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
             const curve = popup.curve
               .map((p) => `${p.density}/deck → ${pct(p.share)}`)
               .join(' · ');
-            return `<div class="guide-ok">Broken-room pop-up share (Mechanics÷decks): you ${popup.mechanics} Mech / ${popup.decks} deck${popup.decks === 1 ? '' : 's'} = ${popup.density.toFixed(2)} → <strong>${pct(popup.share)}</strong> of voyage event pool. Curve: ${curve}. Independent of dirt; toilet story choices unchanged.</div>`;
+            return `<div class="guide-ok">Broken-room pop-up stays in every voyage event pick (incl. perpetual) at Mechanics÷decks share: you ${popup.mechanics} Mech / ${popup.decks} deck${popup.decks === 1 ? '' : 's'} = ${popup.density.toFixed(2)} → <strong>${pct(popup.share)}</strong>. Curve: ${curve}. Independent of dirt; toilet story choices unchanged.</div>`;
           })()}
           <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No crew rooms built yet. Slot Floors & Pool Decks run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;
