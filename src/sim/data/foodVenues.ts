@@ -19,26 +19,46 @@ function venue(id: FoodVenueId, name: string, shortLabel: string, color: number,
   cost: number, spendPerRoom: number, description: string): RoomDef {
   const restaurant = restaurantIds.has(id);
   const bar = id === 'bar';
+  const sushi = id === 'sushi_bar';
+  const stand = id === 'hot_dog_stand' || id === 'pizza_stand';
+  const kitchenOps = restaurant || sushi;
   return {
     id, name, shortLabel, category: 'food', cost,
-    costPerCell: restaurant ? 480 : id === 'sushi_bar' ? 340 : 230,
+    costPerCell: restaurant ? 480 : sushi ? 340 : 230,
     upkeepPerDay: restaurant ? 145 : bar ? 85 : 65,
     color, accentColor, countMode: 'per_cell', capacity: 0,
-    appeal: restaurant ? 6 : id === 'sushi_bar' ? 5 : 4,
+    appeal: restaurant ? 6 : sushi ? 5 : 4,
     staffCapacity: 0, servePerCell: 2, minCells: 1,
     hungerRelief: bar ? 0.8 : restaurant ? 5 : 3,
     boredomRelief: bar ? 2.6 : id === 'hibachi' ? 2 : 0.7,
-    healthRelief: id === 'sushi_bar' || id === 'thai_restaurant' ? 0.3 : 0,
+    healthRelief: sushi || id === 'thai_restaurant' ? 0.3 : 0,
     happinessBonus: restaurant ? 1.8 : bar ? 1.2 : 0.6,
     spendPerRoom, messRate: restaurant ? 2.5 : 1.9, requiredTier: restaurant ? 2 : 1,
     preferredRole: bar ? 'bartender' : 'short_order_cook',
-    operatingRoles: bar ? ['bartender'] : restaurant || id === 'sushi_bar' ? ['short_order_cook', 'chef'] : ['short_order_cook'],
-    comboRole: restaurant ? 'waiter' : undefined,
-    unstaffedMultiplier: restaurant || id === 'sushi_bar' ? 0 : bar ? 0.4 : 0.6,
+    operatingRoles: bar
+      ? ['bartender']
+      : kitchenOps
+        ? ['short_order_cook', 'chef']
+        : ['short_order_cook'],
+    ...(restaurant
+      ? { spendRoles: ['waiter'] as const, spendStaffBonus: 1.12 }
+      : {}),
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: `${description} ${bar ? 'Staff with a Bartender.' : restaurant || id === 'sushi_bar'
-      ? 'Requires a Short Order Cook or Executive Chef (1 per 4 cells).'
-      : 'A Short Order Cook brings service to full speed.'}${restaurant ? ' Add a Waiter for the service bonus.' : ''}`,
+    description: `${description} ${
+      bar
+        ? 'Needs Bartenders (1 per 4 cells) — throughput scales with coverage (none → closed).'
+        : kitchenOps
+          ? 'Needs Short Order Cooks or Executive Chefs (1 per 4 cells) — Fed scales with coverage (none → closed).'
+          : 'Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (none → closed).'
+    }${
+      restaurant
+        ? ' Station a Waiter for service spend (+12%). Uncovered filthy kitchens go non-op after ~1 voyage day.'
+        : bar || sushi
+          ? ' Uncovered filthy venues go non-op after ~1 voyage day.'
+          : ''
+    } Janitor optional for dirt${stand ? ' (stands stay open when filthy)' : ''}.`,
     chaosHint: 'Start with one compact kiosk; expand the zone to grow a connected kitchen and matching dining space.',
   };
 }

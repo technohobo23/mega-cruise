@@ -51,28 +51,43 @@ test('cabanas unlock with Pool Engineering and expand separately from Pool Deck,
   expect(restored.getSnapshot().rooms.map(room => room.typeId)).toEqual(['pool', 'cabana']);
 });
 
-test('cabana capacity and unattended and bartender service match Pool Deck as a zone grows', () => {
-  const results = (['pool', 'cabana'] as const).map(type => {
-    const sim = simulation();
-    expect(sim.placeZoneRect(type, 2, 2, 3, 3, 0).ok).toBe(true);
-    const room = sim.getRoomAt(2, 2, 0)!;
-    expect(getEligibleRoomsForRole('bartender', [room])).toEqual([room]);
-    expect(getEligibleRoomsForRole('janitor', [room])).toEqual([room]);
-    const unattended = sim.computeRoomStaffingMap()[room.id];
-    expect(unattended).toMatchObject({ rawCapacity: 12, multiplier: 0.7, requiredStaffCount: 1 });
-    expect(sim.placeZoneRect('staff_cabin', 7, 2, 8, 3, 0)).toMatchObject({ ok: true });
-    const hired = sim.hireStaff('bartender'); expect(hired.ok).toBe(true);
-    sim.assignStaffToRoom(hired.staffId!, room.id);
-    expect(sim.getSnapshot().staff[0].assignedRoomId).toBe(room.id);
-    const staffed = sim.computeRoomStaffingMap()[room.id];
-    expect(staffed.multiplier).toBeGreaterThanOrEqual(1);
-    expect(staffed.effectiveCapacity).toBeGreaterThan(unattended.effectiveCapacity);
-    expect(sim.placeRoom(type, 4, 2, 0).ok).toBe(true);
-    const expanded = sim.computeRoomStaffingMap()[room.id];
-    expect(expanded).toMatchObject({ rawCapacity: 15, requiredStaffCount: 2, coveringStaffCount: 1 });
-    return { unattended, staffed, expanded, funds: sim.getSnapshot().funds, service: sim.getServiceCapacity() };
+test('cabana needs bartender coverage (strict); Pool Deck stays full Fun without bartender', () => {
+  const sim = simulation();
+  expect(sim.placeZoneRect('cabana', 2, 2, 3, 3, 0).ok).toBe(true);
+  const cabana = sim.getRoomAt(2, 2, 0)!;
+  expect(getEligibleRoomsForRole('bartender', [cabana])).toEqual([cabana]);
+  expect(getEligibleRoomsForRole('janitor', [cabana])).toEqual([cabana]);
+  const unattended = sim.computeRoomStaffingMap()[cabana.id];
+  expect(unattended).toMatchObject({
+    rawCapacity: 12,
+    multiplier: 0,
+    requiredStaffCount: 1,
+    status: 'closed',
   });
-  expect(results[1]).toEqual(results[0]);
+
+  expect(sim.placeZoneRect('staff_cabin', 7, 2, 8, 3, 0)).toMatchObject({ ok: true });
+  const hired = sim.hireStaff('bartender');
+  expect(hired.ok).toBe(true);
+  sim.assignStaffToRoom(hired.staffId!, cabana.id);
+  const staffed = sim.computeRoomStaffingMap()[cabana.id];
+  expect(staffed.multiplier).toBe(1);
+  expect(staffed.effectiveCapacity).toBeGreaterThan(unattended.effectiveCapacity);
+
+  expect(sim.placeRoom('cabana', 4, 2, 0).ok).toBe(true);
+  const expanded = sim.computeRoomStaffingMap()[cabana.id];
+  expect(expanded).toMatchObject({ rawCapacity: 15, requiredStaffCount: 2, coveringStaffCount: 1 });
+  expect(expanded.multiplier).toBe(0.5);
+
+  const deckSim = simulation();
+  expect(deckSim.placeZoneRect('pool', 2, 2, 3, 3, 0).ok).toBe(true);
+  const deck = deckSim.getRoomAt(2, 2, 0)!;
+  expect(getEligibleRoomsForRole('bartender', [deck])).toEqual([]);
+  expect(getEligibleRoomsForRole('waiter', [deck])).toEqual([deck]);
+  expect(deckSim.computeRoomStaffingMap()[deck.id]).toMatchObject({
+    rawCapacity: 12,
+    multiplier: 1,
+    requiredStaffCount: 0,
+  });
 });
 
 test('cabana zones furnish every tile and their round chairs and end tables fit at all rotations', () => {

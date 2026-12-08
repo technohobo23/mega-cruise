@@ -37,6 +37,8 @@ import {
   housekeepingCellCostForRoom,
   isCrewCabin,
   isJanitorEligibleRoom,
+  isNeverDirtyRoom,
+  roomGoesNonOpWhenFilthy,
   isPassengerCabin,
   isStaffAssignedToRoom,
   janitorBudgetRemaining,
@@ -3204,7 +3206,7 @@ export class GameSim {
     const daySec = Math.max(1, CRUISE_LENGTHS[this.selectedCruiseLength].secondsPerDay);
     const dirtSwingPerSec = DIRT_FULL_SWING / daySec;
     for (const room of this.rooms) {
-      if (isCrewCabin(room.typeId)) {
+      if (isNeverDirtyRoom(room.typeId)) {
         room.cleanliness = 100;
         room.broken = false;
         continue;
@@ -3231,21 +3233,15 @@ export class GameSim {
         room.cleanliness <= 4 &&
         uncovered &&
         !hasManualStaff &&
-        (room.typeId === 'toilet' ||
-          room.typeId === 'buffet' ||
-          room.typeId === 'theater' ||
-          room.typeId === 'restaurant' ||
-          room.typeId === 'medbay')
+        roomGoesNonOpWhenFilthy(room.typeId)
       ) {
         if (!room.broken) {
           room.broken = true;
           this.voyageClogsCount += 1;
           this.pushLog(
-            room.typeId === 'theater' ||
-              room.typeId === 'restaurant' ||
-              room.typeId === 'medbay'
-              ? `Room ${room.code} (${def.name}) went non-op — filthy & uncovered after a full day! Needs a Janitor!`
-              : `Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`,
+            room.typeId === 'toilet'
+              ? `Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`
+              : `Room ${room.code} (${def.name}) went non-op — filthy & uncovered after a full day! Needs a Janitor!`,
             'warn'
           );
         }

@@ -22,7 +22,7 @@ import {
   StaffMember,
   StaffRole,
 } from '@/sim/types';
-import { SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
+import { isSpecialtyRestaurant, SPECIALTY_RESTAURANT_IDS } from '@/sim/data/foodVenues';
 
 export type CabinSizeFitInfo = {
   fit: CabinSizeFit;
@@ -64,7 +64,7 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots', 'blackjack', 'pool'],
   dealer: ['blackjack'],
   medic: ['medbay'],
-  entertainer: ['show_lounge', 'theater', 'waterslide', 'flowrider'],
+  entertainer: ['show_lounge', 'theater'],
   builder: [],
   mechanic: [],
 };
@@ -117,13 +117,41 @@ export function isCrewCabin(typeId: RoomTypeId): boolean {
 }
 
 /**
- * Food, entertainment (fun), and utility rooms — including toilets — plus Medbay.
- * Not passenger/crew cabins or other ops (brig, etc.).
+ * Rooms that never track dirt / never auto-break (hallway carpet, changing cubicles, crew bunks).
+ */
+export function isNeverDirtyRoom(typeId: RoomTypeId): boolean {
+  return typeId === 'hallway' || typeId === 'changing_room' || isCrewCabin(typeId);
+}
+
+/**
+ * Food, entertainment (fun), and utility rooms — including toilets — plus Medbay & Brig.
+ * Not passenger/crew cabins, hallways, changing rooms, or other ops.
  */
 export function isJanitorEligibleRoom(room: Pick<RoomInstance, 'typeId'>): boolean {
-  if (isPassengerCabin(room.typeId) || isCrewCabin(room.typeId)) return false;
-  if (room.typeId === 'medbay') return true;
+  if (isPassengerCabin(room.typeId) || isNeverDirtyRoom(room.typeId)) return false;
+  if (room.typeId === 'medbay' || room.typeId === 'brig') return true;
   return JANITOR_CATEGORIES.has(ROOM_CATALOG[room.typeId].category);
+}
+
+/**
+ * Operated food (non snack-tier), Cabana, Theater, Toilet, Medbay:
+ * uncovered day-filth → `broken` / non-op. Snack-tier food & leisure pools stay open dirty.
+ */
+export function roomGoesNonOpWhenFilthy(typeId: RoomTypeId): boolean {
+  if (
+    typeId === 'toilet' ||
+    typeId === 'buffet' ||
+    typeId === 'theater' ||
+    typeId === 'restaurant' ||
+    typeId === 'medbay' ||
+    typeId === 'cabana' ||
+    typeId === 'cocktail_bar' ||
+    typeId === 'bar' ||
+    typeId === 'sushi_bar'
+  ) {
+    return true;
+  }
+  return isSpecialtyRestaurant(typeId);
 }
 
 /** Housekeeping coverage cost = cabin footprint in cells. */
@@ -383,7 +411,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} bar, cabana or show-bar zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
-    return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}, waterslide parks or FlowRider surf simulators. Park crew take tower/runout posts; FlowRider crew instruct from the dry side.`;
+    return `Can cover ${eligibleCount} show lounge${eligibleCount === 1 ? '' : 's'} or Grand Theater${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'mechanic') {
     return `Can maintain ${eligibleCount} service room${eligibleCount === 1 ? '' : 's'} and auto-prioritizes breakdowns.`;

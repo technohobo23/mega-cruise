@@ -285,7 +285,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Janitor optional for dirt, not for serve.',
+      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Uncovered filthy bars go non-op after ~1 voyage day. Janitor optional for dirt, not for serve.',
     chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
@@ -418,7 +418,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Janitor optional for dirt, not for throughput.',
+      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Uncovered filthy buffets go non-op after ~1 voyage day. Janitor optional for dirt, not for throughput.',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
@@ -623,9 +623,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTech: 'unlock_pool',
     preferredRole: 'bartender',
     operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.7,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2); runs at 70% unattended, or station a Bartender for full drinks service.',
+    description:
+      'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2). Needs Bartenders (1 per 4 cells) — Fun scales with coverage (none → closed). Uncovered filthy cabanas go non-op after ~1 voyage day. Janitor optional for dirt.',
     chaosHint: 'Place beside a pool or anywhere you want a shaded retreat. Guests can relax in swimwear or regular clothes.',
   },
   swimming_pool: {
@@ -651,7 +653,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    description: 'Round or oval swimming pool with clear Tiamat beach-pool water. Start at 1 tile and drag or paint to expand. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
+    description:
+      'Round or oval swimming pool with clear Tiamat beach-pool water. Start at 1 tile and drag or paint to expand. No operating crew — Fun stays full. Janitor optional for dirt; filthy pools stay open. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
     chaosHint: 'A swimming pool for your cruise ship. Surround it with Pool Deck wherever you want.',
   },
   square_pool: {
@@ -660,7 +663,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 3, minCells: 1,
     hungerRelief: 0, boredomRelief: 5.5, healthRelief: 0.4, happinessBonus: 2.5,
     spendPerRoom: 0, messRate: 2.4, requiredTier: 2, requiredTech: 'unlock_pool',
-    description: 'Square or rectangular swimming pool with straight sides and clear Tiamat beach-pool water. Start at 1 tile and drag or paint to resize. Place a Changing Room nearby. A 5 × 2 pool beside a Waterslide Park connects its three outlets.',
+    description:
+      'Square or rectangular swimming pool with straight sides and clear Tiamat beach-pool water. No operating crew — Fun stays full. Janitor optional for dirt; filthy pools stay open. Place a Changing Room nearby. A 5 × 2 pool beside a Waterslide Park connects its three outlets.',
     chaosHint: 'Choose Square Pool for straight sides, or Round Pool for a curved basin. Add Pool Deck for sun loungers.',
   },
   beach_pool: {
@@ -670,7 +674,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     topDeckOnly: true, fixedFootprint: { width: 5, height: 4 },
     hungerRelief: 0, boredomRelief: 6.5, healthRelief: 0.5, happinessBonus: 3,
     spendPerRoom: 0, messRate: 2, requiredTier: 2, requiredTech: 'unlock_pool',
-    description: 'The Tiamat beach pool, with a curved sandy entry, clear rippling water and an infinity edge. Fixed 5 x 4 footprint on the top deck; R rotates. Place a Changing Room nearby for guests.',
+    description:
+      'The Tiamat beach pool, with a curved sandy entry, clear rippling water and an infinity edge. Fixed 5 x 4 footprint on the top deck; R rotates. No operating crew — Fun stays full. Janitor optional for dirt; filthy beaches stay open. Place a Changing Room nearby for guests.',
     chaosHint: 'Bring the Tiamat beach to any ship with enough open deck space.',
   },
   changing_room: {
@@ -678,8 +683,9 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     cost: 500, costPerCell: 350, upkeepPerDay: 25, color: 0x168c9c, accentColor: 0xf8efd8,
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 0, minCells: 1,
     hungerRelief: 0, boredomRelief: 0, healthRelief: 0.1, happinessBonus: 0.2,
-    spendPerRoom: 0, messRate: 0.6, requiredTier: 2,
-    description: 'A private curtained cubicle where guests change into swimwear before using a Pool or Waterslide Park. Each tile adds one cubicle; every park already includes two.',
+    spendPerRoom: 0, messRate: 0, requiredTier: 2,
+    description:
+      'A private curtained cubicle where guests change into swimwear before using a Pool or Waterslide Park. Each tile adds one cubicle; every park already includes two. No staff — never dirties or breaks.',
     chaosHint: 'Place beside standalone pools so guests can change before swimming.',
   },
   waterslide: {
@@ -706,8 +712,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     spendPerRoom: 110,
     messRate: 2.1,
     requiredTier: 2,
-    preferredRole: 'entertainer',
-    description: 'Top deck only. Place one fixed 5 × 6 park ($12,300); R rotates it. Guests queue, climb the tower and ride all four slides. Assigned crew take the tower and runout posts.',
+    description:
+      'Top deck only. Place one fixed 5 × 6 park ($12,300); R rotates it. Guests queue, climb the tower and ride all four slides. No operating crew — Fun stays full. Janitor optional for dirt; filthy parks stay open.',
     chaosHint: 'A twisting open-air water park. Keep the launch tower open to the sky.',
   },
   flowrider: {
@@ -716,9 +722,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 1, minCells: 35,
     topDeckOnly: true, fixedFootprint: { width: 5, height: 7 },
     hungerRelief: 0, boredomRelief: 8, healthRelief: 0.3, happinessBonus: 3.5,
-    spendPerRoom: 125, messRate: 1.8, requiredTier: 2, preferredRole: 'entertainer',
-    description: 'Top-deck sheet-wave surf simulator. Fixed 5 x 7 footprint; R rotates. Includes two private changing cubicles, boards and a two-lane queue. Guests change into swimwear, surf standing or ride a bodyboard, then return down the dry side path.',
-    chaosHint: 'Assign an Entertainer as the surf instructor. Keep the wave open to the sky.',
+    spendPerRoom: 125, messRate: 1.8, requiredTier: 2,
+    description:
+      'Top-deck sheet-wave surf simulator. Fixed 5 x 7 footprint; R rotates. Includes two private changing cubicles, boards and a two-lane queue. No operating crew — Fun stays full. Janitor optional for dirt; filthy waves stay open.',
+    chaosHint: 'Keep the wave open to the sky.',
   },
   show_lounge: {
     id: 'show_lounge',
@@ -816,7 +823,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 2,
     requiredTech: 'unlock_brig',
     preferredRole: 'janitor',
-    description: 'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos.',
+    description:
+      'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos. Janitor optional for dirt; filthy brigs stay operational.',
     chaosHint: 'Unlocks arrest/banish choices for PUAs, Pirates & Card Counters.',
   },
   hallway: {
@@ -842,7 +850,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 0,
     requiredTier: 1,
     description:
-      'Free carpeted walkway. Fits rounded corner tiles automatically and connects rooms, the Gangway, and player stairs. Corner tiles accept carpet only.',
+      'Free carpeted walkway. Fits rounded corner tiles automatically and connects rooms, the Gangway, and player stairs. Corner tiles accept carpet only. No staff — never dirties or breaks.',
     chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
   },
 };
@@ -1080,7 +1088,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerDay: 120,
     requiredTier: 1,
-    perkSummary: `Food, entertainment, utility (incl. toilets) & Medbay: cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
+    perkSummary: `Food, entertainment, utility (incl. toilets), Medbay & Brig: cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
   },
   housekeeping: {
     label: 'Housekeeping',
@@ -1101,14 +1109,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Bars, Cocktail Bars, Cabanas & Grand Theater show-bar — pours drinks (+spend on Theater); Theater Fun still needs Entertainers. Pool Deck uses Waiters.',
+    perkSummary: 'Bars, Cocktail Bars & Cabanas (required) — pours drinks; Grand Theater show-bar (+spend). Theater Fun still needs Entertainers. Pool Deck uses Waiters.',
   },
   entertainer: {
     label: 'Entertainer',
     hireCost: 500,
     wagePerDay: 210,
     requiredTier: 1,
-    perkSummary: 'Show Lounges, Grand Theaters & Waterslide Parks — live entertainment and staffed tower/runout posts.',
+    perkSummary: 'Show Lounges & Grand Theaters — live entertainment. Waterslides & FlowRider run without Entertainers.',
   },
   builder: {
     label: 'Shipyard Builder',
