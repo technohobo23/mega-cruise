@@ -257,7 +257,6 @@ export class GameSim {
   private voyageBoredomSum = 0;
   private voyageHealthSum = 0;
   private voyageClogsCount = 0;
-  private drydockTickAccumSec = 0;
 
   private listeners = new Set<Listener>();
   private buildHistory: { before: BuildState; after: BuildState }[] = [];
@@ -1864,11 +1863,6 @@ export class GameSim {
       canHotSwapFlags: this.unlockedTech.has('flag_locker'),
       maritimeHeat: Math.round(this.maritimeHeat),
       speed: this.speed,
-      drydockLaborCostPerMinute: Math.round(
-        this.staff
-          .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
-          .reduce((sum, member) => sum + member.wagePerDay / 2, 0)
-      ),
       brokenRoomPopup: (() => {
         const mechanics = this.staff.filter((s) => s.role === 'mechanic').length;
         const decks = Math.max(1, this.deckCount);
@@ -3245,35 +3239,42 @@ export class GameSim {
   }
 
   /**
-   * Drydock paid shift: assigned HK/Janitor instantly clean their covered rooms,
-   * then any Mechanic instantly repairs every clean (non-filthy) broken room.
-   * No staff → nothing. Pausing the clock stops wages.
+   * Drydock instant work (free — no wage drain / no one-time fee):
+   * Any HK (auto or hand) instantly cleans every passenger cabin;
+   * any Janitor cleans every janitor-eligible room (ignore voyage locks).
+   * Then any Mechanic instantly repairs every clean (non-filthy) broken room.
+   * No cleaner → no clean; no Mechanic → no repair.
    */
-  private simulateDrydockWork(dt: number): void {
-    const cleaners = this.staff.filter(
-      (member) => member.role === 'janitor' || member.role === 'housekeeping'
-    );
+  private simulateDrydockWork(_dt: number): void {
+    const housekeepers = this.staff.filter((member) => member.role === 'housekeeping');
+    const janitors = this.staff.filter((member) => member.role === 'janitor');
     const mechanics = this.staff.filter((member) => member.role === 'mechanic');
-    if ((cleaners.length === 0 && mechanics.length === 0) || this.funds <= 0) return;
+    if (housekeepers.length === 0 && janitors.length === 0 && mechanics.length === 0) return;
 
     let changed = false;
 
-    // 1) Assigned cleaners: instant clean covered rooms.
-    for (const member of cleaners) {
-      const assignedIds = getAssignedRoomIds(member);
-      if (assignedIds.length === 0) {
-        member.activeRoomId = null;
-        continue;
-      }
-      for (const id of assignedIds) {
-        const room = this.rooms.find((r) => r.id === id);
-        if (!room) continue;
+    // 1) Role-pool instant clean — any HK/Janitor covers the whole role pool.
+    if (housekeepers.length > 0) {
+      for (const room of this.rooms) {
+        if (!isPassengerCabin(room.typeId)) continue;
         if (room.cleanliness < 100) {
           room.cleanliness = 100;
           changed = true;
         }
-        member.activeRoomId = room.id;
       }
+      const focus = this.rooms.find((r) => isPassengerCabin(r.typeId)) ?? null;
+      for (const hk of housekeepers) hk.activeRoomId = focus?.id ?? null;
+    }
+    if (janitors.length > 0) {
+      for (const room of this.rooms) {
+        if (!isJanitorEligibleRoom(room)) continue;
+        if (room.cleanliness < 100) {
+          room.cleanliness = 100;
+          changed = true;
+        }
+      }
+      const focus = this.rooms.find((r) => isJanitorEligibleRoom(r)) ?? null;
+      for (const jan of janitors) jan.activeRoomId = focus?.id ?? null;
     }
 
     // 2) Mechanic(s) aboard: instant repair of every clean broken room.
@@ -3285,7 +3286,7 @@ export class GameSim {
         room.mechanicRepairProgressSec = 0;
         changed = true;
         this.pushLog(
-          `Mechanic crew repaired Room ${room.code} during the Drydock shift.`,
+          `Mechanic crew repaired Room ${room.code} during Drydock.`,
           'good'
         );
       }
@@ -3298,14 +3299,7 @@ export class GameSim {
       for (const m of mechanics) m.activeRoomId = focus?.id ?? null;
     }
 
-    const wageStaff = [...cleaners, ...mechanics];
-    const wagePerSecond = wageStaff.reduce((sum, member) => sum + member.wagePerDay / 120, 0);
-    this.funds = Math.max(0, this.funds - wagePerSecond * dt);
-    this.drydockTickAccumSec += dt;
-    if (changed || this.drydockTickAccumSec >= 0.5) {
-      this.drydockTickAccumSec = 0;
-      this.emit();
-    }
+    if (changed) this.emit();
   }
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {

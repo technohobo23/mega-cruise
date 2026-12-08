@@ -47,7 +47,7 @@ test('broken-room pop-up share: Mechanics÷decks (exact samples)', () => {
   expect(EVENT_CATALOG.some((e) => e.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID)).toBe(true);
 });
 
-test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean broken; no staff = nothing', () => {
+test('drydock: any janitor cleans role pool; Mechanic repairs; no staff = nothing', () => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({
     ...sim.exportSaveData(),
@@ -58,7 +58,6 @@ test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean b
   expect(sim.placeRoom('bunk', 8, 1, 0).ok).toBe(true);
   const snackId = sim.getRoomAt(1, 3, 0)!.id;
   const cabinId = sim.getRoomAt(8, 1, 0)!.id;
-  sim.setSpeed(1);
 
   // No staff → nothing.
   let save = sim.exportSaveData();
@@ -79,14 +78,14 @@ test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean b
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(true);
   expect(sim.getSnapshot().rooms.find((r) => r.id === cabinId)!.cleanliness).toBe(30);
 
-  const janitor: StaffMember = {
+  const autoJanitor: StaffMember = {
     id: 'j1',
     name: 'Jan',
     role: 'janitor',
     wagePerDay: 120,
-    assignedRoomId: snackId,
-    assignedRoomIds: [snackId],
-    activeRoomId: snackId,
+    assignedRoomId: null,
+    assignedRoomIds: [],
+    activeRoomId: null,
     tipsEarned: 0,
   };
   const mechanic: StaffMember = {
@@ -100,7 +99,7 @@ test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean b
     tipsEarned: 0,
   };
 
-  // Assigned janitor alone: instant clean, still broken until Mechanic.
+  // Auto janitor: cleans snack (role pool), not cabin; still broken until Mechanic.
   save = sim.exportSaveData();
   sim.importSaveData({
     ...save,
@@ -109,18 +108,19 @@ test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean b
         ? { ...r, cleanliness: FILTHY_CLEANLINESS_THRESHOLD, broken: true }
         : r
     ),
-    staff: [janitor],
+    staff: [autoJanitor],
   });
   sim.setSpeed(1);
   sim.tick(0.25);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.cleanliness).toBe(100);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(true);
+  expect(sim.getSnapshot().rooms.find((r) => r.id === cabinId)!.cleanliness).toBe(30);
 
   // Mechanic aboard: instant repair now that clean.
   save = sim.exportSaveData();
   sim.importSaveData({
     ...save,
-    staff: [janitor, mechanic],
+    staff: [autoJanitor, mechanic],
   });
   sim.setSpeed(1);
   sim.tick(0.25);

@@ -675,8 +675,6 @@ export interface SimSnapshot {
   canHotSwapFlags: boolean;
   maritimeHeat: number; // 0..100
   speed: 0 | 1 | 2;
-  /** Current paid cleaner shift burn while moored; pause stops it. */
-  drydockLaborCostPerMinute: number;
   /**
    * Voyage-pool share for the random broken-room pop-up (independent of dirt).
    * Measure: Mechanics ÷ ship deck count (decks floored at 1).

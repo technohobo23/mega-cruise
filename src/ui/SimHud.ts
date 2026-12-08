@@ -2055,7 +2055,7 @@ export class SimHud {
         <div class="card staffing-plan">
           <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
-          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: assigned HK/Janitor instantly clean covered rooms, then Mechanics instantly repair clean broken rooms · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop wages.'}</div>` : ''}
+          ${snap.phase === 'drydock' ? `<div class="guide-ok">Drydock: any HK/Janitor instantly cleans their whole role pool (cabins / service); any Mechanic instantly repairs clean broken rooms. Free — no wage drain.</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
           ${(() => {
             const popup = snap.brokenRoomPopup;
