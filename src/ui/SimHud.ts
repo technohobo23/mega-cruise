@@ -537,15 +537,15 @@ export class SimHud {
     this.setTextCached('ops-fun', OPS_TIER_LABEL[ops.entertainment.tier]);
     this.setTextCached('ops-hygiene', OPS_TIER_LABEL[ops.hygiene.tier]);
     {
-      const ebp = snap.eventBreakPrevention;
-      const breakPct = Math.round(ebp.chance * 1000) / 10;
+      const popup = snap.brokenRoomPopup;
+      const sharePct = Math.round(popup.share * 1000) / 10;
       this.setTextCached(
         'ops-crew',
-        `${ops.staffing.covering} / ${ops.staffing.required} · event-break ${breakPct}%`
+        `${ops.staffing.covering} / ${ops.staffing.required} · breakdown ${sharePct}%`
       );
       const crewCard = document.getElementById('ops-crew-card');
       if (crewCard) {
-        crewCard.title = `Event-break chance ${breakPct}% (${ebp.mechanics} Mechanics ÷ ${ebp.decks} decks = ${ebp.density.toFixed(2)}/deck). Curve: 0→100%, 0.5→44%, 1→25%, 2→11%. Separate from filthy-day rolls.`;
+        crewCard.title = `Broken-room pop-up share ${sharePct}% of voyage event pool (${popup.mechanics} Mechanics ÷ ${popup.decks} decks = ${popup.density.toFixed(2)}/deck). Curve: 0→18%, 0.5→8%, 1→4.5%, 2→2%. Independent of dirt.`;
       }
     }
     const setOpsTier = (id: string, tier: OpsSatisfactionTier) => {
@@ -2058,12 +2058,12 @@ export class SimHud {
           ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: assigned HK/Janitor instantly clean covered rooms, then Mechanics instantly repair clean broken rooms · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop wages.'}</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
           ${(() => {
-            const ebp = snap.eventBreakPrevention;
+            const popup = snap.brokenRoomPopup;
             const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
-            const curve = ebp.curve
-              .map((p) => `${p.density}/deck → ${pct(p.chance)}`)
+            const curve = popup.curve
+              .map((p) => `${p.density}/deck → ${pct(p.share)}`)
               .join(' · ');
-            return `<div class="guide-ok">Event-break risk (Mechanics÷decks): you ${ebp.mechanics} Mech / ${ebp.decks} deck${ebp.decks === 1 ? '' : 's'} = ${ebp.density.toFixed(2)} → <strong>${pct(ebp.chance)}</strong>. Curve: ${curve}. Separate from filthy-day rolls.</div>`;
+            return `<div class="guide-ok">Broken-room pop-up share (Mechanics÷decks): you ${popup.mechanics} Mech / ${popup.decks} deck${popup.decks === 1 ? '' : 's'} = ${popup.density.toFixed(2)} → <strong>${pct(popup.share)}</strong> of voyage event pool. Curve: ${curve}. Independent of dirt; toilet story choices unchanged.</div>`;
           })()}
           <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No crew rooms built yet. Slot Floors & Pool Decks run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;

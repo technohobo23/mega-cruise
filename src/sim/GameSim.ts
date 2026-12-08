@@ -6,9 +6,10 @@ import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
   DIRT_FULL_SWING,
-  EVENT_BREAK_CURVE_SAMPLES,
+  BROKEN_ROOM_POPUP_CURVE_SAMPLES,
   FILTHY_CLEANLINESS_THRESHOLD,
-  eventBreakChance,
+  RANDOM_ROOM_BREAKDOWN_EVENT_ID,
+  brokenRoomPopupShare,
   filthyBreakChance,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
@@ -1868,7 +1869,7 @@ export class GameSim {
           .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
           .reduce((sum, member) => sum + member.wagePerDay / 2, 0)
       ),
-      eventBreakPrevention: (() => {
+      brokenRoomPopup: (() => {
         const mechanics = this.staff.filter((s) => s.role === 'mechanic').length;
         const decks = Math.max(1, this.deckCount);
         const density = mechanicDensity(mechanics, decks);
@@ -1877,8 +1878,8 @@ export class GameSim {
           mechanics,
           decks,
           density,
-          chance: eventBreakChance(density),
-          curve: EVENT_BREAK_CURVE_SAMPLES,
+          share: brokenRoomPopupShare(density),
+          curve: BROKEN_ROOM_POPUP_CURVE_SAMPLES,
         };
       })(),
       builderDiscountPct: this.getBuilderDiscountPct(),
@@ -3193,18 +3194,12 @@ export class GameSim {
       this.legEventCheckpoints.shift();
       const evt = this.pickNextEvent(currentPort.id);
       if (evt) {
-        this.activeEvent = {
-          def: evt,
-          triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
-          portName: this.isPerpetualVoyage
+        this.beginActiveEvent(
+          evt,
+          this.isPerpetualVoyage
             ? `${currentPort.name} · Perpetual Day ${this.cruiseDay}`
-            : currentPort.name,
-        };
-        this.firedEventIdsThisVoyage.add(evt.id);
-        if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
-        this.voyageEventsFaced.push(evt.title);
-        this.pushLog(`EVENT: ${evt.title}`, evt.severity === 'catastrophe' ? 'chaos' : 'warn');
-        this.emit();
+            : currentPort.name
+        );
         return;
       }
     }
@@ -4102,16 +4097,52 @@ export class GameSim {
     if (this.phase !== 'docked') return;
     this.phase = 'drydock';
     this.passengers = 0;
-    // Crew tidies up slightly at Drydock, though badly trashed rooms carry some grime
-    for (const r of this.rooms) {
-      r.cleanliness = clamp(r.cleanliness + 25, 35, 100);
-      r.broken = false;
-    }
+    // Keep cleanliness / broken as-is — drydock clean/repair rules decide with staff.
     this.deckCallbacks.onSaveRequested?.();
     this.emit();
   }
 
   // ── CHAOTIC EVENT DIRECTOR ──────────────────────────────────────────────────────────────
+
+  private listUnbrokenBreakableRooms(): RoomInstance[] {
+    return this.rooms.filter(
+      (room) => !room.broken && !isNeverDirtyRoom(room.typeId)
+    );
+  }
+
+  private beginActiveEvent(evt: EventDef, portName: string): void {
+    let def = evt;
+    if (evt.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID) {
+      const candidates = this.listUnbrokenBreakableRooms();
+      const target = candidates[Math.floor(Math.random() * candidates.length)];
+      if (!target) return;
+      target.broken = true;
+      target.mechanicRepairProgressSec = 0;
+      // Stay non-filthy so Mechanic's 1-day sea repair can start (independent of dirt swing).
+      if (target.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) {
+        target.cleanliness = FILTHY_CLEANLINESS_THRESHOLD + 1;
+      }
+      const roomName = ROOM_CATALOG[target.typeId].name;
+      def = {
+        ...evt,
+        title: `Breakdown: ${roomName}`,
+        body: `Room ${target.code} (${roomName}) just went down mid-voyage. Keep it clean — Mechanics restore non-filthy broken rooms in about one voyage-day.`,
+      };
+      this.pushLog(`Room ${target.code} (${roomName}) broke down!`, 'warn');
+      this.deckCallbacks.onRoomsChanged?.();
+    }
+
+    this.activeEvent = {
+      def,
+      triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
+      portName,
+    };
+    this.firedEventIdsThisVoyage.add(evt.id);
+    if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
+    this.voyageEventsFaced.push(def.title);
+    this.pushLog(`EVENT: ${def.title}`, def.severity === 'catastrophe' ? 'chaos' : 'warn');
+    this.emit();
+  }
 
   private pickNextEvent(currentPortId: string): EventDef | null {
     // 1. Prioritize explicitly queued chain events (e.g., Discount Shrimp → Norovirus → Red Bags!)
@@ -4149,14 +4180,38 @@ export class GameSim {
       return true;
     });
 
-    if (eligible.length === 0) return null;
-    const totalWeight = eligible.reduce((sum, e) => sum + e.weight, 0);
-    let roll = Math.random() * totalWeight;
-    for (const evt of eligible) {
-      roll -= evt.weight;
-      if (roll <= 0) return evt;
+    const others = eligible.filter((evt) => evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID);
+    const breakdown = eligible.find((evt) => evt.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID);
+    const canBreakdown =
+      Boolean(breakdown) && this.listUnbrokenBreakableRooms().length > 0;
+
+    // 3. Mechanics÷decks sets the broken-room pop-up's share of the voyage pool.
+    const weighted: { evt: EventDef; weight: number }[] = others.map((evt) => ({
+      evt,
+      weight: evt.weight,
+    }));
+    if (canBreakdown && breakdown) {
+      const density = mechanicDensity(
+        this.staff.filter((s) => s.role === 'mechanic').length,
+        Math.max(1, this.deckCount)
+      );
+      const share = brokenRoomPopupShare(density);
+      const otherWeight = weighted.reduce((sum, row) => sum + row.weight, 0);
+      const breakdownWeight =
+        otherWeight <= 0
+          ? 1
+          : (share / Math.max(1e-6, 1 - share)) * otherWeight;
+      weighted.push({ evt: breakdown, weight: breakdownWeight });
     }
-    return eligible[eligible.length - 1];
+
+    if (weighted.length === 0) return null;
+    const totalWeight = weighted.reduce((sum, row) => sum + row.weight, 0);
+    let roll = Math.random() * totalWeight;
+    for (const row of weighted) {
+      roll -= row.weight;
+      if (roll <= 0) return row.evt;
+    }
+    return weighted[weighted.length - 1].evt;
   }
 
   isChoiceAvailable(choice: EventChoiceDef): boolean {
@@ -4198,27 +4253,12 @@ export class GameSim {
       }
     }
     if (eff.breakRandomToilet) {
+      // Natural story beats (mop_and_pray / deny_everything / ignore_bug) — no density gate.
       const toilet = this.rooms.find((r) => r.typeId === 'toilet') ?? this.rooms[0];
       if (toilet) {
-        const density = mechanicDensity(
-          this.staff.filter((s) => s.role === 'mechanic').length,
-          Math.max(1, this.deckCount)
-        );
-        const chance = eventBreakChance(density);
-        if (Math.random() < chance) {
-          toilet.broken = true;
-          toilet.mechanicRepairProgressSec = 0;
-          // Event breaks stay non-filthy so Mechanic sea-repair can start (1 voyage-day).
-          toilet.cleanliness = Math.min(
-            Math.max(toilet.cleanliness, FILTHY_CLEANLINESS_THRESHOLD + 1),
-            10
-          );
-        } else {
-          this.pushLog(
-            `Mechanic coverage (${density.toFixed(1)}/deck) prevented a breakdown on Room ${toilet.code}.`,
-            'good'
-          );
-        }
+        toilet.broken = true;
+        toilet.mechanicRepairProgressSec = 0;
+        toilet.cleanliness = Math.min(toilet.cleanliness, 10);
       }
     }
     if (eff.setFlag) this.flags.add(eff.setFlag);

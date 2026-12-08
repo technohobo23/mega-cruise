@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
 import {
+  BROKEN_ROOM_POPUP_CURVE_SAMPLES,
   CRUISE_LENGTHS,
-  EVENT_BREAK_CURVE_SAMPLES,
   FILTHY_CLEANLINESS_THRESHOLD,
-  eventBreakChance,
+  RANDOM_ROOM_BREAKDOWN_EVENT_ID,
+  brokenRoomPopupShare,
   mechanicDensity,
 } from '@/sim/data/catalog';
+import { EVENT_CATALOG } from '@/sim/data/events';
 import { GameSim } from '@/sim/GameSim';
 import type { RoomInstance, StaffMember } from '@/sim/types';
 
@@ -27,19 +29,22 @@ function advanceSail(sim: GameSim, seconds: number): void {
   }
 }
 
-test('event-break curve: Mechanics÷decks (exact samples)', () => {
+test('broken-room pop-up share: Mechanics÷decks (exact samples)', () => {
   expect(mechanicDensity(0, 2)).toBe(0);
   expect(mechanicDensity(1, 2)).toBe(0.5);
   expect(mechanicDensity(2, 1)).toBe(2);
   expect(mechanicDensity(1, 0)).toBe(1); // decks floored at 1
 
-  expect(eventBreakChance(0)).toBe(1);
-  expect(eventBreakChance(0.5)).toBeCloseTo(1 / 2.25, 6);
-  expect(eventBreakChance(1)).toBeCloseTo(0.25, 6);
-  expect(eventBreakChance(2)).toBeCloseTo(1 / 9, 6);
-  expect(eventBreakChance(3)).toBeCloseTo(1 / 16, 6);
+  // share = 0.18 / (1 + density)² — ~2% at 2/deck; 18% ceiling at 0.
+  expect(brokenRoomPopupShare(0)).toBeCloseTo(0.18, 6);
+  expect(brokenRoomPopupShare(0.5)).toBeCloseTo(0.18 / 2.25, 6);
+  expect(brokenRoomPopupShare(1)).toBeCloseTo(0.18 / 4, 6);
+  expect(brokenRoomPopupShare(1.5)).toBeCloseTo(0.18 / 6.25, 6);
+  expect(brokenRoomPopupShare(2)).toBeCloseTo(0.02, 6);
+  expect(brokenRoomPopupShare(3)).toBeCloseTo(0.18 / 16, 6);
 
-  expect(EVENT_BREAK_CURVE_SAMPLES.map((s) => s.density)).toEqual([0, 0.5, 1, 1.5, 2, 3]);
+  expect(BROKEN_ROOM_POPUP_CURVE_SAMPLES.map((s) => s.density)).toEqual([0, 0.5, 1, 1.5, 2, 3]);
+  expect(EVENT_CATALOG.some((e) => e.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID)).toBe(true);
 });
 
 test('drydock: assigned cleaner instant-cleans; Mechanic instant-repairs clean broken; no staff = nothing', () => {
@@ -193,7 +198,7 @@ test('at sea: clean broken takes 1 voyage-day with Mechanic; filthy broken waits
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(false);
 });
 
-test('snapshot exposes Mechanics÷decks event-break prevention for UI', () => {
+test('snapshot exposes Mechanics÷decks broken-room pop-up share for UI', () => {
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({
     ...sim.exportSaveData(),
@@ -212,11 +217,81 @@ test('snapshot exposes Mechanics÷decks event-break prevention for UI', () => {
       },
     ],
   });
-  const ebp = sim.getSnapshot().eventBreakPrevention;
-  expect(ebp.measure).toBe('mechanics_per_deck');
-  expect(ebp.mechanics).toBe(1);
-  expect(ebp.decks).toBe(2);
-  expect(ebp.density).toBe(0.5);
-  expect(ebp.chance).toBeCloseTo(eventBreakChance(0.5), 6);
-  expect(ebp.curve.length).toBeGreaterThanOrEqual(4);
+  const popup = sim.getSnapshot().brokenRoomPopup;
+  expect(popup.measure).toBe('mechanics_per_deck');
+  expect(popup.mechanics).toBe(1);
+  expect(popup.decks).toBe(2);
+  expect(popup.density).toBe(0.5);
+  expect(popup.share).toBeCloseTo(brokenRoomPopupShare(0.5), 6);
+  expect(popup.curve.length).toBeGreaterThanOrEqual(4);
+});
+
+test('toilet story choices still break without density gate', () => {
+  const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
+  const mechanics = Array.from({ length: 8 }, (_, i) => ({
+    id: `m${i}`,
+    name: `Mac${i}`,
+    role: 'mechanic' as const,
+    wagePerDay: 300,
+    assignedRoomId: null,
+    assignedRoomIds: [],
+    activeRoomId: null,
+    tipsEarned: 0,
+  }));
+  sim.importSaveData({
+    ...sim.exportSaveData(),
+    funds: 200000,
+    vesselClassId: 'mega_leviathan',
+    hullWidth: 30,
+    hullHeight: 12,
+    deckCount: 4,
+    staff: mechanics,
+  });
+  expect(sim.placeRoom('toilet', 2, 2, 0).ok).toBe(true);
+  expect(sim.placeRoom('bunk', 8, 1, 0).ok).toBe(true);
+  const toiletId = sim.getRoomAt(2, 2, 0)!.id;
+  // 8 Mechanics / 4 decks = 2/deck — density no longer gates toilet story breaks.
+  expect(sim.getSnapshot().brokenRoomPopup.density).toBe(2);
+
+  const clog = EVENT_CATALOG.find((e) => e.id === 'clogged_head_code_brown')!;
+  Object.assign(sim, {
+    activeEvent: { def: clog, triggeredAtLeg: 0, portName: 'Test' },
+  });
+  sim.resolveEventChoice('mop_and_pray');
+  expect(sim.getSnapshot().rooms.find((r) => r.id === toiletId)!.broken).toBe(true);
+});
+
+test('queued random_room_breakdown breaks a clean unbroken room (non-filthy)', () => {
+  const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
+  sim.importSaveData({
+    ...sim.exportSaveData(),
+    funds: 300000,
+    selectedCruiseLength: 'weekend',
+    unlockedCruiseLengths: ['day_trip', 'weekend'],
+    staff: [],
+  });
+  expect(sim.placeZoneRect('snack', 1, 3, 3, 4, 0).ok).toBe(true);
+  expect(sim.placeRoom('bunk', 8, 1, 0).ok).toBe(true);
+  const snackId = sim.getRoomAt(1, 3, 0)!.id;
+  const save = sim.exportSaveData();
+  sim.importSaveData({
+    ...save,
+    rooms: (save.rooms as RoomInstance[]).map((r) =>
+      r.id === snackId ? { ...r, cleanliness: 90, broken: false } : r
+    ),
+    staff: [],
+  });
+  Object.assign(sim, { queuedEventIds: [RANDOM_ROOM_BREAKDOWN_EVENT_ID] });
+  expect(sim.startVoyage().ok).toBe(true);
+
+  let guard = 0;
+  while (!sim.getSnapshot().activeEvent && sim.getSnapshot().phase === 'sailing' && guard < 40000) {
+    sim.tick(0.25);
+    guard++;
+  }
+  const evt = sim.getSnapshot().activeEvent;
+  expect(evt?.def.id).toBe(RANDOM_ROOM_BREAKDOWN_EVENT_ID);
+  const broken = sim.getSnapshot().rooms.filter((r) => r.broken);
+  expect(broken).toHaveLength(1);
+  expect(broken[0].cleanliness).toBeGreaterThan(FILTHY_CLEANLINESS_THRESHOLD);
 });

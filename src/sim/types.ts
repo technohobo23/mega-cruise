@@ -678,16 +678,16 @@ export interface SimSnapshot {
   /** Current paid cleaner shift burn while moored; pause stops it. */
   drydockLaborCostPerMinute: number;
   /**
-   * Event-break prevention (separate from filthy-day rolls).
+   * Voyage-pool share for the random broken-room pop-up (independent of dirt).
    * Measure: Mechanics ÷ ship deck count (decks floored at 1).
    */
-  eventBreakPrevention: {
+  brokenRoomPopup: {
     measure: 'mechanics_per_deck';
     mechanics: number;
     decks: number;
     density: number;
-    chance: number;
-    curve: readonly { density: number; chance: number }[];
+    share: number;
+    curve: readonly { density: number; share: number }[];
   };
   /** Builder-driven discount applied to construction and room upgrades. */
   builderDiscountPct: number;

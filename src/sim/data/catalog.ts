@@ -1052,35 +1052,40 @@ export function filthyBreakChance(consecutiveFilthyDays: number): number {
 }
 
 /**
- * Ship-size measure for event-break prevention: Mechanics ÷ deck count.
+ * Ship-size measure for broken-room voyage pop-up share: Mechanics ÷ deck count.
  * Deck count is always ≥ 1 (fallback if missing).
  */
 export function mechanicDensity(mechanicCount: number, deckCount: number): number {
   return Math.max(0, mechanicCount) / Math.max(1, deckCount);
 }
 
+/** Catalog id for the voyage-pool pop-up that breaks a random unbroken room. */
+export const RANDOM_ROOM_BREAKDOWN_EVENT_ID = 'random_room_breakdown';
+
 /**
- * Chance a random event break lands (separate from filthy-day rolls).
- * Smooth curve: `1 / (1 + density)²`
- * - 0 /deck → 100%
- * - 0.5 → ~44.4%
- * - 1 → 25%
- * - 2 → ~11.1%
- * - 3 → 6.25%
+ * Voyage-pool share for the random broken-room pop-up (independent of dirt /
+ * filthy-day rolls; not applied to toilet choice effects).
+ *
+ * `share = 0.18 / (1 + density)²` — ~2% at 2/deck, rises as density thins,
+ * 18% ceiling at 0 Mechanics so other events still appear.
  */
-export function eventBreakChance(mechanicsPerDeck: number): number {
+export const BROKEN_ROOM_POPUP_SHARE = {
+  ceilingAtZero: 0.18,
+} as const;
+
+export function brokenRoomPopupShare(mechanicsPerDeck: number): number {
   const d = Math.max(0, mechanicsPerDeck);
-  return 1 / (1 + d) ** 2;
+  return BROKEN_ROOM_POPUP_SHARE.ceilingAtZero / (1 + d) ** 2;
 }
 
-/** Sample points for UI / docs (Mechanics per deck → event-break chance). */
-export const EVENT_BREAK_CURVE_SAMPLES: readonly { density: number; chance: number }[] = [
-  { density: 0, chance: eventBreakChance(0) },
-  { density: 0.5, chance: eventBreakChance(0.5) },
-  { density: 1, chance: eventBreakChance(1) },
-  { density: 1.5, chance: eventBreakChance(1.5) },
-  { density: 2, chance: eventBreakChance(2) },
-  { density: 3, chance: eventBreakChance(3) },
+/** Sample points for UI / docs (Mechanics per deck → pop-up pool share). */
+export const BROKEN_ROOM_POPUP_CURVE_SAMPLES: readonly { density: number; share: number }[] = [
+  { density: 0, share: brokenRoomPopupShare(0) },
+  { density: 0.5, share: brokenRoomPopupShare(0.5) },
+  { density: 1, share: brokenRoomPopupShare(1) },
+  { density: 1.5, share: brokenRoomPopupShare(1.5) },
+  { density: 2, share: brokenRoomPopupShare(2) },
+  { density: 3, share: brokenRoomPopupShare(3) },
 ];
 
 /** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
@@ -1185,7 +1190,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 800,
     wagePerDay: 300,
     requiredTier: 2,
-    perkSummary: 'Floats ship-wide. At sea: clean broken rooms take 1 voyage-day to fix if any Mechanic aboard. Drydock: instant repair of clean broken. Density (Mechanics÷decks) lowers event-break chance. Never room coverage.',
+    perkSummary: 'Floats ship-wide. At sea: clean broken rooms take 1 voyage-day if any Mechanic aboard. Drydock: instant repair of clean broken. More Mechanics/deck shrinks the random breakdown pop-up share. Never room coverage.',
   },
   dealer: {
     label: 'Casino Dealer',
