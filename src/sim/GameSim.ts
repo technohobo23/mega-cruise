@@ -3330,45 +3330,49 @@ export class GameSim {
       const def = ROOM_CATALOG[room.typeId];
       const tracksCabinDirt = isPassengerCabin(room.typeId);
       const tracksServiceDirt = isJanitorEligibleRoom(room);
-      if (!tracksCabinDirt && !tracksServiceDirt) continue;
 
-      const uncovered = tracksCabinDirt
-        ? uncoveredCabins.has(room.id)
-        : uncoveredJanitor.has(room.id);
-      const delta = (uncovered ? -dirtSwingPerSec : dirtSwingPerSec) * dt;
-      room.cleanliness = clamp(room.cleanliness + delta, 0, 100);
+      // Dirt swing + filthy-day rolls only for cabin / janitor-eligible rooms.
+      // Sea Mechanic repair runs for ALL breakable rooms (below) — not gated here.
+      if (tracksCabinDirt || tracksServiceDirt) {
+        const uncovered = tracksCabinDirt
+          ? uncoveredCabins.has(room.id)
+          : uncoveredJanitor.has(room.id);
+        const delta = (uncovered ? -dirtSwingPerSec : dirtSwingPerSec) * dt;
+        room.cleanliness = clamp(room.cleanliness + delta, 0, 100);
 
-      // Filth never auto-closes a room. Each voyage-day spent filthy & without real
-      // Janitor/HK coverage: warn, then roll break risk (10% / +15% / cap 85%).
-      // Stationed cooks/mechanics/etc. do not count as dirt coverage.
-      if (room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD || !uncovered) {
-        room.consecutiveFilthyDays = 0;
-        room.filthyDayProgressSec = 0;
-      } else {
-        room.filthyDayProgressSec = (room.filthyDayProgressSec ?? 0) + dt;
-        while (room.filthyDayProgressSec >= daySec) {
-          room.filthyDayProgressSec -= daySec;
-          room.consecutiveFilthyDays = (room.consecutiveFilthyDays ?? 0) + 1;
-          if (room.broken) continue;
-          const chance = filthyBreakChance(room.consecutiveFilthyDays);
-          const pct = Math.round(chance * 100);
-          this.pushLog(
-            `Room ${room.code} (${def.name}): Filthy — may break (${pct}% after ${room.consecutiveFilthyDays} filthy day${room.consecutiveFilthyDays === 1 ? '' : 's'}).`,
-            'warn'
-          );
-          if (Math.random() < chance) {
-            room.broken = true;
-            room.mechanicRepairProgressSec = 0;
-            this.voyageClogsCount += 1;
+        // Filth never auto-closes a room. Each voyage-day spent filthy & without real
+        // Janitor/HK coverage: warn, then roll break risk (10% / +15% / cap 85%).
+        // Stationed cooks/mechanics/etc. do not count as dirt coverage.
+        if (room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD || !uncovered) {
+          room.consecutiveFilthyDays = 0;
+          room.filthyDayProgressSec = 0;
+        } else {
+          room.filthyDayProgressSec = (room.filthyDayProgressSec ?? 0) + dt;
+          while (room.filthyDayProgressSec >= daySec) {
+            room.filthyDayProgressSec -= daySec;
+            room.consecutiveFilthyDays = (room.consecutiveFilthyDays ?? 0) + 1;
+            if (room.broken) continue;
+            const chance = filthyBreakChance(room.consecutiveFilthyDays);
+            const pct = Math.round(chance * 100);
             this.pushLog(
-              `Room ${room.code} (${def.name}) broke from neglect — needs a Mechanic (cleaning alone won't fix it)!`,
+              `Room ${room.code} (${def.name}): Filthy — may break (${pct}% after ${room.consecutiveFilthyDays} filthy day${room.consecutiveFilthyDays === 1 ? '' : 's'}).`,
               'warn'
             );
+            if (Math.random() < chance) {
+              room.broken = true;
+              room.mechanicRepairProgressSec = 0;
+              this.voyageClogsCount += 1;
+              this.pushLog(
+                `Room ${room.code} (${def.name}) broke from neglect — needs a Mechanic (cleaning alone won't fix it)!`,
+                'warn'
+              );
+            }
           }
         }
       }
 
       // Sea repair: any Mechanic aboard → non-filthy broken rooms take 1 voyage-day.
+      // Runs for every breakable type (not only dirt-tracked cabin/janitor rooms).
       // Filthy broken must be cleaned first (progress resets while filthy).
       if (room.broken && hasMechanicAboard && room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD) {
         room.mechanicRepairProgressSec = (room.mechanicRepairProgressSec ?? 0) + dt;
@@ -4246,13 +4250,18 @@ export class GameSim {
         r.cleanliness = clamp(r.cleanliness + eff.cleanlinessDelta, 0, 100);
       }
     }
+    let toiletAlreadyBroken = false;
     if (eff.breakRandomToilet) {
       // Natural story beats (mop_and_pray / deny_everything / ignore_bug) — no density gate.
-      const toilet = this.rooms.find((r) => r.typeId === 'toilet') ?? this.rooms[0];
-      if (toilet) {
-        toilet.broken = true;
-        toilet.mechanicRepairProgressSec = 0;
-        toilet.cleanliness = Math.min(toilet.cleanliness, 10);
+      // Prefer an unbroken Ship Head; skip/reword if every toilet is already broken.
+      const unbrokenToilet = this.rooms.find((r) => r.typeId === 'toilet' && !r.broken);
+      const anyToilet = unbrokenToilet ?? this.rooms.find((r) => r.typeId === 'toilet');
+      if (unbrokenToilet) {
+        unbrokenToilet.broken = true;
+        unbrokenToilet.mechanicRepairProgressSec = 0;
+        unbrokenToilet.cleanliness = Math.min(unbrokenToilet.cleanliness, 10);
+      } else if (anyToilet?.broken) {
+        toiletAlreadyBroken = true;
       }
     }
     if (eff.setFlag) this.flags.add(eff.setFlag);
@@ -4266,7 +4275,10 @@ export class GameSim {
     ) {
       this.survivedOutbreak = true;
     }
-    this.pushLog(eff.logText, eff.queueEventId ? 'chaos' : 'info');
+    const logText = toiletAlreadyBroken
+      ? `${eff.logText} (Ship Head was already out of order — no new break.)`
+      : eff.logText;
+    this.pushLog(logText, eff.queueEventId ? 'chaos' : 'info');
     this.activeEvent = null;
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
