@@ -161,7 +161,7 @@ export class ShipDeckScene {
         this.deckManager.exportAllStairs().map(({ x, y, z }) => ({ x, y, z })),
       onSaveRequested: () => this.scheduleSave(),
       onShipChanging: (shipId) => {
-        this.shipLayouts.set(shipId, this.captureLayout());
+        if (shipId) this.shipLayouts.set(shipId, this.captureLayout());
         this.renderer.clearInteraction();
       },
       onShipChanged: (ship) => {
@@ -587,7 +587,8 @@ export class ShipDeckScene {
   private saveNow(): void {
       if (this.resetting || this.isHydratingSave) return;
       try {
-        this.shipLayouts.set(this.sim.getSnapshot().activeShipId, this.captureLayout());
+        const activeShipId = this.sim.getSnapshot().activeShipId;
+        if (activeShipId) this.shipLayouts.set(activeShipId, this.captureLayout());
         const payload = {
           sim: this.sim.exportSaveData(),
           walls: this.deckManager.exportAllWalls(),
@@ -643,7 +644,7 @@ export class ShipDeckScene {
       }
       if (parsed.sim.vesselClassId === 'tiamat') {
         const shipId = this.sim.getSnapshot().activeShipId;
-        this.deckManager.setActiveDeck(this.shipLayouts.get(shipId)?.activeDeck ?? d - 1);
+        this.deckManager.setActiveDeck((shipId ? this.shipLayouts.get(shipId)?.activeDeck : undefined) ?? d - 1);
       }
       // Apply the same stern-row conversion to each berthed ship's partitions and access cells.
       const savedShips = Array.isArray(parsed.sim.inactiveShips) ? parsed.sim.inactiveShips as OwnedShip[] : [];
@@ -701,6 +702,15 @@ export class ShipDeckScene {
   /** Move the vessel, its people, and the camera together; build/save coordinates stay local. */
   private syncShipPosition(): void {
     const snap = this.sim.getSnapshot();
+    if (!snap.activeShipId) {
+      this.renderer.root.visible = false;
+      this.agents.root.visible = false;
+      this.renderer.root.userData.shipId = null;
+      this.renderer.root.userData.active = false;
+      return;
+    }
+    this.renderer.root.visible = true;
+    this.agents.root.visible = true;
     const position = snap.phase === 'drydock'
       ? createFleetDrydockLayout(snap.fleet).ships.find((ship) => ship.id === snap.activeShipId) : undefined;
     const x = position?.x ?? 0, z = position?.z ?? 0;

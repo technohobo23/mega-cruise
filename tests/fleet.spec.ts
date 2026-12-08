@@ -63,65 +63,24 @@ test('purchase validation leaves fleet and funds untouched on failure', () => {
   expect(locked.getOwnedShips()).toHaveLength(1);
 });
 
-test('selling the active ship pays its resale value and restores the remaining ship', () => {
-  const sim = simulation({ completedRefits: ['custom-refit'], smartManagerEnabled: true });
-  const original = structuredClone(sim.getOwnedShips()[0]);
-  sim.purchaseVessel('party_ferry');
-  expect(sim.sellShip('ship-2')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-1', funds: 194_000 });
-  expect(sim.getOwnedShips()).toEqual([original]);
-  const afterSale = sim.exportSaveData();
-  expect(sim.sellShip('ship-2').ok).toBe(false);
-  expect(sim.selectShip('ship-2').ok).toBe(false);
-  expect(sim.exportSaveData()).toEqual(afterSale);
-  const restored = simulation();
-  expect(restored.importSaveData(JSON.parse(JSON.stringify(afterSale)))).toBe(true);
-  expect(restored.getOwnedShips()).toEqual([original]);
-  expect(restored.getSnapshot().funds).toBe(194_000);
-});
-
-test('selling a berthed ship preserves other boats and makes its berth reusable', () => {
+test('selling only the active fleet ship pays trade-in and selects the first remaining ship', () => {
   const sim = simulation();
-  sim.purchaseVessel('party_ferry');
-  for (let i = 2; i < MAX_BERTHS; i++) sim.purchaseVessel('coastal_bucket');
-  const survivors = structuredClone(sim.getOwnedShips().filter((ship) => ship.id !== 'ship-2'));
-  expect(sim.sellShip('ship-2')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-5', funds: 194_000 });
-  expect(sim.getOwnedShips()).toEqual(survivors);
-  expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
-  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-6', funds: 176_000 });
-  expect(sim.getSnapshot().fleet.find((ship) => ship.id === 'ship-6')?.berth).toBe(1);
-  expect(sim.getOwnedShips().filter((ship) => ship.id !== 'ship-6')).toEqual(survivors);
-});
+  expect(sim.purchaseVessel('party_ferry').ok).toBe(true);
+  expect(sim.purchaseVessel('resort_liner').ok).toBe(true);
+  expect(sim.getSnapshot().activeShipId).toBe('ship-3');
 
-test('sales reject the last ship, missing ships and ships away from drydock without changing state', () => {
-  const sim = simulation();
-  let before = sim.exportSaveData();
-  expect(sim.sellShip('ship-1')).toMatchObject({ ok: false, message: expect.stringContaining('at least one') });
-  expect(sim.sellShip('missing-ship').ok).toBe(false);
-  expect(sim.exportSaveData()).toEqual(before);
-  sim.purchaseVessel('party_ferry');
-  sim.selectShip('ship-1');
-  expect(sim.startVoyage().ok).toBe(true);
-  for (const phase of ['sailing', 'docked']) {
-    expect(sim.getSnapshot().phase).toBe(phase);
-    before = sim.exportSaveData();
-    expect(sim.sellShip('ship-1').ok).toBe(false);
-    expect(sim.sellShip('ship-2').ok).toBe(false);
-    expect(sim.exportSaveData()).toEqual(before);
-    if (phase === 'sailing') sim.returnToDockNow();
-  }
-});
+  expect(sim.sellVessel('ship-2').ok).toBe(false);
+  expect(sim.sellVessel('ship-3')).toEqual({ ok: true });
+  expect(sim.getSnapshot().funds).toBe(162_000);
+  expect(sim.getSnapshot().activeShipId).toBe('ship-1');
+  expect(sim.getOwnedShips().map((ship) => ship.id)).toEqual(['ship-1', 'ship-2']);
 
-test('free Starter Boats can free berths without generating cash', () => {
-  const sim = simulation();
-  const funds = sim.getSnapshot().funds;
-  for (let i = 2; i <= 4; i++) {
-    expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
-    expect(sim.sellShip(`ship-${i}`).ok).toBe(true);
-    expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-1', funds });
-    expect(sim.getOwnedShips()).toHaveLength(1);
-  }
+  expect(sim.sellVessel('ship-1')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-2', funds: 162_000, vesselClassId: 'party_ferry' });
+  expect(sim.sellVessel('ship-1').ok).toBe(false);
+  expect(sim.sellVessel('ship-2')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: null, fleet: [], funds: 174_000, vesselClassId: 'coastal_bucket' });
+  expect(sim.getOwnedShips()).toHaveLength(0);
 });
 
 test('multiple Starter Boats can be purchased without trading in existing boats, including after reload', () => {

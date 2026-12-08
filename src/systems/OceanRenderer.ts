@@ -83,7 +83,7 @@ export class OceanRenderer {
     const speed = sailing ? snap.speed : 0;
     this.speed = speed * 2.4;
     this.emission = sailing && speed > 0 ? 1 : 0;
-    this.shipId = snap.activeShipId;
+    this.shipId = snap.activeShipId ?? '';
     this.travel += dt * this.speed;
     const wakeStrength = sailing ? Math.min(1.2, speed) : 0;
     this.sailing += (wakeStrength - this.sailing) * (1 - Math.exp(-dt * 1.8));
