@@ -40,9 +40,9 @@ for (const vessel of Object.values(VESSEL_CLASSES).filter(vessel => vessel.id !=
     expect(deck.exportAllWalls()).toEqual(walls);
   });
 
-for (const style of ['slanted_tinted_glass', 'slanted_solid'] as const) test(`${style}: the upper rim follows actual facade tops on both half-deck offsets`, () => {
+for (const style of ['slanted_tinted_glass', 'slanted_solid'] as const) test(`${style}: the deck rim follows its own facade tops on both half-deck offsets`, () => {
   const deck = new DeckManager(10, 8, 3); deck.clearAllWallsAndDoors();
-  for (const z of [0, 1]) {
+  for (const z of [0, 1, 2]) {
     const front = deck.getWidth(z) - 1;
     for (let y = 0; y < 8; y++) deck.addWall(front, y, 1, z, style);
     for (let x = 0; x <= front; x++) for (const [y, edge] of [[0, 0], [7, 2]] as const)
@@ -53,7 +53,7 @@ for (const style of ['slanted_tinted_glass', 'slanted_solid'] as const) test(`${
     const original = shipOutline(deck.getWidth(z), 8, z), fitted = conformDeckOutline(deck, 'coastal_bucket', z, original);
     expect(fitted).not.toBe(original);
     const points = fitted.getPoints().map(p => ({ x: p.x + deckShellOffsetX(z), y: -p.y }));
-    const front = deck.getWidth(z - 1) - 0.5 + deckShellOffsetX(z - 1) - SLANTED_WINDOW_RAKE;
+    const front = deck.getWidth(z) - 0.5 + deckShellOffsetX(z) - SLANTED_WINDOW_RAKE;
     const clearance = style === 'slanted_solid' ? 0.06 : 0.025;
     expect(Math.max(...points.map(p => p.x))).toBeLessThanOrEqual(front + clearance + 0.00001);
     const side = points.filter(p => p.x > 2 && p.x < front - 1.5);
@@ -103,16 +103,23 @@ test('an angled facade corner fills its floor to the walls; removing the walls r
   } finally { renderer.dispose(); assets.dispose(); }
 });
 
+test('a lower-deck facade does not indent the deck above it', () => {
+  const deck = new DeckManager(10, 8, 2); deck.clearAllWallsAndDoors();
+  for (let y = 0; y < deck.getHeight(); y++) deck.addWall(deck.getWidth(0) - 1, y, 1, 0, 'slanted_tinted_glass');
+  const original = shipOutline(deck.getWidth(1), deck.getHeight(), 1);
+  expect(conformDeckOutline(deck, 'coastal_bucket', 1, original)).toBe(original);
+});
+
 test('straight slanted glass returns make square deck corners without any adjoining side panels', () => {
   const deck = new DeckManager(10, 8, 3); deck.clearAllWallsAndDoors();
-  for (const z of [0, 1]) for (let y = 0; y < 8; y++)
+  for (const z of [0, 1, 2]) for (let y = 0; y < 8; y++)
     deck.addWall(deck.getWidth(z) - 1, y, 1, z, 'slanted_tinted_glass');
   const before = deck.exportAllWalls();
   for (const z of [1, 2]) {
     const original = shipOutline(deck.getWidth(z), 8, z);
     const fitted = conformDeckOutline(deck, 'coastal_bucket', z, original);
     const polygon = fitted.getPoints().map(p => ({ x: p.x, y: -p.y }));
-    const front = deck.getWidth(z - 1) - 0.5 + deckShellOffsetX(z - 1) - deckShellOffsetX(z) - SLANTED_WINDOW_RAKE;
+    const front = deck.getWidth(z) - 0.5 - SLANTED_WINDOW_RAKE;
     expect(Math.max(...polygon.map(p => p.x))).toBeLessThanOrEqual(front + 0.02501);
     // These points are inside the real flat return and outside the old round rim.
     for (const y of [-0.49, 7.49]) {

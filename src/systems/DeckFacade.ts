@@ -74,7 +74,7 @@ function clip(points: Point[], nx: number, ny: number, limit: number): Point[] {
   return clean(output);
 }
 
-/** Fit decking to its own facade sill and to the wall tops immediately beneath it. */
+/** Fit decking only to facade walls on the same deck. */
 export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z: number, original: Point[],
   frameOffsetX: number, height = 0, preserveStern = false): Point[] {
   const straight: Cut[] = [], curved: { nx: number; ny: number; limit: number }[] = [], extra: Point[] = [];
@@ -82,7 +82,7 @@ export function conformDeckBoundary(deck: DeckManager, vessel: VesselClassId, z:
     isGlassWall(style) && !isWindowWall(style) ? 0.025 : WALL_CAP_THICKNESS / 2 + 0.005;
   const bounds = { minX: Math.min(...original.map(p => p.x)), maxX: Math.max(...original.map(p => p.x)),
     minY: Math.min(...original.map(p => p.y)), maxY: Math.max(...original.map(p => p.y)) };
-  for (const source of z > 0 ? [z - 1, z] : [z]) {
+  for (const source of [z]) {
     const t = source < z ? 1 : THREE.MathUtils.clamp((height - WINDOW_BASE_Y) / (DECK_CLEAR_HEIGHT - WINDOW_BASE_Y), 0, 1);
     const dx = deckShellOffsetX(source, vessel) - frameOffsetX;
     const width = deck.getWidth(source), length = deck.getHeight();
