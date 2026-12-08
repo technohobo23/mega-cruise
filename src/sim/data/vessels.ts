@@ -115,6 +115,12 @@ export const VESSEL_ORDER: VesselClassId[] = [
   'tiamat',
 ];
 
+/** Free boats can be released without generating cash from repeated purchases. */
+export function vesselSaleValue(id: VesselClassId): number {
+  const vessel = VESSEL_CLASSES[id];
+  return Math.min(vessel.purchaseCost, vessel.tradeInValue);
+}
+
 export const LOAN_OFFERS: LoanOfferDef[] = [
   {
     id: 'starter_loan',

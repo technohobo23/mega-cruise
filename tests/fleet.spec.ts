@@ -63,6 +63,67 @@ test('purchase validation leaves fleet and funds untouched on failure', () => {
   expect(locked.getOwnedShips()).toHaveLength(1);
 });
 
+test('selling the active ship pays its resale value and restores the remaining ship', () => {
+  const sim = simulation({ completedRefits: ['custom-refit'], smartManagerEnabled: true });
+  const original = structuredClone(sim.getOwnedShips()[0]);
+  sim.purchaseVessel('party_ferry');
+  expect(sim.sellShip('ship-2')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-1', funds: 194_000 });
+  expect(sim.getOwnedShips()).toEqual([original]);
+  const afterSale = sim.exportSaveData();
+  expect(sim.sellShip('ship-2').ok).toBe(false);
+  expect(sim.selectShip('ship-2').ok).toBe(false);
+  expect(sim.exportSaveData()).toEqual(afterSale);
+  const restored = simulation();
+  expect(restored.importSaveData(JSON.parse(JSON.stringify(afterSale)))).toBe(true);
+  expect(restored.getOwnedShips()).toEqual([original]);
+  expect(restored.getSnapshot().funds).toBe(194_000);
+});
+
+test('selling a berthed ship preserves other boats and makes its berth reusable', () => {
+  const sim = simulation();
+  sim.purchaseVessel('party_ferry');
+  for (let i = 2; i < MAX_BERTHS; i++) sim.purchaseVessel('coastal_bucket');
+  const survivors = structuredClone(sim.getOwnedShips().filter((ship) => ship.id !== 'ship-2'));
+  expect(sim.sellShip('ship-2')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-5', funds: 194_000 });
+  expect(sim.getOwnedShips()).toEqual(survivors);
+  expect(sim.purchaseVessel('party_ferry')).toEqual({ ok: true });
+  expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-6', funds: 176_000 });
+  expect(sim.getSnapshot().fleet.find((ship) => ship.id === 'ship-6')?.berth).toBe(1);
+  expect(sim.getOwnedShips().filter((ship) => ship.id !== 'ship-6')).toEqual(survivors);
+});
+
+test('sales reject the last ship, missing ships and ships away from drydock without changing state', () => {
+  const sim = simulation();
+  let before = sim.exportSaveData();
+  expect(sim.sellShip('ship-1')).toMatchObject({ ok: false, message: expect.stringContaining('at least one') });
+  expect(sim.sellShip('missing-ship').ok).toBe(false);
+  expect(sim.exportSaveData()).toEqual(before);
+  sim.purchaseVessel('party_ferry');
+  sim.selectShip('ship-1');
+  expect(sim.startVoyage().ok).toBe(true);
+  for (const phase of ['sailing', 'docked']) {
+    expect(sim.getSnapshot().phase).toBe(phase);
+    before = sim.exportSaveData();
+    expect(sim.sellShip('ship-1').ok).toBe(false);
+    expect(sim.sellShip('ship-2').ok).toBe(false);
+    expect(sim.exportSaveData()).toEqual(before);
+    if (phase === 'sailing') sim.returnToDockNow();
+  }
+});
+
+test('free Starter Boats can free berths without generating cash', () => {
+  const sim = simulation();
+  const funds = sim.getSnapshot().funds;
+  for (let i = 2; i <= 4; i++) {
+    expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
+    expect(sim.sellShip(`ship-${i}`).ok).toBe(true);
+    expect(sim.getSnapshot()).toMatchObject({ activeShipId: 'ship-1', funds });
+    expect(sim.getOwnedShips()).toHaveLength(1);
+  }
+});
+
 test('multiple Starter Boats can be purchased without trading in existing boats, including after reload', () => {
   const sim = simulation();
   for (let i = 0; i < 3; i++) expect(sim.purchaseVessel('coastal_bucket').ok).toBe(true);
@@ -722,6 +783,10 @@ test('selector is locked while cruising and other boats remain unchanged', async
   await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-1');
   const berthed = (await saved(page)).sim.inactiveShips;
   await page.locator('#btn-sail').click();
+  await page.locator('#top-btn-shipyard').click();
+  await expect(page.locator('[data-sell-ship]')).toHaveCount(2);
+  await expect(page.locator('[data-sell-ship]:enabled')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.locator('[data-select-ship]:enabled')).toHaveCount(0);
   await expect(page.locator('#fleet-selector')).toContainText('Return to drydock');
   await expect.poll(() => page.evaluate(() => {
@@ -735,6 +800,87 @@ test('selector is locked while cruising and other boats remain unchanged', async
   await expect.poll(async () => (await saved(page)).sim.inactiveShips).toEqual(berthed);
   await shipButton(page, 'ship-2').click();
   await expect(page.locator('#btn-sail')).toBeDisabled();
+});
+
+test('selling the active ship confirms the payout, preserves the other layout and survives reload', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await seedBrowser(page, { deckCount: 2 });
+  const original = await saved(page);
+  await page.locator('#top-btn-shipyard').click();
+  await expect(page.locator('[data-sell-ship="ship-1"]')).toBeDisabled();
+  await page.locator('[data-purchase-vessel="party_ferry"]').click();
+  await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-2');
+  const before = await saved(page);
+  const sell = page.locator('[data-sell-ship="ship-2"]');
+  await expect(sell).toHaveText('Sell Ship (+$12,000)');
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await sell.click();
+  await expect(shipButton(page, 'ship-2')).toHaveAttribute('aria-pressed', 'true');
+  expect((await saved(page)).sim.funds).toBe(before.sim.funds);
+  expect((await saved(page)).sim.inactiveShips).toEqual(before.sim.inactiveShips);
+  let confirmation = '';
+  page.once('dialog', async (dialog) => {
+    confirmation = dialog.message();
+    await dialog.accept();
+  });
+  await sell.click();
+  expect(confirmation).toContain('Berth 2 for $12,000');
+  expect(confirmation).toContain('rooms, crew and layout will be removed');
+  await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(shipButton(page, 'ship-2')).toHaveCount(0);
+  await expect(page.locator('[data-sell-ship="ship-1"]')).toBeDisabled();
+  await expect.poll(async () => (await saved(page)).sim.funds).toBe(194_000);
+  const after = await saved(page);
+  expect(after.sim.rooms).toEqual(original.sim.rooms);
+  expect(after.sim.staff).toEqual(original.sim.staff);
+  expect(after.walls).toEqual(original.walls);
+  expect(after.doors).toEqual(original.doors);
+  expect(after.stairs).toEqual(original.stairs);
+  expect(after.sim.inactiveShips).toEqual([]);
+  expect(Object.keys(after.shipLayouts)).toEqual(['ship-1']);
+  expect(await page.evaluate(() => {
+    const scene = (window as ProbedWindow).__fleetProbe!.scene;
+    return { active: scene.getObjectByName('ship-renderer')!.userData.shipId,
+      sold: Boolean(scene.getObjectByName('berthed-ship-2')) };
+  })).toEqual({ active: 'ship-1', sold: false });
+  await page.screenshot({ path: 'test-results/ship-sale.png' });
+  await page.reload();
+  await expect(shipButton(page, 'ship-1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-select-ship]')).toHaveCount(1);
+  expect((await saved(page)).sim.funds).toBe(194_000);
+  expect((await saved(page)).walls).toEqual(original.walls);
+  expect(errors).toEqual([]);
+});
+
+test('selling a berthed ship removes its rendering and saved layout and reuses its berth', async ({ page }) => {
+  await seedBrowser(page);
+  await page.locator('#top-btn-shipyard').click();
+  await page.locator('[data-purchase-vessel="party_ferry"]').click();
+  await page.keyboard.press('Escape');
+  await shipButton(page, 'ship-1').click();
+  await expect.poll(async () => (await saved(page)).sim.activeShipId).toBe('ship-1');
+  const original = await saved(page);
+  await page.locator('#top-btn-shipyard').click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('[data-sell-ship="ship-2"]').click();
+  await expect(page.locator('[data-select-ship]')).toHaveCount(1);
+  await expect(page.locator('#fleet-selector')).toContainText('Berth 2 empty');
+  await expect.poll(async () => (await saved(page)).sim.funds).toBe(194_000);
+  const after = await saved(page);
+  expect(after.sim.activeShipId).toBe('ship-1');
+  expect(after.sim.rooms).toEqual(original.sim.rooms);
+  expect(after.walls).toEqual(original.walls);
+  expect(Object.keys(after.shipLayouts)).toEqual(['ship-1']);
+  expect(await page.evaluate(() => Boolean((window as ProbedWindow).__fleetProbe!.scene.getObjectByName('berthed-ship-2')))).toBe(false);
+  await page.locator('[data-purchase-vessel="party_ferry"]').click();
+  await expect(shipButton(page, 'ship-3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(shipButton(page, 'ship-3')).toHaveAttribute('aria-label', 'Party Cruise Ship, Berth 2');
+  await expect.poll(async () => (await saved(page)).sim.funds).toBe(176_000);
+  expect((await saved(page)).walls).toEqual([]);
+  await page.reload();
+  await expect(shipButton(page, 'ship-3')).toHaveAttribute('aria-pressed', 'true');
+  await expect(shipButton(page, 'ship-2')).toHaveCount(0);
 });
 
 test('Starter Boats remain purchasable while owned and have separate icon selectors', async ({ page }) => {
