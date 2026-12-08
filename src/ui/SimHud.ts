@@ -536,7 +536,18 @@ export class SimHud {
     this.setTextCached('ops-food', OPS_TIER_LABEL[ops.food.tier]);
     this.setTextCached('ops-fun', OPS_TIER_LABEL[ops.entertainment.tier]);
     this.setTextCached('ops-hygiene', OPS_TIER_LABEL[ops.hygiene.tier]);
-    this.setTextCached('ops-crew', `${ops.staffing.covering} / ${ops.staffing.required}`);
+    {
+      const ebp = snap.eventBreakPrevention;
+      const breakPct = Math.round(ebp.chance * 1000) / 10;
+      this.setTextCached(
+        'ops-crew',
+        `${ops.staffing.covering} / ${ops.staffing.required} · event-break ${breakPct}%`
+      );
+      const crewCard = document.getElementById('ops-crew-card');
+      if (crewCard) {
+        crewCard.title = `Event-break chance ${breakPct}% (${ebp.mechanics} Mechanics ÷ ${ebp.decks} decks = ${ebp.density.toFixed(2)}/deck). Curve: 0→100%, 0.5→44%, 1→25%, 2→11%. Separate from filthy-day rolls.`;
+      }
+    }
     const setOpsTier = (id: string, tier: OpsSatisfactionTier) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -2044,8 +2055,16 @@ export class SimHud {
         <div class="card staffing-plan">
           <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
-          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners and mechanics repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
+          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: assigned HK/Janitor instantly clean covered rooms, then Mechanics instantly repair clean broken rooms · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop wages.'}</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
+          ${(() => {
+            const ebp = snap.eventBreakPrevention;
+            const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
+            const curve = ebp.curve
+              .map((p) => `${p.density}/deck → ${pct(p.chance)}`)
+              .join(' · ');
+            return `<div class="guide-ok">Event-break risk (Mechanics÷decks): you ${ebp.mechanics} Mech / ${ebp.decks} deck${ebp.decks === 1 ? '' : 's'} = ${ebp.density.toFixed(2)} → <strong>${pct(ebp.chance)}</strong>. Curve: ${curve}. Separate from filthy-day rolls.</div>`;
+          })()}
           <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No crew rooms built yet. Slot Floors & Pool Decks run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;
 

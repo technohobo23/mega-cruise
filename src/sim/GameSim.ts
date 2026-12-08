@@ -6,10 +6,13 @@ import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
   DIRT_FULL_SWING,
+  EVENT_BREAK_CURVE_SAMPLES,
   FILTHY_CLEANLINESS_THRESHOLD,
+  eventBreakChance,
   filthyBreakChance,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
+  mechanicDensity,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   SHIP_CLASSES,
@@ -1865,6 +1868,19 @@ export class GameSim {
           .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
           .reduce((sum, member) => sum + member.wagePerDay / 2, 0)
       ),
+      eventBreakPrevention: (() => {
+        const mechanics = this.staff.filter((s) => s.role === 'mechanic').length;
+        const decks = Math.max(1, this.deckCount);
+        const density = mechanicDensity(mechanics, decks);
+        return {
+          measure: 'mechanics_per_deck' as const,
+          mechanics,
+          decks,
+          density,
+          chance: eventBreakChance(density),
+          curve: EVENT_BREAK_CURVE_SAMPLES,
+        };
+      })(),
       builderDiscountPct: this.getBuilderDiscountPct(),
       rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
       staff: this.staff.map((s) => ({ ...s })),
@@ -3234,76 +3250,64 @@ export class GameSim {
   }
 
   /**
-   * Drydock is a real paid work shift, not frozen menu time. Cleaners keep the
-   * ship ready between voyages; pausing the clock stops both work and wages.
+   * Drydock paid shift: assigned HK/Janitor instantly clean their covered rooms,
+   * then any Mechanic instantly repairs every clean (non-filthy) broken room.
+   * No staff → nothing. Pausing the clock stops wages.
    */
   private simulateDrydockWork(dt: number): void {
     const cleaners = this.staff.filter(
-      (member) => member.role === 'janitor' || member.role === 'housekeeping' || member.role === 'mechanic'
+      (member) => member.role === 'janitor' || member.role === 'housekeeping'
     );
-    if (cleaners.length === 0 || this.funds <= 0) return;
+    const mechanics = this.staff.filter((member) => member.role === 'mechanic');
+    if ((cleaners.length === 0 && mechanics.length === 0) || this.funds <= 0) return;
 
     let changed = false;
+
+    // 1) Assigned cleaners: instant clean covered rooms.
     for (const member of cleaners) {
       const assignedIds = getAssignedRoomIds(member);
-      const assigned = assignedIds
-        .map((id) => this.rooms.find((room) => room.id === id))
-        .filter((room): room is RoomInstance => Boolean(room));
-      const pool =
-        member.role === 'housekeeping'
-          ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
-          : member.role === 'janitor'
-            ? this.rooms.filter((room) => isJanitorEligibleRoom(room))
-            : member.role === 'mechanic'
-              ? this.rooms.filter((room) => {
-                  const category = ROOM_CATALOG[room.typeId].category;
-                  return (
-                    category !== 'cabin' &&
-                    category !== 'hallway' &&
-                    room.typeId !== 'staff_cabin'
-                  );
-                })
-              : this.rooms.filter((room) => room.typeId !== 'hallway' && !isCrewCabin(room.typeId));
-      // Prefer sticky multi-room coverage when manually assigned; otherwise roam the role pool.
-      const candidatePool =
-        (member.role === 'housekeeping' || member.role === 'janitor') && assigned.length > 0
-          ? assigned
-          : [...assigned, ...pool].filter(
-              (room, index, all) => all.findIndex((item) => item.id === room.id) === index
-            );
-      const needsWork = candidatePool.filter((room) => room.broken || room.cleanliness < 100);
-      const target =
-        member.role === 'housekeeping' || member.role === 'janitor'
-          ? this.pickStickyDirtTarget(needsWork, member.activeRoomId)
-          : needsWork.sort(
-              (a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness
-            )[0];
-      if (!target) {
+      if (assignedIds.length === 0) {
         member.activeRoomId = null;
         continue;
       }
-
-      member.activeRoomId = target.id;
-      const before = target.cleanliness;
-      const workRate = member.role === 'mechanic' ? 11 : member.role === 'janitor' ? 7 : 5;
-      target.cleanliness = clamp(target.cleanliness + workRate * dt, 0, 100);
-      // Only Mechanics clear unified `broken` — and only after the room is no longer filthy.
-      if (
-        member.role === 'mechanic' &&
-        target.broken &&
-        target.cleanliness > FILTHY_CLEANLINESS_THRESHOLD
-      ) {
-        target.broken = false;
-        this.pushLog(`Mechanic ${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
+      for (const id of assignedIds) {
+        const room = this.rooms.find((r) => r.id === id);
+        if (!room) continue;
+        if (room.cleanliness < 100) {
+          room.cleanliness = 100;
+          changed = true;
+        }
+        member.activeRoomId = room.id;
       }
-      changed ||= target.cleanliness !== before;
     }
 
-    if (!changed) return;
-    const wagePerSecond = cleaners.reduce((sum, member) => sum + member.wagePerDay / 120, 0);
+    // 2) Mechanic(s) aboard: instant repair of every clean broken room.
+    if (mechanics.length > 0) {
+      for (const room of this.rooms) {
+        if (!room.broken) continue;
+        if (room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) continue;
+        room.broken = false;
+        room.mechanicRepairProgressSec = 0;
+        changed = true;
+        this.pushLog(
+          `Mechanic crew repaired Room ${room.code} during the Drydock shift.`,
+          'good'
+        );
+      }
+      const focus =
+        this.rooms.find(
+          (r) => r.broken && r.cleanliness > FILTHY_CLEANLINESS_THRESHOLD
+        ) ??
+        this.rooms.find((r) => r.broken) ??
+        null;
+      for (const m of mechanics) m.activeRoomId = focus?.id ?? null;
+    }
+
+    const wageStaff = [...cleaners, ...mechanics];
+    const wagePerSecond = wageStaff.reduce((sum, member) => sum + member.wagePerDay / 120, 0);
     this.funds = Math.max(0, this.funds - wagePerSecond * dt);
     this.drydockTickAccumSec += dt;
-    if (this.drydockTickAccumSec >= 0.5) {
+    if (changed || this.drydockTickAccumSec >= 0.5) {
       this.drydockTickAccumSec = 0;
       this.emit();
     }
@@ -3326,10 +3330,12 @@ export class GameSim {
     // Cooks do not substitute for janitor dirt coverage (Snack Fed stays cook-only).
     const daySec = Math.max(1, CRUISE_LENGTHS[this.selectedCruiseLength].secondsPerDay);
     const dirtSwingPerSec = DIRT_FULL_SWING / daySec;
+    const hasMechanicAboard = this.staff.some((s) => s.role === 'mechanic');
     for (const room of this.rooms) {
       if (isNeverDirtyRoom(room.typeId)) {
         room.cleanliness = 100;
         room.broken = false;
+        room.mechanicRepairProgressSec = 0;
         continue;
       }
       const def = ROOM_CATALOG[room.typeId];
@@ -3363,6 +3369,7 @@ export class GameSim {
           );
           if (Math.random() < chance) {
             room.broken = true;
+            room.mechanicRepairProgressSec = 0;
             this.voyageClogsCount += 1;
             this.pushLog(
               `Room ${room.code} (${def.name}) broke from neglect — needs a Mechanic (cleaning alone won't fix it)!`,
@@ -3370,6 +3377,19 @@ export class GameSim {
             );
           }
         }
+      }
+
+      // Sea repair: any Mechanic aboard → non-filthy broken rooms take 1 voyage-day.
+      // Filthy broken must be cleaned first (progress resets while filthy).
+      if (room.broken && hasMechanicAboard && room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD) {
+        room.mechanicRepairProgressSec = (room.mechanicRepairProgressSec ?? 0) + dt;
+        if (room.mechanicRepairProgressSec >= daySec) {
+          room.broken = false;
+          room.mechanicRepairProgressSec = 0;
+          this.pushLog(`Mechanic crew restored Room ${room.code} while underway!`, 'good');
+        }
+      } else if (!room.broken || room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) {
+        room.mechanicRepairProgressSec = 0;
       }
     }
 
@@ -3472,15 +3492,8 @@ export class GameSim {
         this.stats.boredom = clamp(this.stats.boredom + 1.8 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 1.15 * efficiency * dt, 0, 100);
       } else if (member.role === 'mechanic') {
-        // Mechanics repair unified `broken` underway only when the room is not filthy.
-        // Filth-break: Janitor/HK clean first (day swing), then Mechanic. Event-break: Mechanic if clean.
-        if (!isPassengerCabin(target.typeId) && !isJanitorEligibleRoom(target)) {
-          target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
-        }
-        if (target.broken && target.cleanliness > FILTHY_CLEANLINESS_THRESHOLD) {
-          target.broken = false;
-          this.pushLog(`Mechanic ${member.name} restored Room ${target.code} while underway!`, 'good');
-        }
+        // Sea repair is ship-wide (1 voyage-day per clean broken room) when any Mechanic
+        // is aboard — handled above. NPC still floats to the next clean+broken for presence.
       }
 
     }
@@ -4187,8 +4200,25 @@ export class GameSim {
     if (eff.breakRandomToilet) {
       const toilet = this.rooms.find((r) => r.typeId === 'toilet') ?? this.rooms[0];
       if (toilet) {
-        toilet.broken = true;
-        toilet.cleanliness = Math.min(toilet.cleanliness, 10);
+        const density = mechanicDensity(
+          this.staff.filter((s) => s.role === 'mechanic').length,
+          Math.max(1, this.deckCount)
+        );
+        const chance = eventBreakChance(density);
+        if (Math.random() < chance) {
+          toilet.broken = true;
+          toilet.mechanicRepairProgressSec = 0;
+          // Event breaks stay non-filthy so Mechanic sea-repair can start (1 voyage-day).
+          toilet.cleanliness = Math.min(
+            Math.max(toilet.cleanliness, FILTHY_CLEANLINESS_THRESHOLD + 1),
+            10
+          );
+        } else {
+          this.pushLog(
+            `Mechanic coverage (${density.toFixed(1)}/deck) prevented a breakdown on Room ${toilet.code}.`,
+            'good'
+          );
+        }
       }
     }
     if (eff.setFlag) this.flags.add(eff.setFlag);

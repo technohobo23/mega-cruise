@@ -42,7 +42,7 @@ function advanceSail(sim: GameSim, seconds: number): void {
 }
 
 test('filthy uncovered room warns then can break after one filthy day; Mechanic clears broken', () => {
-  const daySec = CRUISE_LENGTHS.day_trip.secondsPerDay;
+  const daySec = CRUISE_LENGTHS.weekend.secondsPerDay;
   const sim = new GameSim({ onResizeFootprint: () => {}, onAddDeck: () => {} });
   sim.importSaveData({
     ...sim.exportSaveData(),
@@ -54,6 +54,8 @@ test('filthy uncovered room warns then can break after one filthy day; Mechanic 
     hullWidth: 30,
     hullHeight: 12,
     deckCount: 1,
+    selectedCruiseLength: 'weekend',
+    unlockedCruiseLengths: ['day_trip', 'weekend'],
     staff: [],
   });
   expect(sim.placeZoneRect('buffet', 2, 2, 3, 3, 0).ok).toBe(true);
@@ -117,16 +119,31 @@ test('filthy uncovered room warns then can break after one filthy day; Mechanic 
   advanceSail(sim, 1);
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
 
+  const janitor: StaffMember = {
+    id: 'j1',
+    name: 'Jan',
+    role: 'janitor',
+    wagePerDay: 120,
+    assignedRoomId: id,
+    assignedRoomIds: [id],
+    activeRoomId: id,
+    tipsEarned: 0,
+  };
   const still = sim.exportSaveData();
   sim.importSaveData({
     ...still,
     rooms: (still.rooms as RoomInstance[]).map((r) =>
-      r.id === id ? { ...r, cleanliness: 50, broken: true } : r
+      r.id === id
+        ? { ...r, cleanliness: 80, broken: true, mechanicRepairProgressSec: 0 }
+        : r
     ),
-    staff: [mechanic],
+    // Janitor keeps room clean so Mechanic's 1-day sea repair can finish.
+    staff: [mechanic, janitor],
   });
   expect(sim.startVoyage().ok).toBe(true);
-  advanceSail(sim, 1);
+  advanceSail(sim, daySec * 0.5);
+  expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
+  advanceSail(sim, daySec * 0.55);
   expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(false);
 });
 

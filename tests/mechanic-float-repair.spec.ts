@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { FILTHY_CLEANLINESS_THRESHOLD } from '@/sim/data/catalog';
+import { CRUISE_LENGTHS, FILTHY_CLEANLINESS_THRESHOLD } from '@/sim/data/catalog';
+import type { CruiseLengthId } from '@/sim/types';
 import { GameSim } from '@/sim/GameSim';
 import type { RoomInstance, StaffMember } from '@/sim/types';
 
@@ -31,6 +32,8 @@ test('unassigned Mechanic floats — repairs clean event-break in a room they we
     deckCount: 1,
     unlockedTech: ['unlock_buffet', 'unlock_restaurant', 'smart_manager'],
     smartManagerEnabled: true,
+    selectedCruiseLength: 'weekend' as CruiseLengthId,
+    unlockedCruiseLengths: ['day_trip', 'weekend'],
     staff: [],
   });
   expect(sim.placeZoneRect('buffet', 2, 2, 3, 3, 0).ok).toBe(true);
@@ -49,33 +52,47 @@ test('unassigned Mechanic floats — repairs clean event-break in a room they we
     activeRoomId: null,
     tipsEarned: 0,
   };
+  const janitor: StaffMember = {
+    id: 'j1',
+    name: 'Jan',
+    role: 'janitor',
+    wagePerDay: 120,
+    assignedRoomId: snackId,
+    assignedRoomIds: [snackId],
+    activeRoomId: snackId,
+    tipsEarned: 0,
+  };
   const save = sim.exportSaveData();
   sim.importSaveData({
     ...save,
     rooms: (save.rooms as RoomInstance[]).map((r) => {
       if (r.id === buffetId) return { ...r, cleanliness: 100, broken: false };
-      // Clean event-break on snack — Mechanic must float here (not voyage-locked to buffet).
+      // Clean event-break on snack — Mechanic floats (not voyage-locked); janitor keeps it clean.
       if (r.id === snackId) {
         return {
           ...r,
           cleanliness: FILTHY_CLEANLINESS_THRESHOLD + 20,
           broken: true,
+          mechanicRepairProgressSec: 0,
         };
       }
       return r;
     }),
-    staff: [mechanic],
+    staff: [mechanic, janitor],
     smartManagerEnabled: true,
     unlockedTech: ['unlock_buffet', 'unlock_restaurant', 'smart_manager'],
   });
 
   expect(sim.startVoyage().ok).toBe(true);
-  // Mechanics must not receive a voyage lock.
-  const staffing = sim.computeRoomStaffingMap();
-  expect(staffing[buffetId].dirtCovered).toBe(false);
-  expect(staffing[snackId].dirtCovered).toBe(false);
+  // Mechanics never count as dirt coverage (janitor does for snack).
+  expect(sim.computeRoomStaffingMap()[buffetId].dirtCovered).toBe(false);
+  expect(sim.computeRoomStaffingMap()[snackId].dirtCovered).toBe(true);
 
-  advanceSail(sim, 2);
+  const daySec = CRUISE_LENGTHS.weekend.secondsPerDay;
+  advanceSail(sim, daySec * 0.5);
+  expect(sim.getSnapshot().phase).toBe('sailing');
+  expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(true);
+  advanceSail(sim, daySec * 0.55);
   expect(sim.getSnapshot().rooms.find((r) => r.id === snackId)!.broken).toBe(false);
   expect(sim.getSnapshot().rooms.find((r) => r.id === buffetId)!.broken).toBe(false);
 });

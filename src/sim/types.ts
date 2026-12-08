@@ -408,6 +408,11 @@ export interface RoomInstance {
   consecutiveFilthyDays?: number;
   /** Progress (seconds) toward the next filthy-day break roll while filthy & uncovered. */
   filthyDayProgressSec?: number;
+  /**
+   * Progress (seconds) toward Mechanic sea-repair while broken & not filthy.
+   * Clears after one voyage-day when any Mechanic is aboard.
+   */
+  mechanicRepairProgressSec?: number;
 }
 
 export interface StaffMember {
@@ -672,6 +677,18 @@ export interface SimSnapshot {
   speed: 0 | 1 | 2;
   /** Current paid cleaner shift burn while moored; pause stops it. */
   drydockLaborCostPerMinute: number;
+  /**
+   * Event-break prevention (separate from filthy-day rolls).
+   * Measure: Mechanics ÷ ship deck count (decks floored at 1).
+   */
+  eventBreakPrevention: {
+    measure: 'mechanics_per_deck';
+    mechanics: number;
+    decks: number;
+    density: number;
+    chance: number;
+    curve: readonly { density: number; chance: number }[];
+  };
   /** Builder-driven discount applied to construction and room upgrades. */
   builderDiscountPct: number;
   rooms: RoomInstance[];

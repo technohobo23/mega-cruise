@@ -1051,6 +1051,38 @@ export function filthyBreakChance(consecutiveFilthyDays: number): number {
   );
 }
 
+/**
+ * Ship-size measure for event-break prevention: Mechanics ÷ deck count.
+ * Deck count is always ≥ 1 (fallback if missing).
+ */
+export function mechanicDensity(mechanicCount: number, deckCount: number): number {
+  return Math.max(0, mechanicCount) / Math.max(1, deckCount);
+}
+
+/**
+ * Chance a random event break lands (separate from filthy-day rolls).
+ * Smooth curve: `1 / (1 + density)²`
+ * - 0 /deck → 100%
+ * - 0.5 → ~44.4%
+ * - 1 → 25%
+ * - 2 → ~11.1%
+ * - 3 → 6.25%
+ */
+export function eventBreakChance(mechanicsPerDeck: number): number {
+  const d = Math.max(0, mechanicsPerDeck);
+  return 1 / (1 + d) ** 2;
+}
+
+/** Sample points for UI / docs (Mechanics per deck → event-break chance). */
+export const EVENT_BREAK_CURVE_SAMPLES: readonly { density: number; chance: number }[] = [
+  { density: 0, chance: eventBreakChance(0) },
+  { density: 0.5, chance: eventBreakChance(0.5) },
+  { density: 1, chance: eventBreakChance(1) },
+  { density: 1.5, chance: eventBreakChance(1.5) },
+  { density: 2, chance: eventBreakChance(2) },
+  { density: 3, chance: eventBreakChance(3) },
+];
+
 /** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
 export type CabinIdealCellRange = { min: number; max: number };
 
@@ -1153,7 +1185,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 800,
     wagePerDay: 300,
     requiredTier: 2,
-    perkSummary: 'Floats ship-wide to clear `broken` underway or in Drydock — only after the room is cleaned (not filthy). Never stations as room coverage. Filthy rooms risk breaking; cleaning alone will not restore them.',
+    perkSummary: 'Floats ship-wide. At sea: clean broken rooms take 1 voyage-day to fix if any Mechanic aboard. Drydock: instant repair of clean broken. Density (Mechanics÷decks) lowers event-break chance. Never room coverage.',
   },
   dealer: {
     label: 'Casino Dealer',
