@@ -771,7 +771,7 @@ export class SimHud {
         this.setTextCached('active-tool-text', `${this.selectedRailingStyle === 'glass' ? 'Glass panel' : 'Classic'} railing · ${this.selectedRailingTermination === 'sloped' ? 'Sloped down ends' : 'Regular ends'} — click start & end · Shift+click or Clear to delete · Esc to finish`);
       } else if (this.toolMode === 'light') {
         pill.className = 'active-tool-pill visible';
-        this.setTextCached('active-tool-text', `${SHIP_LIGHT_STYLES.find(style => style.id === this.selectedLight.style)!.name} · ${this.selectedLight.color} · Click to place or recolor · R: rotate · Shift-click: remove · Esc: finish`);
+        this.setTextCached('active-tool-text', `${SHIP_LIGHT_STYLES.find(style => style.id === this.selectedLight.style)!.name} · ${this.selectedLight.mount === 'underwater' ? 'Underwater hull · ' : ''}${this.selectedLight.color} · Click to place or recolor · R: rotate · Shift-click: remove · Esc: finish`);
       } else if (this.toolMode === 'door') {
         pill.className = 'active-tool-pill visible';
         this.setTextCached(
@@ -1755,13 +1755,17 @@ export class SimHud {
     const inDrydock = snap.phase === 'drydock';
 
     if (menu === 'lights') {
-      const { color, intensity, style } = this.selectedLight;
+      const { color, intensity, style, mount } = this.selectedLight;
       return `<div class="drawer-header"><div><h3>Ship Lights</h3>
-        <p class="drawer-sub">Place inside or outside. Interiors light automatically. Decorative lights glow by day and brighten at night.</p></div>
+        <p class="drawer-sub">Place inside, on the bow and stern decks, or below the waterline. Interiors light automatically. Decorative lights brighten at night.</p></div>
         <button type="button" class="drawer-close" data-close-drawer aria-label="Close lights">×</button></div>
         <div class="light-controls"><div class="light-palette" role="group" aria-label="Light color presets">
         ${SHIP_LIGHT_COLORS.map(preset => `<button type="button" class="light-swatch ${color === preset.color ? 'selected' : ''}" data-light-color="${preset.color}"
           style="--light-color:${preset.color}" title="${preset.name}" aria-label="${preset.name}" aria-pressed="${color === preset.color}" ${inDrydock ? '' : 'disabled'}></button>`).join('')}</div>
+        <label class="light-setting">Mounting <select data-light-mount aria-label="Light mounting" ${inDrydock ? '' : 'disabled'}>
+          <option value="deck" ${mount !== 'underwater' ? 'selected' : ''}>Decks (including bow &amp; stern)</option>
+          <option value="underwater" ${mount === 'underwater' ? 'selected' : ''}>Underwater hull</option>
+        </select></label>
         <label class="light-setting">Custom color <input type="color" data-light-custom aria-label="Custom light color" value="${color}" ${inDrydock ? '' : 'disabled'}></label>
         <label class="light-setting">Brightness <select data-light-intensity aria-label="Light brightness" ${inDrydock ? '' : 'disabled'}>
           ${[[0.5, 'Soft'], [1, 'Standard'], [2, 'Vivid']].map(([value, label]) => `<option value="${value}" ${Number(value) === intensity ? 'selected' : ''}>${label}</option>`).join('')}</select></label></div>
@@ -1769,7 +1773,7 @@ export class SimHud {
           data-build-light="${option.id}" ${inDrydock ? '' : 'disabled'}>
           <div class="light-fixture-preview ${option.id}" style="--light-color:${color}"><i></i></div>
           <div class="card-head"><strong>${option.name}</strong><span class="price">FREE</span></div><div class="card-sub">${option.detail}</div></button>`).join('')}</div>
-        <p class="drawer-sub">Click to place or recolor. Shift-click with the Lights tool to remove a fixture. R rotates; Esc returns to Select.</p>`;
+        <p class="drawer-sub">${mount === 'underwater' ? 'Click along the hull perimeter to mount below the waterline. ' : ''}Click to place or recolor. Shift-click with the Lights tool to remove a fixture. R rotates; Esc returns to Select.</p>`;
     }
 
     if (menu === 'railings') {
@@ -2429,6 +2433,10 @@ export class SimHud {
     }));
     container.querySelector<HTMLInputElement>('[data-light-custom]')?.addEventListener('change', event => {
       this.selectedLight = { ...this.selectedLight, color: (event.target as HTMLInputElement).value }; updateLight();
+    });
+    container.querySelector<HTMLSelectElement>('[data-light-mount]')?.addEventListener('change', event => {
+      this.selectedLight = { ...this.selectedLight, mount: (event.target as HTMLSelectElement).value as ShipLightOptions['mount'] };
+      updateLight();
     });
     container.querySelector<HTMLSelectElement>('[data-light-intensity]')?.addEventListener('change', event => {
       this.selectedLight = { ...this.selectedLight, intensity: Number((event.target as HTMLSelectElement).value) }; updateLight();

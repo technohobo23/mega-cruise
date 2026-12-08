@@ -4,6 +4,8 @@ import type { RoomInstance } from '@/sim/types';
 import { type ShipLight } from '@/sim/ShipLights';
 import { sampleDayNight } from '@/sim/DayNightCycle';
 import { ThreeAssets, deckElevation, deckOffsetX, DECK_HEIGHT } from '@/systems/ThreeAssets';
+import { deckSurfacePolygon } from '@/systems/DeckSurface';
+import { HULL_WATERLINE_Y, UNDERWATER_LIGHT_PROFILE } from '@/systems/ShipHull';
 
 const RESOLUTION = 6;
 const DIRECTIONS = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
@@ -14,16 +16,20 @@ const DIRECTIONS = [[0, -1], [1, 0], [0, 1], [-1, 0]] as const;
 export class ShipLighting {
   readonly fixtures = new THREE.Group();
   private signature = '';
+  private timeOfDay = 0;
   private readonly materials = new Map<THREE.Material, THREE.MeshStandardMaterial>();
   private texture = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   private readonly uniforms = {
     shipLightAtlas: { value: this.texture },
     shipLightOrigin: { value: new THREE.Vector3() },
     shipLightSize: { value: new THREE.Vector4(1, 1, 1, 1) },
+    shipLightBounds: { value: new THREE.Vector2() },
     shipLightOffsets: { value: new Float32Array(32) },
     shipLightNight: { value: 1 },
+    shipUnderwaterLightNight: { value: 1 },
   };
   private readonly emitters = new Set<THREE.MeshStandardMaterial>();
+  private readonly underwaterHalos = new Map<THREE.SpriteMaterial, number>();
 
   constructor(private readonly root: THREE.Group, private readonly assets: ThreeAssets) {
     this.fixtures.name = 'ship-lights';
@@ -41,12 +47,13 @@ export class ShipLighting {
       this.buildAtlas(deck, rooms, lights);
       this.assets.clear(this.fixtures);
       this.emitters.clear();
+      this.underwaterHalos.clear();
       for (const light of lights) {
         if (light.z > deck.getActiveDeck()) continue;
         const group = new THREE.Group();
-        group.name = `ship-light:${light.z}:${light.x},${light.y}:${light.style}:${light.rotation}`;
+        group.name = `ship-light:${light.mount === 'underwater' ? 'underwater:' : ''}${light.z}:${light.x},${light.y}:${light.style}:${light.rotation}`;
         group.userData.light = { ...light };
-        group.position.set(light.x + deckOffsetX(light.z, deck.getVesselClass()), deckElevation(light.z), light.y);
+        this.positionFixture(group, deck, light);
         this.fixtures.add(group);
         this.buildFixture(group, light);
       }
@@ -82,40 +89,52 @@ vShipLightWorld = (modelMatrix * shipLightPosition).xyz;`);
 uniform sampler2D shipLightAtlas;
 uniform vec3 shipLightOrigin;
 uniform vec4 shipLightSize;
+uniform vec2 shipLightBounds;
 uniform float shipLightOffsets[32];
-uniform float shipLightNight;\n` + shader.fragmentShader;
+uniform float shipLightNight, shipUnderwaterLightNight;\n` + shader.fragmentShader;
             shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 vec3 shipLocal = vShipLightWorld - shipLightOrigin;
 float shipLevel = clamp(floor((shipLocal.y - ${deckElevation(0).toFixed(4)} + 0.025) / ${DECK_HEIGHT.toFixed(4)}), 0.0, shipLightSize.z - 1.0);
 float shipHeight = shipLocal.y - ${deckElevation(0).toFixed(4)} - shipLevel * ${DECK_HEIGHT.toFixed(4)};
-vec2 shipUV = vec2((shipLocal.x - shipLightOffsets[int(shipLevel)] + 0.5) / shipLightSize.x,
-  (shipLevel * (shipLightSize.y + 1.0) + shipLocal.z + 1.0) / shipLightSize.w);
+bool shipUnderwater = shipLocal.y < ${(HULL_WATERLINE_Y + 0.025).toFixed(4)};
+float shipLayer = shipUnderwater ? shipLightSize.z : shipLevel;
+if (shipUnderwater) shipHeight = abs(shipLocal.y - ${UNDERWATER_LIGHT_PROFILE.y.toFixed(4)});
+vec2 shipUV = vec2((shipLocal.x - shipLightOffsets[int(shipLevel)] - shipLightBounds.x + 0.5) / shipLightSize.x,
+  (shipLayer * (shipLightSize.y + 1.0) + shipLocal.z - shipLightBounds.y + 1.0) / shipLightSize.w);
 vec4 shipIrradiance = texture2D(shipLightAtlas, shipUV);
-float shipInBounds = step(0.0, shipUV.x) * step(shipUV.x, 1.0) * step(-0.5, shipLocal.z) * step(shipLocal.z, shipLightSize.y - 0.5) * step(-0.02, shipHeight);
+float shipInBounds = step(0.0, shipUV.x) * step(shipUV.x, 1.0) * step(shipLightBounds.y - 0.5, shipLocal.z) * step(shipLocal.z, shipLightBounds.y + shipLightSize.y - 0.5) * step(-0.02, shipHeight);
 totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
-  shipIrradiance.rgb * shipLightNight * max(0.35, 1.0 - shipHeight * 0.4)
+  shipIrradiance.rgb * (shipUnderwater ? shipUnderwaterLightNight : shipLightNight) * max(0.35, 1.0 - shipHeight * 0.4)
   + vec3(1.0, 0.88, 0.7) * shipIrradiance.a);`);
           };
-          variant.customProgramCacheKey = () => `${cacheKey}|ship-light-field-v1`;
+          variant.customProgramCacheKey = () => `${cacheKey}|ship-light-field-v3`;
           this.materials.set(material, variant);
         }
         return variant;
       };
       object.material = Array.isArray(object.material) ? object.material.map(apply) : apply(object.material);
     });
-    this.uniforms.shipLightOrigin.value.copy(this.root.position);
+    this.update(this.timeOfDay);
   }
 
   private buildAtlas(deck: DeckManager, rooms: readonly RoomInstance[], lights: ShipLight[]): void {
-    const decks = deck.getDeckCount(), height = deck.getHeight();
-    const width = Math.max(...Array.from({ length: decks }, (_, z) => deck.getWidth(z)));
-    const w = width * RESOLUTION, h = (height + 1) * decks * RESOLUTION;
+    const decks = deck.getDeckCount();
+    const outlines = Array.from({ length: decks }, (_, z) =>
+      deckSurfacePolygon(deck.getVesselClass(), deck.getWidth(z), deck.getHeight(), z)).flat();
+    const minX = Math.min(0, ...outlines.map(p => Math.floor(p.x + 0.5)));
+    const minY = Math.min(0, ...outlines.map(p => Math.floor(p.y + 0.5)));
+    const width = Math.max(...outlines.map(p => Math.floor(p.x + 0.5))) - minX + 1;
+    const height = Math.max(...outlines.map(p => Math.floor(p.y + 0.5))) - minY + 1;
+    // A separate submerged layer prevents hull lights from bleeding into interior decks.
+    const w = width * RESOLUTION, h = (height + 1) * (decks + 1) * RESOLUTION;
     const data = new Float32Array(w * h * 4);
+    const indexAt = (x: number, y: number, layer: number, sx: number, sy: number) =>
+      (((layer * (height + 1) + y - minY + 0.5) * RESOLUTION + sy) * w + (x - minX) * RESOLUTION + sx) * 4;
     const enclosed = deck.enclosedCeilingRoomIds(rooms);
     // Include unzoned enclosed corridors. Railings do not make an interior.
     for (let z = 0; z < decks; z++) {
       const visited = new Set<string>();
-      for (let y = 0; y < height; y++) for (let x = 0; x < deck.getWidth(z); x++) {
+      for (let y = 0; y < deck.getHeight(); y++) for (let x = 0; x < deck.getWidth(z); x++) {
         const key = `${x},${y}`;
         if (visited.has(key) || !deck.isWalkableCell(x, y, z)) continue;
         const region = [{ x, y }]; visited.add(key);
@@ -131,35 +150,39 @@ totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
         }
         if (outside) continue;
         for (const cell of region) for (let dy = 0; dy < RESOLUTION; dy++) for (let dx = 0; dx < RESOLUTION; dx++) {
-          const index = (((z * (height + 1) + cell.y + 0.5) * RESOLUTION + dy) * w + cell.x * RESOLUTION + dx) * 4;
+          const index = indexAt(cell.x, cell.y, z, dx, dy);
           data[index + 3] = 0.42;
         }
       }
     }
     for (const light of lights) {
-      const radius = light.style === 'neon_strip' ? 1.5 : 2.4;
+      const underwater = light.mount === 'underwater';
+      const mount = underwater ? deck.getHullLightMount(light.x, light.y) : null;
+      const radius = underwater ? 3.4 : light.style === 'neon_strip' ? 1.5 : 2.4;
       const reachable = new Set([`${light.x},${light.y}`]);
-      const queue = [{ x: light.x, y: light.y }];
+      const queue = [{ x: light.x, y: light.y, steps: 0 }];
       for (let i = 0; i < queue.length; i++) {
         const cell = queue[i];
         DIRECTIONS.forEach(([dx, dy], edge) => {
           const x = cell.x + dx, y = cell.y + dy, key = `${x},${y}`;
-          if (reachable.has(key) || Math.hypot(x - light.x, y - light.y) > radius + 0.8
-            || !deck.isWalkableCell(x, y, light.z) || deck.hasDeckOpening(x, y, light.z)
-            || deck.hasWall(cell.x, cell.y, edge as WallEdge, light.z)) return;
-          reachable.add(key); queue.push({ x, y });
+          const steps = cell.steps + 1;
+          if (reachable.has(key) || Math.hypot(x - light.x, y - light.y) > radius + 0.8 || (!underwater && steps > radius + 0.8)
+            || x < minX || x >= minX + width || y < minY || y >= minY + height
+            || (!underwater && (!deck.isDeckingCell(x, y, light.z) || deck.hasDeckOpening(x, y, light.z)
+              || deck.hasWall(cell.x, cell.y, edge as WallEdge, light.z)))) return;
+          reachable.add(key); queue.push({ x, y, steps });
         });
       }
       const color = new THREE.Color(light.color);
       const [dx, dy] = DIRECTIONS[light.rotation];
-      const lx = light.x + (light.style === 'deck_lamp' ? 0 : dx * 0.38);
-      const ly = light.y + (light.style === 'deck_lamp' ? 0 : dy * 0.38);
+      const lx = mount?.x ?? light.x + (light.style === 'deck_lamp' ? 0 : dx * 0.38);
+      const ly = mount?.y ?? light.y + (light.style === 'deck_lamp' ? 0 : dy * 0.38);
       for (const cell of queue) for (let sy = 0; sy < RESOLUTION; sy++) for (let sx = 0; sx < RESOLUTION; sx++) {
         const x = cell.x - 0.5 + (sx + 0.5) / RESOLUTION;
         const y = cell.y - 0.5 + (sy + 0.5) / RESOLUTION;
         const distance = Math.hypot(x - lx, y - ly);
-        const power = Math.max(0, 1 - distance / radius) ** 2 * light.intensity * 2.6;
-        const index = (((light.z * (height + 1) + cell.y + 0.5) * RESOLUTION + sy) * w + cell.x * RESOLUTION + sx) * 4;
+        const power = Math.max(0, 1 - distance / radius) ** 2 * light.intensity * (underwater ? 6.2 : 2.6);
+        const index = indexAt(cell.x, cell.y, underwater ? decks : light.z, sx, sy);
         data[index] += color.r * power; data[index + 1] += color.g * power; data[index + 2] += color.b * power;
       }
     }
@@ -168,12 +191,54 @@ totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
     this.texture.needsUpdate = true;
     this.uniforms.shipLightAtlas.value = this.texture;
-    this.uniforms.shipLightSize.value.set(width, height, decks, (height + 1) * decks);
+    this.uniforms.shipLightSize.value.set(width, height, decks, (height + 1) * (decks + 1));
+    this.uniforms.shipLightBounds.value.set(minX, minY);
     for (let z = 0; z < Math.min(32, decks); z++) this.uniforms.shipLightOffsets.value[z] = deckOffsetX(z, deck.getVesselClass());
     this.fixtures.userData.automaticInteriorRooms = [...enclosed];
   }
 
+  positionFixture(group: THREE.Group, deck: DeckManager, light: ShipLight): void {
+    const mount = light.mount === 'underwater' ? deck.getHullLightMount(light.x, light.y) : null;
+    group.position.set(mount ? mount.x + mount.normalX * 0.025 : light.x + deckOffsetX(light.z, deck.getVesselClass()),
+      mount ? UNDERWATER_LIGHT_PROFILE.y : deckElevation(light.z), mount ? mount.y + mount.normalY * 0.025 : light.y);
+    if (mount) group.rotation.y = Math.atan2(mount.normalX, mount.normalY);
+  }
+
+  pickLight(ray: THREE.Ray, z: number): ShipLight | undefined {
+    this.fixtures.updateWorldMatrix(true, true);
+    const targets: THREE.Mesh[] = [];
+    this.fixtures.traverse(object => { if (object instanceof THREE.Mesh) targets.push(object); });
+    const caster = new THREE.Raycaster(); caster.ray.copy(ray);
+    for (const hit of caster.intersectObjects(targets, false)) {
+      for (let owner: THREE.Object3D | null = hit.object; owner && owner !== this.fixtures; owner = owner.parent) {
+        const light = owner.userData.light as ShipLight | undefined;
+        if (light?.z === z) return { ...light };
+      }
+    }
+    return undefined;
+  }
+
   buildFixture(group: THREE.Group, light: ShipLight, preview = false): void {
+    if (light.mount === 'underwater') {
+      const mount = new THREE.Group(), fixture = new THREE.Group();
+      group.add(mount); mount.add(fixture);
+      mount.rotation.z = -light.rotation * Math.PI / 2;
+      mount.scale.setScalar(0.7);
+      this.buildFixture(fixture, { ...light, mount: 'deck', rotation: 0 }, preview);
+      fixture.traverse(object => {
+        if (object instanceof THREE.Sprite && !preview) this.underwaterHalos.set(object.material, object.material.opacity);
+        if (!(object instanceof THREE.Mesh) || !(object.material instanceof THREE.MeshStandardMaterial)
+          || object.material.userData.lightIntensity === undefined) return;
+        object.material.userData.underwater = true;
+        object.material.emissiveIntensity *= 2.4;
+      });
+      if (light.style === 'wall_light') fixture.position.set(0, -0.46, 0.425);
+      else {
+        fixture.rotation.x = Math.PI / 2;
+        if (light.style === 'neon_strip') fixture.position.y = -0.46;
+      }
+      return;
+    }
     group.rotation.y = -light.rotation * Math.PI / 2;
     const body = 0xe4e8eb;
     let diffuser: THREE.Mesh;
@@ -217,9 +282,17 @@ totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
   }
 
   update(timeOfDay: number): void {
-    const night = sampleDayNight(timeOfDay).night;
+    this.timeOfDay = timeOfDay;
+    const { night, daylight } = sampleDayNight(timeOfDay);
+    const underwaterNight = 1 - daylight;
     this.uniforms.shipLightNight.value = 0.28 + night * 0.72;
-    for (const emitter of this.emitters) emitter.emissiveIntensity = emitter.userData.lightIntensity * (1.4 + night * 1.6);
+    this.uniforms.shipUnderwaterLightNight.value = underwaterNight;
+    for (const emitter of this.emitters) {
+      emitter.emissiveIntensity = emitter.userData.lightIntensity * (1.4 + night * 1.6)
+        * (emitter.userData.underwater ? 2.4 * underwaterNight : 1);
+      if (emitter.userData.underwater) emitter.color.setHex(0x64757d).lerp(emitter.emissive, underwaterNight);
+    }
+    for (const [halo, opacity] of this.underwaterHalos) halo.opacity = opacity * underwaterNight;
     this.uniforms.shipLightOrigin.value.copy(this.root.position);
   }
 

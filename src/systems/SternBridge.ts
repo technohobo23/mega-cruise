@@ -116,12 +116,6 @@ export function buildSternBridge(parent: THREE.Group, assets: ThreeAssets, heigh
     box(roof, 0.536, 0.65, z, 0.008, 0.033, 0.08, lamp);
     box(roof, 0.38, 0.765, side * depth * 0.16, 0.14, 0.045, 0.31, roofFinish);
     for (let i = 0; i < 5; i++) box(roof, 0.38, 0.79, side * depth * 0.16 - 0.1 + i * 0.05, 0.11, 0.006, 0.012, navy);
-    const navigationLight = assets.surface(`stern-bridge/navigation-${side}`, () => new THREE.MeshStandardMaterial({
-      color: side < 0 ? 0xb6372b : 0x348b5a, emissive: side < 0 ? 0xb6372b : 0x348b5a,
-      emissiveIntensity: 0.45, metalness: 0.15, roughness: 0.35,
-    }));
-    box(roof, 0.31, 0.595, side * (depth / 2 + 0.028), 0.12, 0.075, 0.055, navy);
-    box(roof, 0.313, 0.6, side * (depth / 2 + 0.059), 0.077, 0.039, 0.012, navigationLight);
     // Narrow side balconies follow the original platform, clear of the build grid.
     for (const x of [-0.55, 0, 0.55]) rod(bridge, new THREE.Vector3(x, 0, side * (depth / 2 + 0.12)),
       new THREE.Vector3(x, RAIL_HEIGHT, side * (depth / 2 + 0.12)), 0.017);

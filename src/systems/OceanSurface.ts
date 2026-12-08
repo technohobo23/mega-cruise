@@ -98,6 +98,10 @@ export const oceanFragmentShader = `
   uniform vec3 uSunDirection;
   uniform float uDaylight;
   uniform vec4 uBasinBounds, uSecondBasinBounds;
+  #ifndef POOL_WATER
+    uniform sampler2D uUnderwaterLightField;
+    uniform vec4 uUnderwaterLightBounds;
+  #endif
   float hash(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   float noise(vec2 p) {
     vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -193,6 +197,11 @@ export const oceanFragmentShader = `
     float backlight=pow(max(0.0,dot(view,-uSunDirection)),3.0);
     float crest=max(0.0,texture2D(uDisplacement0,vSea/lengths.x).y)*0.12;
     body+=vec3(0.004,0.045,0.04)*crest*(0.3+backlight)*illumination;
+    // Suspended water scatters submerged lamps beyond the small, refracted fixture itself.
+    vec2 lightUv=(p-uUnderwaterLightBounds.xy)/uUnderwaterLightBounds.zw;
+    float lightMask=step(0.0,lightUv.x)*step(lightUv.x,1.0)*step(0.0,lightUv.y)*step(lightUv.y,1.0);
+    vec3 lampScatter=texture2D(uUnderwaterLightField,clamp(lightUv,0.0,1.0)).rgb*lightMask;
+    body+=lampScatter*vec3(0.7,0.94,1.0)*(1.0-uDaylight)*(0.85+0.15*normal.y);
     #endif
     vec3 color=mix(body,reflection,min(0.97,fresnel));
 

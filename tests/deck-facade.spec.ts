@@ -20,6 +20,26 @@ for (const vessel of Object.values(VESSEL_CLASSES)) test(`${vessel.name}: decks 
   }
 });
 
+for (const vessel of Object.values(VESSEL_CLASSES).filter(vessel => vessel.id !== 'tiamat'))
+  test(`${vessel.name}: rear bulkheads preserve the authored rounded stern and even deck setbacks`, () => {
+    const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.maxDecks, vessel.id);
+    deck.clearAllWallsAndDoors();
+    for (let z = 0; z < deck.getDeckCount(); z++) {
+      for (let y = 1; y < deck.getHeight() - 1; y++)
+        deck.addWall(0, y, 3, z, z === 0 ? 'slanted_tinted_glass' : 'window_wall');
+    }
+    const walls = deck.exportAllWalls(), sterns: number[] = [];
+    for (let z = 0; z < deck.getDeckCount(); z++) {
+      const original = shipOutline(deck.getWidth(z), deck.getHeight(), z);
+      const fitted = conformDeckOutline(deck, vessel.id, z, original);
+      const aft = Math.min(...fitted.getPoints(32).map(p => p.x));
+      expect(aft, `Deck ${z + 1} keeps its rounded exterior apron`).toBeCloseTo(-1.85, 8);
+      sterns.push(aft + deckShellOffsetX(z, vessel.id));
+      if (z > 0) expect(sterns[z] - sterns[z - 1], `Deck ${z + 1} retains its half-square step`).toBeCloseTo(0.5, 8);
+    }
+    expect(deck.exportAllWalls()).toEqual(walls);
+  });
+
 for (const style of ['slanted_tinted_glass', 'slanted_solid'] as const) test(`${style}: the upper rim follows actual facade tops on both half-deck offsets`, () => {
   const deck = new DeckManager(10, 8, 3); deck.clearAllWallsAndDoors();
   for (const z of [0, 1]) {
