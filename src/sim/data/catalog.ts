@@ -1153,7 +1153,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 800,
     wagePerDay: 300,
     requiredTier: 2,
-    perkSummary: 'Only role that clears `broken` underway or in Drydock. Filthy rooms risk breaking — cleaning alone will not restore them.',
+    perkSummary: 'Only role that clears `broken` underway or in Drydock — and only after the room is cleaned (not filthy). Filthy rooms risk breaking; cleaning alone will not restore them.',
   },
   dealer: {
     label: 'Casino Dealer',

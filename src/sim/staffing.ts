@@ -420,12 +420,16 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }
 
-/** Passenger cabins with no housekeeping cell coverage assigned. */
+/**
+ * Passenger cabins with no housekeeping coverage (hand-stationed and/or voyage-locked auto).
+ * `extraCoveredIds` is typically voyage-dispatch locks for unassigned HK.
+ */
 export function getUncoveredCabinIds(
   rooms: readonly RoomInstance[],
-  staff: readonly StaffMember[]
+  staff: readonly StaffMember[],
+  extraCoveredIds?: Iterable<string>
 ): Set<string> {
-  const covered = new Set<string>();
+  const covered = new Set<string>(extraCoveredIds ?? []);
   for (const m of staff) {
     if (m.role !== 'housekeeping') continue;
     for (const id of getAssignedRoomIds(m)) covered.add(id);
@@ -438,12 +442,15 @@ export function getUncoveredCabinIds(
   return uncovered;
 }
 
-/** Janitor-eligible rooms with no janitor cell coverage assigned. */
+/**
+ * Janitor-eligible rooms with no janitor coverage (hand-stationed and/or voyage-locked auto).
+ */
 export function getUncoveredJanitorRoomIds(
   rooms: readonly RoomInstance[],
-  staff: readonly StaffMember[]
+  staff: readonly StaffMember[],
+  extraCoveredIds?: Iterable<string>
 ): Set<string> {
-  const covered = new Set<string>();
+  const covered = new Set<string>(extraCoveredIds ?? []);
   for (const m of staff) {
     if (m.role !== 'janitor') continue;
     for (const id of getAssignedRoomIds(m)) covered.add(id);

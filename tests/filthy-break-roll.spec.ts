@@ -92,7 +92,7 @@ test('filthy uncovered room warns then can break after one filthy day; Mechanic 
   expect(room.consecutiveFilthyDays ?? 0).toBeGreaterThanOrEqual(1);
   expect(sim.computeRoomStaffingMap()[id].multiplier).toBe(0);
 
-  // Mechanic underway clears broken even while still dirty.
+  // Mechanic underway cannot clear broken while filthy — clean first, then repair.
   const mechanic: StaffMember = {
     id: 'm1',
     name: 'Mac',
@@ -107,7 +107,21 @@ test('filthy uncovered room warns then can break after one filthy day; Mechanic 
   sim.importSaveData({
     ...mid,
     rooms: (mid.rooms as RoomInstance[]).map((r) =>
-      r.id === id ? { ...r, cleanliness: 10, broken: true } : r
+      r.id === id
+        ? { ...r, cleanliness: FILTHY_CLEANLINESS_THRESHOLD, broken: true }
+        : r
+    ),
+    staff: [mechanic],
+  });
+  expect(sim.startVoyage().ok).toBe(true);
+  advanceSail(sim, 1);
+  expect(sim.getSnapshot().rooms.find((r) => r.id === id)!.broken).toBe(true);
+
+  const still = sim.exportSaveData();
+  sim.importSaveData({
+    ...still,
+    rooms: (still.rooms as RoomInstance[]).map((r) =>
+      r.id === id ? { ...r, cleanliness: 50, broken: true } : r
     ),
     staff: [mechanic],
   });
