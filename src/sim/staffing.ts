@@ -4,6 +4,7 @@
  */
 
 import {
+  CABIN_DIRT_PENALTY,
   CABIN_IDEAL_CELLS,
   CABIN_SIZE_PENALTY,
   HOUSEKEEPING_BUDGET,
@@ -16,6 +17,7 @@ import {
   LegacyStaffRole,
   RoomCategory,
   RoomInstance,
+  RoomStaffingInfo,
   RoomTypeId,
   StaffMember,
   StaffRole,
@@ -57,18 +59,41 @@ export const ROLE_ELIGIBLE_ROOM_TYPES: Record<StaffRole, readonly RoomTypeId[]> 
   housekeeping: ['bunk', 'cabin', 'deluxe_cabin'],
   janitor: ['toilet'],
   short_order_cook: ['snack', 'buffet', 'hot_dog_stand', 'pizza_stand', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  bartender: ['bar', 'cocktail_bar', 'pool', 'cabana'],
+  bartender: ['bar', 'cocktail_bar', 'cabana', 'theater'],
   chef: ['restaurant', 'sushi_bar', ...SPECIALTY_RESTAURANT_IDS],
-  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots'],
+  waiter: ['restaurant', ...SPECIALTY_RESTAURANT_IDS, 'slots', 'blackjack', 'pool'],
   dealer: ['blackjack'],
   medic: ['medbay'],
-  entertainer: ['show_lounge', 'theater', 'waterslide', 'flowrider'],
+  entertainer: ['show_lounge', 'theater'],
   builder: [],
   mechanic: [],
 };
 
 export function isPassengerCabin(typeId: RoomTypeId): boolean {
   return PASSENGER_CABIN_IDS.includes(typeId);
+}
+
+/**
+ * Onboard spend staffing factor. Optional-crew rooms (Slot Floor, Pool Deck) use
+ * `spendStaffBonus` scaled by covering share so Fun can stay 100% unstaffed while a
+ * Waiter nudges drink spend. Blackjack / Theater use `spendCoveringStaffCount`.
+ * Fractional float coverage → proportional bump (one floater split across rooms).
+ */
+export function roomSpendStaffFactor(
+  typeId: RoomTypeId,
+  staffing:
+    | Pick<RoomStaffingInfo, 'coveringStaffCount' | 'multiplier' | 'spendCoveringStaffCount'>
+    | undefined
+): number {
+  const def = ROOM_CATALOG[typeId];
+  if (def.spendStaffBonus != null) {
+    const covering =
+      staffing?.spendCoveringStaffCount ?? staffing?.coveringStaffCount ?? 0;
+    const share = Math.min(1, Math.max(0, covering));
+    if (share <= 0) return 1;
+    return Math.min(1.45, 1 + (def.spendStaffBonus - 1) * share);
+  }
+  return Math.min(1.45, Math.max(0, staffing?.multiplier ?? 1));
 }
 
 /**
@@ -93,10 +118,53 @@ export function isCrewCabin(typeId: RoomTypeId): boolean {
   return typeId === 'staff_cabin';
 }
 
-/** Food, entertainment (fun), and utility rooms — including toilets. Not passenger/crew cabins. */
+/**
+ * Rooms that never track dirt / never auto-break (hallway carpet, changing cubicles, crew bunks).
+ */
+export function isNeverDirtyRoom(typeId: RoomTypeId): boolean {
+  return typeId === 'hallway' || typeId === 'changing_room' || isCrewCabin(typeId);
+}
+
+/**
+ * Food, entertainment (fun), and utility rooms — including toilets — plus Medbay & Brig.
+ * Not passenger/crew cabins, hallways, changing rooms, or other ops.
+ */
 export function isJanitorEligibleRoom(room: Pick<RoomInstance, 'typeId'>): boolean {
-  if (isPassengerCabin(room.typeId) || isCrewCabin(room.typeId)) return false;
+  if (isPassengerCabin(room.typeId) || isNeverDirtyRoom(room.typeId)) return false;
+  if (room.typeId === 'medbay' || room.typeId === 'brig') return true;
   return JANITOR_CATEGORIES.has(ROOM_CATALOG[room.typeId].category);
+}
+
+/**
+ * @deprecated Filth no longer auto-closes rooms. Break risk uses filthy-day rolls
+ * (`filthyBreakChance`) for any dirtyable room. Kept as always-false for old tests.
+ */
+export function roomGoesNonOpWhenFilthy(_typeId: RoomTypeId): boolean {
+  return false;
+}
+
+/**
+ * Roles that share one floating pool so one auto crew member cannot fully cover
+ * multiple rooms at once (e.g. Cocktail ops + Theater show-bar spend).
+ */
+export const SHARED_SERVICE_SPEND_ROLES: readonly StaffRole[] = ['waiter', 'bartender'];
+
+/**
+ * True when an unassigned Waiter/Bartender should share one demand pool for this room.
+ * Includes: optional-crew (slots/pool), spend-only (theater/blackjack/specialty),
+ * and required Bartender rooms (bar / cocktail / cabana) so one floater cannot
+ * staff a cocktail AND fully bump theater spend.
+ */
+export function roomWantsSharedServiceRole(
+  typeId: RoomTypeId,
+  role: StaffRole
+): boolean {
+  if (!SHARED_SERVICE_SPEND_ROLES.includes(role)) return false;
+  const def = ROOM_CATALOG[typeId];
+  if (def.spendRoles?.includes(role)) return true;
+  if (def.optionalCrew && def.operatingRoles?.includes(role)) return true;
+  if (role === 'bartender' && def.operatingRoles?.includes('bartender')) return true;
+  return false;
 }
 
 /** Housekeeping coverage cost = cabin footprint in cells. */
@@ -205,6 +273,38 @@ export function sumCabinSizeHappyDrag(
   return Math.min(CABIN_SIZE_PENALTY.shipHappyCap, sum);
 }
 
+/**
+ * Cabin onboard spend cleanliness factor (spotless → 1, filthy → spendAtFilthy).
+ * Used instead of the shared room cleanFactor for passenger cabins.
+ */
+export function cabinDirtSpendMult(cleanliness: number): number {
+  const t = clamp01(cleanliness / 100);
+  return CABIN_DIRT_PENALTY.spendAtFilthy + (1 - CABIN_DIRT_PENALTY.spendAtFilthy) * t;
+}
+
+/** Per-cabin Happy target drag from dirt (0 at clean 100 → happyDragAtFilthy at 0). */
+export function cabinDirtHappyDrag(cleanliness: number): number {
+  return CABIN_DIRT_PENALTY.happyDragAtFilthy * (1 - clamp01(cleanliness / 100));
+}
+
+/** Ship-wide Happy target drag from occupied dirty passenger cabins (capped). */
+export function sumCabinDirtHappyDrag(
+  rooms: readonly RoomInstance[],
+  passengersAboard: number
+): number {
+  if (passengersAboard <= 0) return 0;
+  let sum = 0;
+  for (const room of rooms) {
+    if (!isPassengerCabin(room.typeId) || room.broken) continue;
+    sum += cabinDirtHappyDrag(room.cleanliness);
+  }
+  return Math.min(CABIN_DIRT_PENALTY.shipHappyCap, sum);
+}
+
+function clamp01(n: number): number {
+  return Math.max(0, Math.min(1, n));
+}
+
 export function getAssignedRoomIds(member: StaffMember): string[] {
   if (member.role === 'housekeeping' || member.role === 'janitor') {
     return member.assignedRoomIds?.length ? [...member.assignedRoomIds] : [];
@@ -292,7 +392,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'short_order_cook':
         return `${label}: zone a food stand, Sushi Bar, restaurant or Buffet to assign.`;
       case 'bartender':
-        return `${label}: zone a Bar, Cocktail Bar, Pool Deck or Cabana to assign.`;
+        return `${label}: zone a Bar, Cocktail Bar, Cabana or Grand Theater show-bar to assign.`;
       case 'entertainer':
         return `${label}: zone a Show Lounge or Grand Theater to assign.`;
       case 'mechanic':
@@ -302,7 +402,7 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
       case 'chef':
         return `${label}: zone a restaurant or Sushi Bar to assign.`;
       case 'waiter':
-        return `${label}: zone a restaurant or Slot Floor to assign.`;
+        return `${label}: zone a restaurant, Slot Floor, Pool Deck or Blackjack to assign.`;
       case 'dealer':
         return `${label}: zone Blackjack to assign.`;
       case 'medic':
@@ -321,10 +421,13 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
     return `Can be assigned to ${eligibleCount} food stand, sushi, restaurant or buffet zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'bartender') {
-    return `Can be assigned to ${eligibleCount} bar, pool deck or cabana zone${eligibleCount === 1 ? '' : 's'}.`;
+    return `Can be assigned to ${eligibleCount} bar, cocktail, cabana or Grand Theater show-bar zone${eligibleCount === 1 ? '' : 's'}.`;
+  }
+  if (role === 'waiter') {
+    return `Can be assigned to ${eligibleCount} restaurant, Slot Floor, Pool Deck or Blackjack zone${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'entertainer') {
-    return `Can cover ${eligibleCount} show room${eligibleCount === 1 ? '' : 's'}, waterslide parks or FlowRider surf simulators. Park crew take tower/runout posts; FlowRider crew instruct from the dry side.`;
+    return `Can cover ${eligibleCount} show lounge${eligibleCount === 1 ? '' : 's'} or Grand Theater${eligibleCount === 1 ? '' : 's'}.`;
   }
   if (role === 'mechanic') {
     return `Can maintain ${eligibleCount} service room${eligibleCount === 1 ? '' : 's'} and auto-prioritizes breakdowns.`;
@@ -332,12 +435,16 @@ export function eligibleAssignmentHint(role: StaffRole, eligibleCount: number): 
   return `Can be assigned to ${eligibleCount} eligible room${eligibleCount === 1 ? '' : 's'}.`;
 }
 
-/** Passenger cabins with no housekeeping cell coverage assigned. */
+/**
+ * Passenger cabins with no housekeeping coverage (hand-stationed and/or voyage-locked auto).
+ * `extraCoveredIds` is typically voyage-dispatch locks for unassigned HK.
+ */
 export function getUncoveredCabinIds(
   rooms: readonly RoomInstance[],
-  staff: readonly StaffMember[]
+  staff: readonly StaffMember[],
+  extraCoveredIds?: Iterable<string>
 ): Set<string> {
-  const covered = new Set<string>();
+  const covered = new Set<string>(extraCoveredIds ?? []);
   for (const m of staff) {
     if (m.role !== 'housekeeping') continue;
     for (const id of getAssignedRoomIds(m)) covered.add(id);
@@ -350,12 +457,15 @@ export function getUncoveredCabinIds(
   return uncovered;
 }
 
-/** Janitor-eligible rooms with no janitor cell coverage assigned. */
+/**
+ * Janitor-eligible rooms with no janitor coverage (hand-stationed and/or voyage-locked auto).
+ */
 export function getUncoveredJanitorRoomIds(
   rooms: readonly RoomInstance[],
-  staff: readonly StaffMember[]
+  staff: readonly StaffMember[],
+  extraCoveredIds?: Iterable<string>
 ): Set<string> {
-  const covered = new Set<string>();
+  const covered = new Set<string>(extraCoveredIds ?? []);
   for (const m of staff) {
     if (m.role !== 'janitor') continue;
     for (const id of getAssignedRoomIds(m)) covered.add(id);

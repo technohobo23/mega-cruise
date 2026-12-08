@@ -5,8 +5,15 @@ import { deckWidth, gangwayX, isPartialDeckCell, savedDeckShift, STERN_BALCONY_R
 import {
   CABIN_SIZE_PENALTY,
   CRUISE_LENGTHS,
+  DIRT_FULL_SWING,
+  BROKEN_ROOM_POPUP_CURVE_SAMPLES,
+  FILTHY_CLEANLINESS_THRESHOLD,
+  RANDOM_ROOM_BREAKDOWN_EVENT_ID,
+  brokenRoomPopupShare,
+  filthyBreakChance,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
+  mechanicDensity,
   PROGRESSION_TIERS,
   ROOM_CATALOG,
   SHIP_CLASSES,
@@ -21,11 +28,16 @@ import { EVENT_CATALOG } from '@/sim/data/events';
 import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
 import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
+import {
+  accumulateRoomMeterServe,
+  emptyMeterServeTotals,
+} from '@/sim/meterServe';
 import { computeOpsSatisfaction } from '@/sim/opsSatisfaction';
 import { isVesselDeckCell, isVesselStructureCell } from '@/sim/VesselDecks';
 import { deckCorner } from '@/sim/DeckCorners';
-import { DEPARTURE_HOUR, DOCK_DAY_SECONDS, voyageHour, wrapHour } from '@/sim/DayNightCycle';
+import { DEPARTURE_HOUR, voyageHour, wrapHour } from '@/sim/DayNightCycle';
 import {
+  cabinDirtSpendMult,
   getAssignedRoomIds,
   getCabinSizeFit,
   getEligibleRoomsForRole,
@@ -35,11 +47,16 @@ import {
   housekeepingCellCostForRoom,
   isCrewCabin,
   isJanitorEligibleRoom,
+  isNeverDirtyRoom,
   isPassengerCabin,
+  roomWantsSharedServiceRole,
+  SHARED_SERVICE_SPEND_ROLES,
   isStaffAssignedToRoom,
   janitorBudgetRemaining,
   janitorCellCostForRoom,
   normalizeStaffMember,
+  roomSpendStaffFactor,
+  sumCabinDirtHappyDrag,
   sumCabinSizeHappyDrag,
 } from '@/sim/staffing';
 import {
@@ -193,7 +210,11 @@ export class GameSim {
    * Best-fit auto stations locked at voyage start for unassigned crew.
    * Prevents per-tick retarget thrash (1–2 frame "cleaning" teleports).
    */
-  private voyageDispatchLock = new Map<string, string>();
+  /**
+   * Voyage-locked auto stations (cast-off). Values are one or more room ids —
+   * HK/janitor may pack multiple rooms up to cell budget. Counts as real coverage.
+   */
+  private voyageDispatchLock = new Map<string, string[]>();
 
   private selectedRoute: string[] = ['bait_bay'];
   private currentLegIndex = 0;
@@ -240,7 +261,6 @@ export class GameSim {
   private voyageBoredomSum = 0;
   private voyageHealthSum = 0;
   private voyageClogsCount = 0;
-  private drydockTickAccumSec = 0;
 
   private listeners = new Set<Listener>();
   private buildHistory: { before: BuildState; after: BuildState }[] = [];
@@ -502,6 +522,7 @@ export class GameSim {
     this.activeEvent = null;
     this.lastSummary = null;
     this.syncTierUnlocks(false);
+    this.applyDrydockInstantWork();
     this.pushLog(`Loaded saved ${VESSEL_CLASSES[this.vesselClassId].name} (Voyage #${this.voyageNumber}, $${Math.round(this.funds).toLocaleString()}).`, 'info');
     this.emit();
     return true;
@@ -641,26 +662,66 @@ export class GameSim {
    * Computes real staffing coverage per room based on required specialist roles,
    * room footprint (cellsPerStaff), manual stationing (+30% Hands-On), and combo roles (Chef+Waiter).
    */
+  /** Voyage-locked auto stations count as real coverage (same rooms as hand-stationed). */
+  private isVoyageLockedToRoom(member: StaffMember, roomId: string): boolean {
+    if (getAssignedRoomIds(member).length > 0) return false;
+    return (this.voyageDispatchLock.get(member.id) ?? []).includes(roomId);
+  }
+
+  private voyageLockedRoomIdsForRole(role: StaffRole): string[] {
+    const ids: string[] = [];
+    for (const member of this.staff) {
+      if (member.role !== role) continue;
+      if (getAssignedRoomIds(member).length > 0) continue;
+      for (const id of this.voyageDispatchLock.get(member.id) ?? []) ids.push(id);
+    }
+    return ids;
+  }
+
+  private claimedVoyageRoomIds(): Set<string> {
+    const used = new Set<string>();
+    for (const ids of this.voyageDispatchLock.values()) {
+      for (const id of ids) used.add(id);
+    }
+    return used;
+  }
+
   computeRoomStaffingMap(): Record<string, RoomStaffingInfo> {
     const result: Record<string, RoomStaffingInfo> = {};
 
-    // Count unassigned (roaming / Smart Manager) staff by role
+    // Count truly floating staff (no hand station AND no voyage lock).
     const unassignedByRole = new Map<StaffRole, number>();
     const totalByRole = new Map<StaffRole, number>();
     for (const st of this.staff) {
       totalByRole.set(st.role, (totalByRole.get(st.role) ?? 0) + 1);
-      if (getAssignedRoomIds(st).length === 0) {
+      const handAssigned = getAssignedRoomIds(st).length > 0;
+      const voyageLocked = (this.voyageDispatchLock.get(st.id) ?? []).length > 0;
+      if (!handAssigned && !voyageLocked) {
         unassignedByRole.set(st.role, (unassignedByRole.get(st.role) ?? 0) + 1);
       }
     }
 
-    // Track total demanded cells per role across rooms without manual coverage so floating staff split cleanly
+    // Track demanded cells per role. Waiter/Bartender rooms that want the shared
+    // service pool (slots/pool, spend-only, bar/cocktail/cabana) are excluded here
+    // so one floater cannot fully cover cocktail ops AND theater show-bar spend.
     const floatingDemandCells = new Map<StaffRole, number>();
     for (const r of this.rooms) {
       const def = ROOM_CATALOG[r.typeId];
       if (!def.operatingRoles || def.operatingRoles.length === 0) continue;
       for (const role of def.operatingRoles) {
+        if (roomWantsSharedServiceRole(r.typeId, role)) continue;
         floatingDemandCells.set(role, (floatingDemandCells.get(role) ?? 0) + r.cells.length);
+      }
+    }
+
+    const sharedServiceDemandCells = new Map<StaffRole, number>();
+    for (const r of this.rooms) {
+      for (const role of SHARED_SERVICE_SPEND_ROLES) {
+        if (!roomWantsSharedServiceRole(r.typeId, role)) continue;
+        sharedServiceDemandCells.set(
+          role,
+          (sharedServiceDemandCells.get(role) ?? 0) + r.cells.length
+        );
       }
     }
 
@@ -678,14 +739,25 @@ export class GameSim {
         const manualHere = this.staff.some((s) => isStaffAssignedToRoom(s, r.id));
         const hkCovered =
           isPassengerCabin(r.typeId) &&
-          this.staff.some((s) => s.role === 'housekeeping' && isStaffAssignedToRoom(s, r.id));
+          this.staff.some(
+            (s) =>
+              s.role === 'housekeeping' &&
+              (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+          );
         const janitorCovered =
           isJanitorEligibleRoom(r) &&
-          this.staff.some((s) => s.role === 'janitor' && isStaffAssignedToRoom(s, r.id));
+          this.staff.some(
+            (s) =>
+              s.role === 'janitor' &&
+              (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+          );
         const sizeFit = getCabinSizeFit(r);
         let label = manualHere || hkCovered || janitorCovered ? '★ Boosted' : 'Self-Serve';
         if (isPassengerCabin(r.typeId) && !hkCovered) {
           label = 'Needs Housekeeping';
+        } else if (r.typeId === 'toilet' && !janitorCovered && !r.broken) {
+          // Health stays up while open; filth risks a break roll (Mechanic repairs).
+          label = 'Self-Serve Health · Janitor prevents filthy break risk';
         } else if (isJanitorEligibleRoom(r) && !janitorCovered && !isCrewCabin(r.typeId)) {
           label = 'Needs Janitor';
         }
@@ -699,6 +771,13 @@ export class GameSim {
         }
         const boosted = manualHere || hkCovered || janitorCovered;
         const mult = r.broken ? 0 : boosted ? 1.15 : 1;
+        const dirtCovered = isNeverDirtyRoom(r.typeId)
+          ? true
+          : isPassengerCabin(r.typeId)
+            ? hkCovered
+            : isJanitorEligibleRoom(r)
+              ? janitorCovered
+              : true;
         result[r.id] = {
           roomId: r.id,
           status:
@@ -715,6 +794,7 @@ export class GameSim {
           requiredStaffCount:
             isPassengerCabin(r.typeId) || isJanitorEligibleRoom(r) ? 1 : 0,
           coveringStaffCount: hkCovered || janitorCovered || manualHere ? 1 : 0,
+          dirtCovered,
           primaryRole: isPassengerCabin(r.typeId)
             ? 'housekeeping'
             : isJanitorEligibleRoom(r)
@@ -726,43 +806,107 @@ export class GameSim {
       }
 
       const cellsPer = def.cellsPerStaff ?? 4;
-      const requiredStaffCount = Math.max(1, Math.ceil(r.cells.length / cellsPer));
+      // Optional-crew rooms (Slot Floor): machines keep full throughput; crew is spend/UX only.
+      const requiredStaffCount = def.optionalCrew
+        ? 0
+        : Math.max(1, Math.ceil(r.cells.length / cellsPer));
 
-      // 1. Manually stationed staff directly in this room (1.0 coverage each + Hands-On boost!)
-      const manualMatching = this.staff.filter(
+      // 1. Hand-stationed staff (Hands-On tip / +30% where applied)
+      const handMatching = this.staff.filter(
         (s) => isStaffAssignedToRoom(s, r.id) && roles.includes(s.role)
       ).length;
+      // Voyage-locked auto stations count as real coverage (no Hands-On inflate).
+      const voyageMatching = this.staff.filter(
+        (s) => this.isVoyageLockedToRoom(s, r.id) && roles.includes(s.role)
+      ).length;
+      const stationedMatching = handMatching + voyageMatching;
 
-      // 2. Share of unassigned (auto-dispatched / roaming) staff matching this room's roles
+      // 2. Share of truly floating (no hand station, no voyage lock) staff
       let floatingCoverage = 0;
       for (const role of roles) {
         const freeCount = unassignedByRole.get(role) ?? 0;
-        const demand = floatingDemandCells.get(role) ?? 0;
+        const demand = roomWantsSharedServiceRole(r.typeId, role)
+          ? sharedServiceDemandCells.get(role) ?? 0
+          : floatingDemandCells.get(role) ?? 0;
         if (freeCount > 0 && demand > 0) {
           floatingCoverage += freeCount * (r.cells.length / demand) * autoEfficiency;
         }
       }
 
-      const coveringStaffCount = manualMatching + floatingCoverage;
+      const coveringStaffCount = stationedMatching + floatingCoverage;
       const primaryRole = roles[0];
       const roleLabel = STAFF_ROLE_INFO[primaryRole].label;
+
+      // Spend-only roles (e.g. Waiter on Blackjack) do not gate Fun covering.
+      // Unassigned Waiter/Bartender share one pool with bar/cocktail/cabana + optional rooms.
+      const spendRoles = def.spendRoles ?? [];
+      let spendCoveringStaffCount = 0;
+      if (spendRoles.length > 0) {
+        const spendManual = this.staff.filter(
+          (s) =>
+            spendRoles.includes(s.role) &&
+            (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+        ).length;
+        let spendFloating = 0;
+        for (const role of spendRoles) {
+          const freeCount = unassignedByRole.get(role) ?? 0;
+          const spendDemandCells = roomWantsSharedServiceRole(r.typeId, role)
+            ? sharedServiceDemandCells.get(role) ?? 0
+            : (() => {
+                let cells = 0;
+                for (const other of this.rooms) {
+                  if (ROOM_CATALOG[other.typeId].spendRoles?.includes(role)) {
+                    cells += other.cells.length;
+                  }
+                }
+                return cells;
+              })();
+          if (freeCount > 0 && spendDemandCells > 0) {
+            spendFloating += freeCount * (r.cells.length / spendDemandCells) * autoEfficiency;
+          }
+        }
+        spendCoveringStaffCount = spendManual + spendFloating;
+      }
+
+      const dirtCovered = isNeverDirtyRoom(r.typeId)
+        ? true
+        : isJanitorEligibleRoom(r)
+          ? this.staff.some(
+              (s) =>
+                s.role === 'janitor' &&
+                (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+            )
+          : isPassengerCabin(r.typeId)
+            ? this.staff.some(
+                (s) =>
+                  s.role === 'housekeeping' &&
+                  (isStaffAssignedToRoom(s, r.id) || this.isVoyageLockedToRoom(s, r.id))
+              )
+            : true;
 
       let multiplier = 0;
       if (r.broken) {
         multiplier = 0;
+      } else if (def.optionalCrew) {
+        // No understaff Fun penalty — serve stays at unstaffedMult (1.0 for slots)
+        // whether or not a Waiter is pouring drinks.
+        multiplier = unstaffedMult;
       } else if (coveringStaffCount <= 0.01) {
         multiplier = unstaffedMult;
+      } else if (def.strictCoverageThroughput) {
+        // Pure covering/required (e.g. Show Lounge) — no soft floor, no hands-on inflate.
+        multiplier = Math.min(1, coveringStaffCount / requiredStaffCount);
       } else {
         const ratio = Math.min(1, coveringStaffCount / requiredStaffCount);
         multiplier = unstaffedMult + (1 - unstaffedMult) * ratio;
-        if (manualMatching > 0) multiplier += 0.3;
+        if (handMatching > 0) multiplier += 0.3;
         if (def.comboRole && (totalByRole.get(def.comboRole) ?? 0) > 0) {
           multiplier += 0.15;
         }
       }
 
       multiplier = Math.round(multiplier * 100) / 100;
-      const status: RoomStaffingInfo['status'] =
+      let status: RoomStaffingInfo['status'] =
         multiplier <= 0
           ? 'closed'
           : multiplier < 0.96
@@ -772,7 +916,7 @@ export class GameSim {
               : 'staffed';
 
       const pct = Math.round(multiplier * 100);
-      const label =
+      let label =
         status === 'closed'
           ? `CLOSED · Needs ${roleLabel}`
           : status === 'understaffed'
@@ -783,6 +927,28 @@ export class GameSim {
               ? `★ Boosted (${pct}%)`
               : `Crewed (${pct}%)`;
 
+      if (def.optionalCrew && !r.broken) {
+        if (coveringStaffCount <= 0.01) {
+          status = 'staffed';
+          label = `Self-Serve (${pct}% Fun) · ${roleLabel} optional for drink spend`;
+        } else if (handMatching > 0) {
+          status = 'boosted';
+          label = `★ ${roleLabel} stationed · drink spend up`;
+        } else {
+          status = 'boosted';
+          label = `${roleLabel} on floor · drink spend up`;
+        }
+      } else if (spendRoles.length > 0 && !r.broken && multiplier > 0) {
+        const spendLabel = STAFF_ROLE_INFO[spendRoles[0]].label;
+        const spendKind =
+          def.category === 'food' && spendRoles[0] === 'waiter' ? 'service spend' : 'drink spend';
+        if (spendCoveringStaffCount > 0.01) {
+          label = `${label} · ${spendLabel} ${spendKind} up`;
+        } else {
+          label = `${label} · ${spendLabel} optional for ${spendKind}`;
+        }
+      }
+
       result[r.id] = {
         roomId: r.id,
         status,
@@ -791,6 +957,10 @@ export class GameSim {
         effectiveCapacity: Math.round(rawCap * multiplier),
         requiredStaffCount,
         coveringStaffCount: Math.round(coveringStaffCount * 10) / 10,
+        ...(spendRoles.length > 0
+          ? { spendCoveringStaffCount: Math.round(spendCoveringStaffCount * 10) / 10 }
+          : {}),
+        dirtCovered,
         primaryRole,
         label,
       };
@@ -1014,8 +1184,16 @@ export class GameSim {
     const closedNotes: string[] = [];
     const understaffedNotes: string[] = [];
     const softFitNotes: string[] = [];
-    const uncovered = getUncoveredCabinIds(this.rooms, this.staff);
-    const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
+    const uncovered = getUncoveredCabinIds(
+      this.rooms,
+      this.staff,
+      this.voyageLockedRoomIdsForRole('housekeeping')
+    );
+    const uncoveredJanitor = getUncoveredJanitorRoomIds(
+      this.rooms,
+      this.staff,
+      this.voyageLockedRoomIdsForRole('janitor')
+    );
 
     // Global per-category demand pool: a room split cannot create extra guests.
     const categoryCapacity: Record<string, number> = {};
@@ -1040,7 +1218,7 @@ export class GameSim {
         }
         if (uncovered.has(room.id)) {
           understaffedNotes.push(
-            `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty!`
+            `Room ${room.code} (${def.shortLabel}) under-covered — assign Housekeeping or cabins get dirty (spend & Happy drop)!`
           );
         }
         if (uncoveredJanitor.has(room.id)) {
@@ -1052,7 +1230,7 @@ export class GameSim {
           closedNotes.push(`Room ${room.code} (${def.shortLabel}) CLOSED — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'janitor'].label}!`);
           continue;
         }
-        if (stInfo?.status === 'understaffed' && def.spendPerRoom > 0) {
+        if (stInfo?.status === 'understaffed' && def.spendPerRoom > 0 && !def.optionalCrew) {
           understaffedNotes.push(`Room ${room.code} (${def.shortLabel}) at ${Math.round(staffMult * 100)}% — hire ${STAFF_ROLE_INFO[stInfo.primaryRole ?? 'short_order_cook'].label} for full $!`);
         }
         if (def.spendPerRoom <= 0) continue;
@@ -1070,13 +1248,19 @@ export class GameSim {
             : estPassengers > 0
               ? 1
               : 0;
+        // Uncovered cabins hit filthy in ~1 voyage-day — forecast full dirty spend, not mid-dirty.
+        const cleanEst = isPassengerCabin(room.typeId)
+          ? uncovered.has(room.id)
+            ? cabinDirtSpendMult(0)
+            : cabinDirtSpendMult(90)
+          : 0.9;
         estOnboardSpend +=
           (def.spendPerRoom *
             served *
             avgSpendMult *
-            0.9 *
+            cleanEst *
             sizeSpendMult *
-            Math.min(1.45, Math.max(0, staffMult)) *
+            roomSpendStaffFactor(room.typeId, stInfo) *
             totalSec) /
           26;
       }
@@ -1674,6 +1858,7 @@ export class GameSim {
       currentLegIndex: this.currentLegIndex,
       legProgress,
       timeOfDay: this.timeOfDay,
+      timeFrozen: this.phase === 'drydock' || this.phase === 'docked',
       cruiseDay: this.cruiseDay,
       selectedCruiseLength: this.selectedCruiseLength,
       unlockedCruiseLengths: [...this.unlockedCruiseLengths],
@@ -1684,11 +1869,19 @@ export class GameSim {
       canHotSwapFlags: this.unlockedTech.has('flag_locker'),
       maritimeHeat: Math.round(this.maritimeHeat),
       speed: this.speed,
-      drydockLaborCostPerMinute: Math.round(
-        this.staff
-          .filter((member) => ['janitor', 'housekeeping', 'mechanic'].includes(member.role))
-          .reduce((sum, member) => sum + member.wagePerDay / 2, 0)
-      ),
+      brokenRoomPopup: (() => {
+        const mechanics = this.staff.filter((s) => s.role === 'mechanic').length;
+        const decks = Math.max(1, this.deckCount);
+        const density = mechanicDensity(mechanics, decks);
+        return {
+          measure: 'mechanics_per_deck' as const,
+          mechanics,
+          decks,
+          density,
+          share: brokenRoomPopupShare(density),
+          curve: BROKEN_ROOM_POPUP_CURVE_SAMPLES,
+        };
+      })(),
       builderDiscountPct: this.getBuilderDiscountPct(),
       rooms: this.rooms.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c })) })),
       staff: this.staff.map((s) => ({ ...s })),
@@ -2555,6 +2748,7 @@ export class GameSim {
     this.staff.push(member);
     if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
     this.pushLog(`Hired ${info.label} ${name} ($${info.wagePerDay}/day).`, 'good');
+    this.applyDrydockInstantWork();
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
@@ -2577,6 +2771,7 @@ export class GameSim {
     } else {
       this.pushLog(`Released ${removed.name} from crew roster.`, 'info');
     }
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
@@ -2601,6 +2796,7 @@ export class GameSim {
         this.toggleHousekeepingRoom(staffId, roomId);
         return;
       }
+      this.applyDrydockInstantWork();
       this.deckCallbacks.onRoomsChanged?.();
       this.emit();
       return;
@@ -2619,6 +2815,7 @@ export class GameSim {
         this.toggleJanitorRoom(staffId, roomId);
         return;
       }
+      this.applyDrydockInstantWork();
       this.deckCallbacks.onRoomsChanged?.();
       this.emit();
       return;
@@ -2656,6 +2853,7 @@ export class GameSim {
         'info'
       );
     }
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
   }
@@ -2707,6 +2905,7 @@ export class GameSim {
         : `${member.name} covers ${ids.length} cabin(s) · ${used}/${HOUSEKEEPING_BUDGET} cells.`,
       'info'
     );
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
@@ -2749,6 +2948,9 @@ export class GameSim {
     member.assignedRoomIds = ids;
     member.assignedRoomId = ids[0] ?? null;
     member.activeRoomId = ids[0] ?? null;
+    if (ids.length > 0) this.voyageDispatchLock.delete(member.id);
+    else if (this.phase === 'sailing') this.lockStaffVoyageDispatch(member);
+    else this.voyageDispatchLock.delete(member.id);
     const used = ids.reduce((s, id) => {
       const r = this.rooms.find((x) => x.id === id);
       return s + (r ? janitorCellCostForRoom(r) : 0);
@@ -2759,6 +2961,7 @@ export class GameSim {
         : `${member.name} covers ${ids.length} room(s) · ${used}/${JANITOR_CELL_BUDGET} cells.`,
       'info'
     );
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onRoomsChanged?.();
     this.emit();
     return { ok: true };
@@ -2944,16 +3147,11 @@ export class GameSim {
   }
 
   tick(rawDtSec: number): void {
+    // Drydock / docked are timeless — no clock advance, no tick-driven work.
+    if (this.phase === 'drydock' || this.phase === 'docked') return;
     if (this.speed === 0 || this.activeEvent) return;
 
     const dt = Math.min(rawDtSec, 0.25) * this.speed;
-    if (this.phase === 'drydock' || this.phase === 'docked') {
-      this.timeOfDay = wrapHour(this.timeOfDay + dt * 24 / DOCK_DAY_SECONDS);
-    }
-    if (this.phase === 'drydock') {
-      this.simulateDrydockWork(dt);
-      return;
-    }
     if (this.phase !== 'sailing') return;
     const currentPort = getPortById(this.selectedRoute[this.currentLegIndex] ?? '');
     if (!currentPort) {
@@ -2998,18 +3196,12 @@ export class GameSim {
       this.legEventCheckpoints.shift();
       const evt = this.pickNextEvent(currentPort.id);
       if (evt) {
-        this.activeEvent = {
-          def: evt,
-          triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
-          portName: this.isPerpetualVoyage
+        this.beginActiveEvent(
+          evt,
+          this.isPerpetualVoyage
             ? `${currentPort.name} · Perpetual Day ${this.cruiseDay}`
-            : currentPort.name,
-        };
-        this.firedEventIdsThisVoyage.add(evt.id);
-        if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
-        this.voyageEventsFaced.push(evt.title);
-        this.pushLog(`EVENT: ${evt.title}`, evt.severity === 'catastrophe' ? 'chaos' : 'warn');
-        this.emit();
+            : currentPort.name
+        );
         return;
       }
     }
@@ -3055,106 +3247,155 @@ export class GameSim {
   }
 
   /**
-   * Drydock is a real paid work shift, not frozen menu time. Cleaners keep the
-   * ship ready between voyages; pausing the clock stops both work and wages.
+   * Drydock is timeless: instant clean/repair runs on enter + staff changes,
+   * never on tick. Free — no wage drain / no one-time fee.
+   * Any HK (auto or hand) instantly cleans every passenger cabin;
+   * any Janitor cleans every janitor-eligible room (ignore voyage locks).
+   * Then any Mechanic instantly repairs every clean (non-filthy) broken room.
+   * No cleaner → no clean; no Mechanic → no repair.
+   * Does not emit — callers emit after.
    */
-  private simulateDrydockWork(dt: number): void {
-    const cleaners = this.staff.filter(
-      (member) => member.role === 'janitor' || member.role === 'housekeeping' || member.role === 'mechanic'
-    );
-    if (cleaners.length === 0 || this.funds <= 0) return;
+  private applyDrydockInstantWork(): boolean {
+    if (this.phase !== 'drydock') return false;
+    const housekeepers = this.staff.filter((member) => member.role === 'housekeeping');
+    const janitors = this.staff.filter((member) => member.role === 'janitor');
+    const mechanics = this.staff.filter((member) => member.role === 'mechanic');
+    if (housekeepers.length === 0 && janitors.length === 0 && mechanics.length === 0) {
+      return false;
+    }
 
     let changed = false;
-    for (const member of cleaners) {
-      const assignedIds = getAssignedRoomIds(member);
-      const assigned = assignedIds
-        .map((id) => this.rooms.find((room) => room.id === id))
-        .filter((room): room is RoomInstance => Boolean(room));
-      const pool =
-        member.role === 'housekeeping'
-          ? this.rooms.filter((room) => ROOM_CATALOG[room.typeId].category === 'cabin')
-          : member.role === 'janitor'
-            ? this.rooms.filter((room) => isJanitorEligibleRoom(room))
-            : member.role === 'mechanic'
-              ? this.rooms.filter((room) => {
-                  const category = ROOM_CATALOG[room.typeId].category;
-                  return (
-                    category !== 'cabin' &&
-                    category !== 'hallway' &&
-                    room.typeId !== 'staff_cabin'
-                  );
-                })
-              : this.rooms.filter((room) => room.typeId !== 'hallway' && !isCrewCabin(room.typeId));
-      // Prefer sticky multi-room coverage when manually assigned; otherwise roam the role pool.
-      const candidatePool =
-        (member.role === 'housekeeping' || member.role === 'janitor') && assigned.length > 0
-          ? assigned
-          : [...assigned, ...pool].filter(
-              (room, index, all) => all.findIndex((item) => item.id === room.id) === index
-            );
-      const needsWork = candidatePool.filter((room) => room.broken || room.cleanliness < 100);
-      const target =
-        member.role === 'housekeeping' || member.role === 'janitor'
-          ? this.pickStickyDirtTarget(needsWork, member.activeRoomId)
-          : needsWork.sort(
-              (a, b) => Number(b.broken) - Number(a.broken) || a.cleanliness - b.cleanliness
-            )[0];
-      if (!target) {
-        member.activeRoomId = null;
-        continue;
-      }
 
-      member.activeRoomId = target.id;
-      const before = target.cleanliness;
-      const workRate = member.role === 'mechanic' ? 11 : member.role === 'janitor' ? 7 : 5;
-      target.cleanliness = clamp(target.cleanliness + workRate * dt, 0, 100);
-      if (target.broken && target.cleanliness >= (member.role === 'mechanic' ? 45 : 75)) {
-        target.broken = false;
-        this.pushLog(`${member.name} repaired Room ${target.code} during the Drydock shift.`, 'good');
+    // 1) Role-pool instant clean — any HK/Janitor covers the whole role pool.
+    if (housekeepers.length > 0) {
+      for (const room of this.rooms) {
+        if (!isPassengerCabin(room.typeId)) continue;
+        if (room.cleanliness < 100) {
+          room.cleanliness = 100;
+          changed = true;
+        }
       }
-      changed ||= target.cleanliness !== before;
+      const focus = this.rooms.find((r) => isPassengerCabin(r.typeId)) ?? null;
+      for (const hk of housekeepers) hk.activeRoomId = focus?.id ?? null;
+    }
+    if (janitors.length > 0) {
+      for (const room of this.rooms) {
+        if (!isJanitorEligibleRoom(room)) continue;
+        if (room.cleanliness < 100) {
+          room.cleanliness = 100;
+          changed = true;
+        }
+      }
+      const focus = this.rooms.find((r) => isJanitorEligibleRoom(r)) ?? null;
+      for (const jan of janitors) jan.activeRoomId = focus?.id ?? null;
     }
 
-    if (!changed) return;
-    const wagePerSecond = cleaners.reduce((sum, member) => sum + member.wagePerDay / 120, 0);
-    this.funds = Math.max(0, this.funds - wagePerSecond * dt);
-    this.drydockTickAccumSec += dt;
-    if (this.drydockTickAccumSec >= 0.5) {
-      this.drydockTickAccumSec = 0;
-      this.emit();
+    // 2) Mechanic(s) aboard: instant repair of every clean broken room.
+    if (mechanics.length > 0) {
+      for (const room of this.rooms) {
+        if (!room.broken) continue;
+        if (room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) continue;
+        room.broken = false;
+        room.mechanicRepairProgressSec = 0;
+        changed = true;
+        this.pushLog(
+          `Mechanic crew repaired Room ${room.code} during Drydock.`,
+          'good'
+        );
+      }
+      const focus =
+        this.rooms.find(
+          (r) => r.broken && r.cleanliness > FILTHY_CLEANLINESS_THRESHOLD
+        ) ??
+        this.rooms.find((r) => r.broken) ??
+        null;
+      for (const m of mechanics) m.activeRoomId = focus?.id ?? null;
     }
+
+    return changed;
   }
 
   private simulateRoomsAndStaff(dt: number, portSpendMult: number): void {
-    const guestScale = Math.max(0.6, this.passengers / 10);
-    const uncoveredCabins = getUncoveredCabinIds(this.rooms, this.staff);
-    const uncoveredJanitor = getUncoveredJanitorRoomIds(this.rooms, this.staff);
+    const uncoveredCabins = getUncoveredCabinIds(
+      this.rooms,
+      this.staff,
+      this.voyageLockedRoomIdsForRole('housekeeping')
+    );
+    const uncoveredJanitor = getUncoveredJanitorRoomIds(
+      this.rooms,
+      this.staff,
+      this.voyageLockedRoomIdsForRole('janitor')
+    );
 
-    // Cleanliness decay — under-covered cabins / janitor rooms get dirtier faster.
-    // Crew cabins generate no dirt.
+    // One voyage-day dirt swing (Day Tripper = 24s): covered HK/janitor rooms climb
+    // to 100; uncovered cabins / janitor-eligible service rooms fall to 0.
+    // Cooks do not substitute for janitor dirt coverage (Snack Fed stays cook-only).
+    const daySec = Math.max(1, CRUISE_LENGTHS[this.selectedCruiseLength].secondsPerDay);
+    const dirtSwingPerSec = DIRT_FULL_SWING / daySec;
+    const hasMechanicAboard = this.staff.some((s) => s.role === 'mechanic');
     for (const room of this.rooms) {
-      if (isCrewCabin(room.typeId)) {
+      if (isNeverDirtyRoom(room.typeId)) {
         room.cleanliness = 100;
         room.broken = false;
+        room.mechanicRepairProgressSec = 0;
         continue;
       }
       const def = ROOM_CATALOG[room.typeId];
-      const hasManualStaff = this.staff.some((s) => isStaffAssignedToRoom(s, room.id));
-      const uncovered =
-        uncoveredCabins.has(room.id) || uncoveredJanitor.has(room.id);
-      const decayMult = (hasManualStaff ? 0.72 : 1) * (uncovered ? 1.55 : 1);
-      const decay = def.messRate * guestScale * 0.48 * dt * decayMult;
-      room.cleanliness = clamp(room.cleanliness - decay, 0, 100);
-      if (
-        room.cleanliness <= 4 &&
-        !hasManualStaff &&
-        (room.typeId === 'toilet' || room.typeId === 'buffet')
-      ) {
-        if (!room.broken) {
-          room.broken = true;
-          this.voyageClogsCount += 1;
-          this.pushLog(`Room ${room.code} (${def.name}) clogged/overwhelmed! Needs a Janitor!`, 'warn');
+      const tracksCabinDirt = isPassengerCabin(room.typeId);
+      const tracksServiceDirt = isJanitorEligibleRoom(room);
+
+      // Dirt swing + filthy-day rolls only for cabin / janitor-eligible rooms.
+      // Sea Mechanic repair runs for ALL breakable rooms (below) — not gated here.
+      if (tracksCabinDirt || tracksServiceDirt) {
+        const uncovered = tracksCabinDirt
+          ? uncoveredCabins.has(room.id)
+          : uncoveredJanitor.has(room.id);
+        const delta = (uncovered ? -dirtSwingPerSec : dirtSwingPerSec) * dt;
+        room.cleanliness = clamp(room.cleanliness + delta, 0, 100);
+
+        // Filth never auto-closes a room. Each voyage-day spent filthy & without real
+        // Janitor/HK coverage: warn, then roll break risk (10% / +15% / cap 85%).
+        // Stationed cooks/mechanics/etc. do not count as dirt coverage.
+        if (room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD || !uncovered) {
+          room.consecutiveFilthyDays = 0;
+          room.filthyDayProgressSec = 0;
+        } else {
+          room.filthyDayProgressSec = (room.filthyDayProgressSec ?? 0) + dt;
+          while (room.filthyDayProgressSec >= daySec) {
+            room.filthyDayProgressSec -= daySec;
+            room.consecutiveFilthyDays = (room.consecutiveFilthyDays ?? 0) + 1;
+            if (room.broken) continue;
+            const chance = filthyBreakChance(room.consecutiveFilthyDays);
+            const pct = Math.round(chance * 100);
+            this.pushLog(
+              `Room ${room.code} (${def.name}): Filthy — may break (${pct}% after ${room.consecutiveFilthyDays} filthy day${room.consecutiveFilthyDays === 1 ? '' : 's'}).`,
+              'warn'
+            );
+            if (Math.random() < chance) {
+              room.broken = true;
+              room.mechanicRepairProgressSec = 0;
+              this.voyageClogsCount += 1;
+              this.pushLog(
+                `Room ${room.code} (${def.name}) broke from neglect — needs a Mechanic (cleaning alone won't fix it)!`,
+                'warn'
+              );
+            }
+          }
         }
+      }
+
+      // Sea repair: any Mechanic aboard → non-filthy broken rooms take 1 voyage-day.
+      // Runs for every breakable type (not only dirt-tracked cabin/janitor rooms).
+      // Filthy broken must be cleaned first (progress resets while filthy).
+      if (room.broken && hasMechanicAboard && room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD) {
+        room.mechanicRepairProgressSec = (room.mechanicRepairProgressSec ?? 0) + dt;
+        if (room.mechanicRepairProgressSec >= daySec) {
+          room.broken = false;
+          room.mechanicRepairProgressSec = 0;
+          this.pushLog(`Mechanic crew restored Room ${room.code} while underway!`, 'good');
+        }
+      } else if (!room.broken || room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) {
+        room.mechanicRepairProgressSec = 0;
       }
     }
 
@@ -3177,15 +3418,26 @@ export class GameSim {
       } else if (assignedIds.length > 0) {
         target = this.rooms.find((r) => r.id === assignedIds[0]);
         efficiency = 1.3;
+      } else if (member.role === 'mechanic') {
+        // Mechanics never voyage-lock — float ship-wide to the next clean+broken room.
+        this.voyageDispatchLock.delete(member.id);
+        target = this.pickSmartTarget(member.role, member.activeRoomId);
+        efficiency = this.smartManagerEnabled ? 1.0 : 0.35;
       } else {
         // Voyage-locked auto station — no per-tick retarget thrash.
-        const lockedId = this.voyageDispatchLock.get(member.id);
-        const locked = lockedId ? this.rooms.find((r) => r.id === lockedId) : undefined;
-        if (locked) {
-          target = locked;
+        const lockedIds = this.voyageDispatchLock.get(member.id) ?? [];
+        if (lockedIds.length > 0) {
+          if (member.role === 'housekeeping' || member.role === 'janitor') {
+            const covered = lockedIds
+              .map((id) => this.rooms.find((r) => r.id === id))
+              .filter((r): r is RoomInstance => Boolean(r));
+            target = this.pickStickyDirtTarget(covered, member.activeRoomId);
+          } else {
+            target = this.rooms.find((r) => r.id === lockedIds[0]);
+          }
         } else {
           target = this.pickSmartTarget(member.role, member.activeRoomId);
-          if (target) this.voyageDispatchLock.set(member.id, target.id);
+          if (target) this.voyageDispatchLock.set(member.id, [target.id]);
         }
         efficiency = this.smartManagerEnabled ? 1.0 : 0.35;
       }
@@ -3194,31 +3446,22 @@ export class GameSim {
       if (!target) continue;
 
       if (member.role === 'janitor') {
-        target.cleanliness = clamp(target.cleanliness + 9.5 * efficiency * dt, 0, 100);
-        if (target.broken && target.cleanliness >= 38) {
-          target.broken = false;
-          this.pushLog(`${member.name} fixed & unclogged Room ${target.code}!`, 'good');
-        }
+        // Sailing dirt is coverage-day swing. Janitors clean; Mechanics repair `broken`.
       } else if (member.role === 'housekeeping') {
-        target.cleanliness = clamp(target.cleanliness + 10.5 * efficiency * dt, 0, 100);
+        // Cabin dirt is HK coverage-day swing (no separate sail scrub rate).
       } else if (member.role === 'short_order_cook') {
-        const foodBoost = target.typeId === 'buffet' ? 1.55 : 1.25;
-        target.cleanliness = clamp(target.cleanliness + 11.0 * efficiency * foodBoost * dt, 0, 100);
+        // Cooks feed & earn — they do not scrub janitor dirt or clear `broken`.
         const cookRev = (target.typeId === 'buffet' ? 6 : 3.5) * efficiency * portSpendMult * dt;
         this.funds += cookRev;
         this.voyageOnboardRev += cookRev;
         this.stats.hunger = clamp(this.stats.hunger + 1.2 * efficiency * dt, 0, 100);
-        if (target.broken && target.cleanliness >= 35) {
-          target.broken = false;
-          this.pushLog(`Short Order Cook ${member.name} cleared the mess in Room ${target.code}!`, 'good');
-        }
       } else if (member.role === 'bartender') {
         const barBoost =
           target.typeId === 'cocktail_bar' || target.typeId === 'bar'
             ? 10
             : target.typeId === 'theater'
               ? 12
-              : target.typeId === 'pool' || target.typeId === 'cabana'
+              : target.typeId === 'cabana'
                 ? 8
                 : 5;
         const barRev = barBoost * efficiency * portSpendMult * dt;
@@ -3229,7 +3472,6 @@ export class GameSim {
         if (target.typeId === 'cocktail_bar' || target.typeId === 'bar') {
           this.stats.hunger = clamp(this.stats.hunger + 0.5 * efficiency * dt, 0, 100);
         }
-        target.cleanliness = clamp(target.cleanliness + 2.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'chef') {
         const culinaryBoost = target.typeId === 'restaurant' ? 15 : isSpecialtyRestaurant(target.typeId) ? 12 : 8;
         const chefRev = culinaryBoost * efficiency * portSpendMult * dt;
@@ -3242,10 +3484,8 @@ export class GameSim {
         this.funds += serviceRev;
         this.voyageOnboardRev += serviceRev;
         this.stats.happiness = clamp(this.stats.happiness + 1.1 * efficiency * dt, 0, 100);
-        target.cleanliness = clamp(target.cleanliness + 3.0 * efficiency * dt, 0, 100);
       } else if (member.role === 'medic') {
         this.stats.health = clamp(this.stats.health + 1.8 * efficiency * dt, 0, 100);
-        target.cleanliness = clamp(target.cleanliness + 3.5 * efficiency * dt, 0, 100);
       } else if (member.role === 'dealer') {
         const dealerBonus = 14 * efficiency * portSpendMult * dt;
         this.funds += dealerBonus;
@@ -3258,11 +3498,8 @@ export class GameSim {
         this.stats.boredom = clamp(this.stats.boredom + 1.8 * efficiency * dt, 0, 100);
         this.stats.happiness = clamp(this.stats.happiness + 1.15 * efficiency * dt, 0, 100);
       } else if (member.role === 'mechanic') {
-        target.cleanliness = clamp(target.cleanliness + 5.5 * efficiency * dt, 0, 100);
-        if (target.broken && target.cleanliness >= 24) {
-          target.broken = false;
-          this.pushLog(`Mechanic ${member.name} restored Room ${target.code} while underway!`, 'good');
-        }
+        // Sea repair is ship-wide (1 voyage-day per clean broken room) when any Mechanic
+        // is aboard — handled above. NPC still floats to the next clean+broken for presence.
       }
 
     }
@@ -3285,9 +3522,12 @@ export class GameSim {
     for (const room of this.rooms) {
       const def = ROOM_CATALOG[room.typeId];
       if (def.spendPerRoom <= 0 || room.broken) continue;
-      const staffMult = staffing[room.id]?.multiplier ?? 1;
+      const stInfo = staffing[room.id];
+      const staffMult = stInfo?.multiplier ?? 1;
       if (staffMult <= 0) continue; // CLOSED room (e.g. Michelin w/o Chef, Blackjack w/o Dealer) earns $0!
-      const cleanFactor = 0.45 + (room.cleanliness / 100) * 0.55;
+      const cleanFactor = isPassengerCabin(room.typeId)
+        ? cabinDirtSpendMult(room.cleanliness)
+        : 0.45 + (room.cleanliness / 100) * 0.55;
       const sizeFit = getCabinSizeFit(room);
       const sizeSpendMult = this.passengers > 0 ? (sizeFit?.spendMult ?? 1) : 1;
       const totalCatCap = categoryCapacity[def.category] ?? 0;
@@ -3309,7 +3549,7 @@ export class GameSim {
           portSpendMult *
           cleanFactor *
           sizeSpendMult *
-          Math.min(1.45, Math.max(0, staffMult)) *
+          roomSpendStaffFactor(room.typeId, stInfo) *
           dt) /
         26;
       this.funds += rev;
@@ -3381,7 +3621,12 @@ export class GameSim {
       this.voyageDispatchLock.delete(member.id);
       return;
     }
-    const used = claimed ?? new Set<string>(this.voyageDispatchLock.values());
+    // Mechanics float ship-wide — never voyage-lock, never claim a room as coverage.
+    if (member.role === 'mechanic' || member.role === 'builder') {
+      this.voyageDispatchLock.delete(member.id);
+      return;
+    }
+    const used = claimed ?? this.claimedVoyageRoomIds();
     const eligible = getEligibleRoomsForRole(member.role, this.rooms).filter(
       (room) => room.cells.length > 0
     );
@@ -3389,7 +3634,7 @@ export class GameSim {
       this.voyageDispatchLock.delete(member.id);
       return;
     }
-    // Prefer unclaimed eligible rooms; cleaners bias toward dirtier rooms.
+    // First-come spread: prefer unclaimed like-rooms before doubling up.
     const ranked = [...eligible].sort((a, b) => {
       const aClaimed = used.has(a.id) ? 1 : 0;
       const bClaimed = used.has(b.id) ? 1 : 0;
@@ -3398,19 +3643,50 @@ export class GameSim {
       if (a.cleanliness !== b.cleanliness) return a.cleanliness - b.cleanliness;
       return a.id.localeCompare(b.id);
     });
+
+    if (member.role === 'housekeeping' || member.role === 'janitor') {
+      const budget =
+        member.role === 'housekeeping' ? HOUSEKEEPING_BUDGET : JANITOR_CELL_BUDGET;
+      const cellCost =
+        member.role === 'housekeeping' ? housekeepingCellCostForRoom : janitorCellCostForRoom;
+      const picks: string[] = [];
+      let usedCells = 0;
+      const tryPack = (onlyUnclaimed: boolean) => {
+        for (const room of ranked) {
+          if (picks.includes(room.id)) continue;
+          if (onlyUnclaimed && used.has(room.id)) continue;
+          const cost = cellCost(room);
+          if (cost > budget - usedCells) continue;
+          picks.push(room.id);
+          usedCells += cost;
+          used.add(room.id);
+          if (usedCells >= budget) break;
+        }
+      };
+      tryPack(true);
+      if (usedCells < budget) tryPack(false);
+      if (picks.length === 0) {
+        this.voyageDispatchLock.delete(member.id);
+        return;
+      }
+      this.voyageDispatchLock.set(member.id, picks);
+      member.activeRoomId = picks[0];
+      return;
+    }
+
     const pick = ranked[0];
     if (!pick) {
       this.voyageDispatchLock.delete(member.id);
       return;
     }
-    this.voyageDispatchLock.set(member.id, pick.id);
+    this.voyageDispatchLock.set(member.id, [pick.id]);
     used.add(pick.id);
     member.activeRoomId = pick.id;
   }
 
   private invalidateVoyageLocksForRoom(roomId: string): void {
-    for (const [staffId, lockedRoomId] of [...this.voyageDispatchLock.entries()]) {
-      if (lockedRoomId !== roomId) continue;
+    for (const [staffId, lockedIds] of [...this.voyageDispatchLock.entries()]) {
+      if (!lockedIds.includes(roomId)) continue;
       this.voyageDispatchLock.delete(staffId);
       if (this.phase !== 'sailing') continue;
       const member = this.staff.find((s) => s.id === staffId);
@@ -3437,7 +3713,7 @@ export class GameSim {
       return (
         eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
         eligible.find((r) => r.typeId === 'theater') ??
-        eligible.find((r) => r.typeId === 'pool' || r.typeId === 'cabana') ??
+        eligible.find((r) => r.typeId === 'cabana') ??
         eligible[0]
       );
     }
@@ -3449,8 +3725,12 @@ export class GameSim {
       );
     }
     if (role === 'mechanic') {
-      const broken = eligible.find((room) => room.broken);
-      if (broken) return broken;
+      const repairable = eligible.find(
+        (room) => room.broken && room.cleanliness > FILTHY_CLEANLINESS_THRESHOLD
+      );
+      if (repairable) return repairable;
+      const filthyBroken = eligible.find((room) => room.broken);
+      if (filthyBroken) return filthyBroken;
       return this.pickStickyDirtTarget(eligible, stickyRoomId);
     }
     if (role === 'dealer') {
@@ -3460,6 +3740,7 @@ export class GameSim {
       return (
         eligible.find((r) => r.typeId === 'restaurant' || isSpecialtyRestaurant(r.typeId) || r.typeId === 'sushi_bar') ??
         eligible.find((r) => r.typeId === 'slots') ??
+        eligible.find((r) => r.typeId === 'pool') ??
         eligible[0]
       );
     }
@@ -3473,11 +3754,8 @@ export class GameSim {
     let happyBonus = 0;
     let brokenCount = 0;
     let cleanSum = 0;
-    let foodServe = 0;
-    let funServe = 0;
-    let utilServe = 0;
-    let medServe = 0;
     let habitableRoomCount = 0;
+    const serve = emptyMeterServeTotals();
 
     const staffing = this.computeRoomStaffingMap();
     for (const room of this.rooms) {
@@ -3490,20 +3768,20 @@ export class GameSim {
         continue;
       }
       const staffMult = staffing[room.id]?.multiplier ?? 1;
-      const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
-      const areaCap = room.cells.length * def.servePerCell * eff;
-      if (def.category === 'food') foodServe += areaCap * (def.id === 'restaurant' || isSpecialtyRestaurant(def.id) ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
-      if (def.category === 'fun') funServe += areaCap;
-      if (def.category === 'utility') utilServe += areaCap;
-      if (room.typeId === 'medbay') medServe += areaCap;
-      // In-range footprint earns a comfort bonus; undersize drags happiness via sumCabinSizeHappyDrag.
-      const sizeFit = getCabinSizeFit(room);
-      const comfortExtra =
-        this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;
-      happyBonus += (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
+      // Catalog hunger/boredom/health relief × throughput (cells × serve × clean × staff).
+      accumulateRoomMeterServe(serve, room, def, staffMult);
+      // Amenity happiness only while the room is operating (not closed / zero throughput).
+      if (staffMult > 0.01) {
+        const sizeFit = getCabinSizeFit(room);
+        const comfortExtra =
+          this.passengers > 0 && sizeFit?.fit === 'ideal' ? CABIN_SIZE_PENALTY.idealComfortBonus : 0;
+        happyBonus +=
+          (def.happinessBonus + comfortExtra) * (0.45 + (room.cleanliness / 100) * 0.55);
+      }
     }
 
     const sizeFitHappyDrag = sumCabinSizeHappyDrag(this.rooms, this.passengers);
+    const dirtHappyDrag = sumCabinDirtHappyDrag(this.rooms, this.passengers);
 
     const avgClean = habitableRoomCount > 0 ? cleanSum / habitableRoomCount : 100;
     const pax = Math.max(1, this.passengers);
@@ -3516,9 +3794,9 @@ export class GameSim {
     }
 
     // "Sink or float" coverage ratios: does your zoned area actually cover the guests aboard?
-    const foodRatio = foodServe / pax;
-    const funRatio = funServe / pax;
-    const utilRatio = (utilServe + medServe * 0.8) / pax;
+    const foodRatio = serve.foodServe / pax;
+    const funRatio = serve.funServe / pax;
+    const utilRatio = serve.healthServe / pax;
 
     const hungerDelta = (foodRatio >= 0.85 ? (foodRatio - 0.7) * 1.9 : (foodRatio - 0.9) * 3.1) * dt;
     const boredomDelta =
@@ -3543,7 +3821,8 @@ export class GameSim {
         brokenCount * 12 -
         noisyCabins * 5.5 -
         smellyRooms * 3.5 -
-        sizeFitHappyDrag,
+        sizeFitHappyDrag -
+        dirtHappyDrag,
       5,
       100
     );
@@ -3822,23 +4101,67 @@ export class GameSim {
     if (this.phase !== 'docked') return;
     this.phase = 'drydock';
     this.passengers = 0;
-    // Crew tidies up slightly at Drydock, though badly trashed rooms carry some grime
-    for (const r of this.rooms) {
-      r.cleanliness = clamp(r.cleanliness + 25, 35, 100);
-      r.broken = false;
-    }
+    // Keep incoming cleanliness / broken; then run timeless instant clean/repair with current staff.
+    this.applyDrydockInstantWork();
     this.deckCallbacks.onSaveRequested?.();
     this.emit();
   }
 
   // ── CHAOTIC EVENT DIRECTOR ──────────────────────────────────────────────────────────────
 
+  private listUnbrokenBreakableRooms(): RoomInstance[] {
+    return this.rooms.filter(
+      (room) => !room.broken && !isNeverDirtyRoom(room.typeId)
+    );
+  }
+
+  private beginActiveEvent(evt: EventDef, portName: string): void {
+    let def = evt;
+    if (evt.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID) {
+      const candidates = this.listUnbrokenBreakableRooms();
+      const target = candidates[Math.floor(Math.random() * candidates.length)];
+      if (!target) return;
+      target.broken = true;
+      target.mechanicRepairProgressSec = 0;
+      // Stay non-filthy so Mechanic's 1-day sea repair can start (independent of dirt swing).
+      if (target.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD) {
+        target.cleanliness = FILTHY_CLEANLINESS_THRESHOLD + 1;
+      }
+      const roomName = ROOM_CATALOG[target.typeId].name;
+      def = {
+        ...evt,
+        title: `Breakdown: ${roomName}`,
+        body: `Room ${target.code} (${roomName}) just went down mid-voyage. Keep it clean — Mechanics restore non-filthy broken rooms in about one voyage-day.`,
+      };
+      this.pushLog(`Room ${target.code} (${roomName}) broke down!`, 'warn');
+      this.deckCallbacks.onRoomsChanged?.();
+    }
+
+    this.activeEvent = {
+      def,
+      triggeredAtLeg: this.isPerpetualVoyage ? this.cruiseDay : this.currentLegIndex,
+      portName,
+    };
+    // random_room_breakdown stays in the pool every pick (same Mech/deck share).
+    if (evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID) {
+      this.firedEventIdsThisVoyage.add(evt.id);
+    }
+    if (evt.oneTime) this.firedOneTimeEvents.add(evt.id);
+    this.voyageEventsFaced.push(def.title);
+    this.pushLog(`EVENT: ${def.title}`, def.severity === 'catastrophe' ? 'chaos' : 'warn');
+    this.emit();
+  }
+
   private pickNextEvent(currentPortId: string): EventDef | null {
     // 1. Prioritize explicitly queued chain events (e.g., Discount Shrimp → Norovirus → Red Bags!)
     while (this.queuedEventIds.length > 0) {
       const nextId = this.queuedEventIds.shift()!;
       const queued = EVENT_CATALOG.find((e) => e.id === nextId);
-      if (queued && !this.firedEventIdsThisVoyage.has(queued.id)) {
+      if (
+        queued &&
+        (queued.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID ||
+          !this.firedEventIdsThisVoyage.has(queued.id))
+      ) {
         return queued;
       }
     }
@@ -3853,7 +4176,13 @@ export class GameSim {
     const stars = this.getStars();
 
     const eligible = EVENT_CATALOG.filter((evt) => {
-      if (this.firedEventIdsThisVoyage.has(evt.id)) return false;
+      // Breakdown can re-roll every checkpoint; other events fire once per voyage pool.
+      if (
+        evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID &&
+        this.firedEventIdsThisVoyage.has(evt.id)
+      ) {
+        return false;
+      }
       if (evt.oneTime && this.firedOneTimeEvents.has(evt.id)) return false;
       const req = evt.requirements;
       if (req.minTier && stars < req.minTier) return false;
@@ -3869,14 +4198,38 @@ export class GameSim {
       return true;
     });
 
-    if (eligible.length === 0) return null;
-    const totalWeight = eligible.reduce((sum, e) => sum + e.weight, 0);
-    let roll = Math.random() * totalWeight;
-    for (const evt of eligible) {
-      roll -= evt.weight;
-      if (roll <= 0) return evt;
+    const others = eligible.filter((evt) => evt.id !== RANDOM_ROOM_BREAKDOWN_EVENT_ID);
+    const breakdown = eligible.find((evt) => evt.id === RANDOM_ROOM_BREAKDOWN_EVENT_ID);
+    const canBreakdown =
+      Boolean(breakdown) && this.listUnbrokenBreakableRooms().length > 0;
+
+    // 3. Mechanics÷decks sets the broken-room pop-up's share of the voyage pool.
+    const weighted: { evt: EventDef; weight: number }[] = others.map((evt) => ({
+      evt,
+      weight: evt.weight,
+    }));
+    if (canBreakdown && breakdown) {
+      const density = mechanicDensity(
+        this.staff.filter((s) => s.role === 'mechanic').length,
+        Math.max(1, this.deckCount)
+      );
+      const share = brokenRoomPopupShare(density);
+      const otherWeight = weighted.reduce((sum, row) => sum + row.weight, 0);
+      const breakdownWeight =
+        otherWeight <= 0
+          ? 1
+          : (share / Math.max(1e-6, 1 - share)) * otherWeight;
+      weighted.push({ evt: breakdown, weight: breakdownWeight });
     }
-    return eligible[eligible.length - 1];
+
+    if (weighted.length === 0) return null;
+    const totalWeight = weighted.reduce((sum, row) => sum + row.weight, 0);
+    let roll = Math.random() * totalWeight;
+    for (const row of weighted) {
+      roll -= row.weight;
+      if (roll <= 0) return row.evt;
+    }
+    return weighted[weighted.length - 1].evt;
   }
 
   isChoiceAvailable(choice: EventChoiceDef): boolean {
@@ -3917,11 +4270,18 @@ export class GameSim {
         r.cleanliness = clamp(r.cleanliness + eff.cleanlinessDelta, 0, 100);
       }
     }
+    let toiletAlreadyBroken = false;
     if (eff.breakRandomToilet) {
-      const toilet = this.rooms.find((r) => r.typeId === 'toilet') ?? this.rooms[0];
-      if (toilet) {
-        toilet.broken = true;
-        toilet.cleanliness = Math.min(toilet.cleanliness, 10);
+      // Natural story beats (mop_and_pray / deny_everything / ignore_bug) — no density gate.
+      // Prefer an unbroken Ship Head; skip/reword if every toilet is already broken.
+      const unbrokenToilet = this.rooms.find((r) => r.typeId === 'toilet' && !r.broken);
+      const anyToilet = unbrokenToilet ?? this.rooms.find((r) => r.typeId === 'toilet');
+      if (unbrokenToilet) {
+        unbrokenToilet.broken = true;
+        unbrokenToilet.mechanicRepairProgressSec = 0;
+        unbrokenToilet.cleanliness = Math.min(unbrokenToilet.cleanliness, 10);
+      } else if (anyToilet?.broken) {
+        toiletAlreadyBroken = true;
       }
     }
     if (eff.setFlag) this.flags.add(eff.setFlag);
@@ -3935,7 +4295,10 @@ export class GameSim {
     ) {
       this.survivedOutbreak = true;
     }
-    this.pushLog(eff.logText, eff.queueEventId ? 'chaos' : 'info');
+    const logText = toiletAlreadyBroken
+      ? `${eff.logText} (Ship Head was already out of order — no new break.)`
+      : eff.logText;
+    this.pushLog(logText, eff.queueEventId ? 'chaos' : 'info');
     this.activeEvent = null;
     this.checkMilestones();
     this.deckCallbacks.onRoomsChanged?.();

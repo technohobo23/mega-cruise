@@ -187,7 +187,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 1000,
     preferredRole: 'housekeeping',
     description:
-      'Fixed +1 passenger/room ($180 ticket · $207 Ocean View! · ~$180 cabin onboard on a Day Trip). Click later to upgrade in-place → Double → Deluxe Suite.',
+      'Fixed +1 passenger/room ($180 ticket · $207 Ocean View! · ~$180 cabin onboard on a Day Trip). Sails without Housekeeping, but uncovered Singles filthy→spend & Happy drag over ~1 voyage day. Click later to upgrade in-place → Double → Deluxe Suite.',
     chaosHint: 'Upgrades in-place into Double Cabin & Deluxe Suite.',
   },
   staff_cabin: {
@@ -245,9 +245,12 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCosts: { cocktail_bar: 900, buffet: 2100 },
     preferredRole: 'short_order_cook',
     operatingRoles: ['short_order_cook'],
-    unstaffedMultiplier: 0.65,
+    /** No vending-machine floor — Fed is cook covering/required only (0 cooks → CLOSED). */
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Serves 2 guests/cell ($55/guest). Self-serve at 65% without crew — hire a Short Order Cook for 100%+ throughput!',
+    description:
+      'Serves 2 guests/cell ($55/guest). Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Janitor optional for dirt, not for throughput.',
     chaosHint: 'Branches in-place into a Cocktail Bar or Seafood Buffet; either path has distinct art and staffing.',
   },
   cocktail_bar: {
@@ -278,10 +281,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'bartender',
     operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.4,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
     description:
-      'Upgraded Snack Bar: drinks & light bites ($85/guest). Runs at 40% without a Bartender — station one for full pours & tips!',
+      'Upgraded Snack Bar: drinks & light bites ($85/guest). Needs Bartenders (1 per 4 cells) — throughput scales with coverage (half crew → half pours; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt, not for serve.',
     chaosHint: 'Bartender-run bar lounge; upgrades onward into Seafood Buffet.',
   },
   toilet: {
@@ -301,13 +305,15 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     minCells: 1,
     hungerRelief: 0,
     boredomRelief: 0,
-    healthRelief: 2.2,
+    // Tuned with METER_RELIEF_SCALE (0.35) so 1 toilet cell ≈ prior util serve weight.
+    healthRelief: 2.86,
     happinessBonus: 0.3,
     spendPerRoom: 0,
     messRate: 3.1,
     requiredTier: 1,
     preferredRole: 'janitor',
-    description: 'Serves 4 guests per cell. Essential plumbing — sailing without Heads risks a Poop Cruise meltdown!',
+    description:
+      'Serves 4 guests/cell for Health while open. Filth never closes Heads by itself — uncovered toilets get filthy in ~1 voyage day (Happy hit) and risk breaking (Mechanic must repair). Janitor optional for dirt.',
     chaosHint: 'Unlocks Code Brown clogs & Poop Cruise escalations.',
   },
   slots: {
@@ -337,9 +343,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 1800,
     preferredRole: 'waiter',
     operatingRoles: ['waiter'],
-    unstaffedMultiplier: 0.85,
+    /** Machines run full Fun with nobody on the floor; waiter is drink-spend only. */
+    unstaffedMultiplier: 1,
+    optionalCrew: true,
+    /** Slight drink-service spend bump when a Waiter covers the floor. */
+    spendStaffBonus: 1.12,
     cellsPerStaff: 10,
-    description: 'Serves 2 gamblers/cell ($95/guest). Mostly automated (85% unstaffed); a Waiter on a long floor nudges payouts — Dealers are for Blackjack.',
+    description:
+      'Serves 2 gamblers/cell ($95/guest). Machines run at full Fun with no crew — station a Waiter for drink service (+spend). Dealers are for Blackjack.',
     chaosHint: 'Unlocks Grandma on Machine #4 & upgrades into Blackjack + Theater.',
   },
   cabin: {
@@ -372,7 +383,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'housekeeping',
     description:
-      'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($520 ticket · $598 Ocean View! · ~$520 cabin onboard on a Day Trip).',
+      'Upgraded Passenger Cabin (Tier 2): fixed +2 passengers/room ($520 ticket · $598 Ocean View! · ~$520 cabin onboard on a Day Trip). Still sails without HK; filthy Doubles drag spend & Happy.',
     chaosHint: 'Unlocks Upside-Down Pineapple Door drama.',
   },
   buffet: {
@@ -404,9 +415,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'short_order_cook',
     operatingRoles: ['short_order_cook'],
-    unstaffedMultiplier: 0.35,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Drops to 35% without crew — hire 1 Short Order Cook per 4 cells!',
+    description:
+      'Upgraded Food (Tier 2): 3 guests/cell ($105/guest)! Needs Short Order Cooks (1 per 4 cells) — Fed scales with coverage (half crew → half feed; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt, not for throughput.',
     chaosHint: 'Unlocks Discount Shrimp → Norovirus / Poop Cruise chain.',
   },
   restaurant: {
@@ -436,10 +449,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'chef',
     operatingRoles: ['chef'],
-    comboRole: 'waiter',
+    /** Floor service: spend bump only — Fed stays chef coverage. */
+    spendRoles: ['waiter'],
+    spendStaffBonus: 1.12,
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Max-tier Food (Tier 3): $190/diner! REQUIRES Executive Chef (1 per 4 cells) — pair with Waiter for +15% combo!',
+    description:
+      'Max-tier Food (Tier 3): $190/diner! Needs Executive Chefs (1 per 4 cells) — Fed scales with coverage (none → closed). Station a Waiter for food/service spend (+12%, not drinks). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks Executive Chefs, Waiters & Celebrity Chef Meltdowns.',
   },
   blackjack: {
@@ -472,8 +489,13 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     preferredRole: 'dealer',
     operatingRoles: ['dealer'],
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
+    /** Waiter drink service: spend bump only — Fun stays dealer coverage. */
+    spendRoles: ['waiter'],
+    spendStaffBonus: 1.12,
     cellsPerStaff: 4,
-    description: 'Upgraded Fun (Tier 2): $165/gambler! REQUIRES Casino Dealer (1 per 4 cells) to open the tables!',
+    description:
+      'Upgraded Fun (Tier 2): $165/gambler! Needs Casino Dealers (1 per 4 cells) — Fun scales with coverage (half crew → half tables; none → closed). Station a Waiter for drink spend (+12%). Janitor optional for dirt.',
     chaosHint: 'Unlocks MIT Card Counters & Dealer Romance scandals.',
   },
   medbay: {
@@ -503,8 +525,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     preferredRole: 'medic',
     operatingRoles: ['medic'],
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell (Tier 3); requires Ship Medic (1 per 4 cells).',
+    description:
+      'Minimum 2 spaces: one nurse\'s station and one bed. Larger bays add beds. Treats 4 sick guests/cell — Health scales with Medic coverage (1 per 4 cells; none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks safe quarantine & cure options during Norovirus outbreaks.',
   },
   deluxe_cabin: {
@@ -535,7 +559,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'housekeeping',
     description:
-      'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($960 ticket · $1104 Ocean View · ~$960 suite onboard on a Day Trip).',
+      'Max-tier Cabin (Tier 3): +2 ultra-wealthy VIPs ($960 ticket · $1104 Ocean View · ~$960 suite onboard on a Day Trip). Filthy suites still cut spend & Happy without HK.',
     chaosHint: 'Unlocks Viral Influencers & Billionaire Live Shark requests.',
   },
   pool: {
@@ -562,11 +586,16 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    preferredRole: 'bartender',
-    operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.7,
+    preferredRole: 'waiter',
+    operatingRoles: ['waiter'],
+    /** Loungers run full Fun with nobody on deck; waiter is drink-spend only. */
+    unstaffedMultiplier: 1,
+    optionalCrew: true,
+    /** Slight drink-service spend bump when a Waiter covers the deck (slots-style). */
+    spendStaffBonus: 1.12,
     cellsPerStaff: 4,
-    description: 'Serves 3 sunbathers/cell ($85/guest, Tier 2). Runs at 70% unattended; station a Bartender for 100%+ pool-bar service!',
+    description:
+      'Serves 3 sunbathers/cell ($85/guest, Tier 2). Deck runs at full Fun with no crew — station a Waiter for drink service (+spend). Janitor optional for dirt; filthy decks stay open.',
     chaosHint: 'Unlocks Rogue Wave Pool Slosh & Cannonball Floods.',
   },
   cabana: {
@@ -595,9 +624,11 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTech: 'unlock_pool',
     preferredRole: 'bartender',
     operatingRoles: ['bartender'],
-    unstaffedMultiplier: 0.7,
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 4,
-    description: 'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2); runs at 70% unattended, or station a Bartender for full drinks service.',
+    description:
+      'Circular lounge chairs and end tables under a shaded canopy on every tile. Click or drag to expand, just like Pool Deck. Serves 3 guests/cell ($85/guest, Tier 2). Needs Bartenders (1 per 4 cells) — Fun scales with coverage (none → closed). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Place beside a pool or anywhere you want a shaded retreat. Guests can relax in swimwear or regular clothes.',
   },
   swimming_pool: {
@@ -623,7 +654,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 2.4,
     requiredTier: 2,
     requiredTech: 'unlock_pool',
-    description: 'Round or oval swimming pool with clear Tiamat beach-pool water. Start at 1 tile and drag or paint to expand. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
+    description:
+      'Round or oval swimming pool with clear Tiamat beach-pool water. Start at 1 tile and drag or paint to expand. No operating crew — Fun stays full. Janitor optional for dirt; filthy pools stay open. Guests use nearby changing rooms before entry. A 5 × 2 pool beside a Waterslide Park connects its three outlets. Add Pool Deck separately for sun loungers.',
     chaosHint: 'A swimming pool for your cruise ship. Surround it with Pool Deck wherever you want.',
   },
   square_pool: {
@@ -632,7 +664,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 3, minCells: 1,
     hungerRelief: 0, boredomRelief: 5.5, healthRelief: 0.4, happinessBonus: 2.5,
     spendPerRoom: 0, messRate: 2.4, requiredTier: 2, requiredTech: 'unlock_pool',
-    description: 'Square or rectangular swimming pool with straight sides and clear Tiamat beach-pool water. Start at 1 tile and drag or paint to resize. Place a Changing Room nearby. A 5 × 2 pool beside a Waterslide Park connects its three outlets.',
+    description:
+      'Square or rectangular swimming pool with straight sides and clear Tiamat beach-pool water. No operating crew — Fun stays full. Janitor optional for dirt; filthy pools stay open. Place a Changing Room nearby. A 5 × 2 pool beside a Waterslide Park connects its three outlets.',
     chaosHint: 'Choose Square Pool for straight sides, or Round Pool for a curved basin. Add Pool Deck for sun loungers.',
   },
   beach_pool: {
@@ -642,7 +675,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     topDeckOnly: true, fixedFootprint: { width: 5, height: 4 },
     hungerRelief: 0, boredomRelief: 6.5, healthRelief: 0.5, happinessBonus: 3,
     spendPerRoom: 0, messRate: 2, requiredTier: 2, requiredTech: 'unlock_pool',
-    description: 'The Tiamat beach pool, with a curved sandy entry, clear rippling water and an infinity edge. Fixed 5 x 4 footprint on the top deck; R rotates. Place a Changing Room nearby for guests.',
+    description:
+      'The Tiamat beach pool, with a curved sandy entry, clear rippling water and an infinity edge. Fixed 5 x 4 footprint on the top deck; R rotates. No operating crew — Fun stays full. Janitor optional for dirt; filthy beaches stay open. Place a Changing Room nearby for guests.',
     chaosHint: 'Bring the Tiamat beach to any ship with enough open deck space.',
   },
   changing_room: {
@@ -650,8 +684,9 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     cost: 500, costPerCell: 350, upkeepPerDay: 25, color: 0x168c9c, accentColor: 0xf8efd8,
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 0, minCells: 1,
     hungerRelief: 0, boredomRelief: 0, healthRelief: 0.1, happinessBonus: 0.2,
-    spendPerRoom: 0, messRate: 0.6, requiredTier: 2,
-    description: 'A private curtained cubicle where guests change into swimwear before using a Pool or Waterslide Park. Each tile adds one cubicle; every park already includes two.',
+    spendPerRoom: 0, messRate: 0, requiredTier: 2,
+    description:
+      'A private curtained cubicle where guests change into swimwear before using a Pool or Waterslide Park. Each tile adds one cubicle; every park already includes two. No staff — never dirties or breaks.',
     chaosHint: 'Place beside standalone pools so guests can change before swimming.',
   },
   waterslide: {
@@ -678,8 +713,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     spendPerRoom: 110,
     messRate: 2.1,
     requiredTier: 2,
-    preferredRole: 'entertainer',
-    description: 'Top deck only. Place one fixed 5 × 6 park ($12,300); R rotates it. Guests queue, climb the tower and ride all four slides. Assigned crew take the tower and runout posts.',
+    description:
+      'Top deck only. Place one fixed 5 × 6 park ($12,300); R rotates it. Guests queue, climb the tower and ride all four slides. No operating crew — Fun stays full. Janitor optional for dirt; filthy parks stay open.',
     chaosHint: 'A twisting open-air water park. Keep the launch tower open to the sky.',
   },
   flowrider: {
@@ -688,9 +723,10 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     countMode: 'per_cell', capacity: 0, staffCapacity: 0, servePerCell: 1, minCells: 35,
     topDeckOnly: true, fixedFootprint: { width: 5, height: 7 },
     hungerRelief: 0, boredomRelief: 8, healthRelief: 0.3, happinessBonus: 3.5,
-    spendPerRoom: 125, messRate: 1.8, requiredTier: 2, preferredRole: 'entertainer',
-    description: 'Top-deck sheet-wave surf simulator. Fixed 5 x 7 footprint; R rotates. Includes two private changing cubicles, boards and a two-lane queue. Guests change into swimwear, surf standing or ride a bodyboard, then return down the dry side path.',
-    chaosHint: 'Assign an Entertainer as the surf instructor. Keep the wave open to the sky.',
+    spendPerRoom: 125, messRate: 1.8, requiredTier: 2,
+    description:
+      'Top-deck sheet-wave surf simulator. Fixed 5 x 7 footprint; R rotates. Includes two private changing cubicles, boards and a two-lane queue. No operating crew — Fun stays full. Janitor optional for dirt; filthy waves stay open.',
+    chaosHint: 'Keep the wave open to the sky.',
   },
   show_lounge: {
     id: 'show_lounge',
@@ -719,9 +755,12 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeCost: 4200,
     preferredRole: 'entertainer',
     operatingRoles: ['entertainer'],
-    unstaffedMultiplier: 0.25,
+    /** No recorded-loop floor — Fun is covering/required only (0 entertainers → CLOSED). */
+    unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 5,
-    description: 'A small stage for magicians, comics, singers, and lounge acts. Runs a weak recorded show unattended; hire an Entertainer for a real performance.',
+    description:
+      'A small stage for magicians, comics, singers, and lounge acts. Needs Entertainers (1 per 5 cells) — Fun scales with coverage (half crew → half Fun; none → dark).',
     chaosHint: 'Unlocks magician mishaps, hecklers, diva demands, and live-show tips.',
   },
   theater: {
@@ -751,10 +790,14 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     upgradeOnly: true,
     preferredRole: 'entertainer',
     operatingRoles: ['entertainer'],
-    comboRole: 'bartender',
+    /** Show-bar: spend bump only — Fun stays entertainer coverage. */
+    spendRoles: ['bartender'],
+    spendStaffBonus: 1.12,
     unstaffedMultiplier: 0,
+    strictCoverageThroughput: true,
     cellsPerStaff: 5,
-    description: 'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! REQUIRES an Entertainer; pair with a Bartender for show-bar revenue.',
+    description:
+      'Max-tier Fun (Tier 4): serves 4 guests/cell ($145/guest)! Needs Entertainers (1 per 5 cells) — Fun scales with coverage (none → dark). Station a Bartender for show-bar spend (+12%). Filth hits Happy and can roll a break; Mechanic repairs. Janitor optional for dirt.',
     chaosHint: 'Unlocks Vegas Magician Heists & Broadway Diva Meltdowns.',
   },
   brig: {
@@ -781,7 +824,8 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     requiredTier: 2,
     requiredTech: 'unlock_brig',
     preferredRole: 'janitor',
-    description: 'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos.',
+    description:
+      'Ship jail & security office (Tier 2). Unlocks decisive crackdowns on pirates & chaos. Janitor optional for dirt; filthy brigs stay operational.',
     chaosHint: 'Unlocks arrest/banish choices for PUAs, Pirates & Card Counters.',
   },
   hallway: {
@@ -807,7 +851,7 @@ export const ROOM_CATALOG: Record<RoomTypeId, RoomDef> = {
     messRate: 0,
     requiredTier: 1,
     description:
-      'Free carpeted walkway. Fits rounded corner tiles automatically and connects rooms, the Gangway, and player stairs. Corner tiles accept carpet only.',
+      'Free carpeted walkway. Fits rounded corner tiles automatically and connects rooms, the Gangway, and player stairs. Corner tiles accept carpet only. No staff — never dirties or breaks.',
     chaosHint: 'Explicit corridors you can see, copy, and extend like any other zone.',
   },
 };
@@ -974,9 +1018,77 @@ export const HOUSEKEEPING_BUDGET = 12;
 
 /**
  * Janitor coverage budget in floor cells (not room-type weight).
- * One hire covers e.g. a 4×5 restaurant or ten 1-cell toilets.
+ * Sized to one FlowRider (fixed 5×7 = 35 cells); also covers e.g. a large
+ * restaurant or many toilets.
  */
-export const JANITOR_CELL_BUDGET = 18;
+export const JANITOR_CELL_BUDGET = 35;
+
+/**
+ * Sailing dirt swing: with adequate HK/janitor coverage a room climbs to 100
+ * over one voyage-day (`CRUISE_LENGTHS.*.secondsPerDay`); uncovered dirt-able
+ * rooms fall to 0 over the same window. Day Tripper = 24s → ~4.17 cleanliness/s.
+ */
+export const DIRT_FULL_SWING = 100;
+
+/** Cleanliness at or below this counts as filthy for break-risk streaks. */
+export const FILTHY_CLEANLINESS_THRESHOLD = 4;
+
+/**
+ * Break risk after each voyage-day spent filthy & uncovered (janitor/HK).
+ * First filthy day 10%, then +15% per consecutive filthy day, capped at 85%.
+ * Filth never auto-closes a room — only a failed roll (or event) sets `broken`.
+ */
+export const FILTHY_BREAK_RISK = {
+  firstDay: 0.1,
+  perExtraDay: 0.15,
+  cap: 0.85,
+} as const;
+
+/** Chance a room breaks after N consecutive filthy uncovered voyage-days (N ≥ 1). */
+export function filthyBreakChance(consecutiveFilthyDays: number): number {
+  if (consecutiveFilthyDays <= 0) return 0;
+  return Math.min(
+    FILTHY_BREAK_RISK.cap,
+    FILTHY_BREAK_RISK.firstDay + (consecutiveFilthyDays - 1) * FILTHY_BREAK_RISK.perExtraDay
+  );
+}
+
+/**
+ * Ship-size measure for broken-room voyage pop-up share: Mechanics ÷ deck count.
+ * Deck count is always ≥ 1 (fallback if missing).
+ */
+export function mechanicDensity(mechanicCount: number, deckCount: number): number {
+  return Math.max(0, mechanicCount) / Math.max(1, deckCount);
+}
+
+/** Catalog id for the voyage-pool pop-up that breaks a random unbroken room. */
+export const RANDOM_ROOM_BREAKDOWN_EVENT_ID = 'random_room_breakdown';
+
+/**
+ * Voyage-pool share for the random broken-room pop-up (independent of dirt /
+ * filthy-day rolls; not applied to toilet choice effects).
+ *
+ * `share = 0.18 / (1 + density)²` — ~2% at 2/deck, rises as density thins,
+ * 18% ceiling at 0 Mechanics so other events still appear.
+ */
+export const BROKEN_ROOM_POPUP_SHARE = {
+  ceilingAtZero: 0.18,
+} as const;
+
+export function brokenRoomPopupShare(mechanicsPerDeck: number): number {
+  const d = Math.max(0, mechanicsPerDeck);
+  return BROKEN_ROOM_POPUP_SHARE.ceilingAtZero / (1 + d) ** 2;
+}
+
+/** Sample points for UI / docs (Mechanics per deck → pop-up pool share). */
+export const BROKEN_ROOM_POPUP_CURVE_SAMPLES: readonly { density: number; share: number }[] = [
+  { density: 0, share: brokenRoomPopupShare(0) },
+  { density: 0.5, share: brokenRoomPopupShare(0.5) },
+  { density: 1, share: brokenRoomPopupShare(1) },
+  { density: 1.5, share: brokenRoomPopupShare(1.5) },
+  { density: 2, share: brokenRoomPopupShare(2) },
+  { density: 3, share: brokenRoomPopupShare(3) },
+];
 
 /** Ideal footprint range (inclusive cell counts) for passenger cabin size-fit. */
 export type CabinIdealCellRange = { min: number; max: number };
@@ -1012,6 +1124,23 @@ export const CABIN_SIZE_PENALTY = {
   undersizeSpendMult: 0.5,
 } as const;
 
+/**
+ * Occupied passenger-cabin dirt penalties (HK coverage → cleanliness swing).
+ * Can sail without Housekeeping; uncovered cabins fall to filthy over one voyage-day
+ * and then drag shared Happy + cabin onboard spend (beyond Health filth).
+ */
+export const CABIN_DIRT_PENALTY = {
+  /** Happy target drag at cleanliness 0 for one occupied passenger cabin (0 at 100). */
+  happyDragAtFilthy: 8,
+  /** Cap ship-wide Happy target drag from dirty cabins. */
+  shipHappyCap: 24,
+  /**
+   * Cabin onboard spend multiplier at cleanliness 0 (1.0 when spotless).
+   * Replaces the shared room cleanFactor for passenger cabins only.
+   */
+  spendAtFilthy: 0.25,
+} as const;
+
 export const STAFF_ROLE_INFO: Record<
   StaffRole,
   { label: string; hireCost: number; wagePerDay: number; requiredTier: ProgressionTier; requiredTech?: TechId; perkSummary: string }
@@ -1021,14 +1150,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 300,
     wagePerDay: 120,
     requiredTier: 1,
-    perkSummary: `Food, entertainment & utility (incl. toilets): cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
+    perkSummary: `Food, entertainment, utility (incl. toilets), Medbay & Brig: cover ~${JANITOR_CELL_BUDGET} cells by room size. Uncovered service rooms get dirty!`,
   },
   housekeeping: {
     label: 'Housekeeping',
     hireCost: 350,
     wagePerDay: 140,
     requiredTier: 1,
-    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} cells by cabin size. Under-covered cabins get dirty!`,
+    perkSummary: `Passenger cabins: cover ~${HOUSEKEEPING_BUDGET} cells by cabin size. Under-covered cabins get dirty — guests spend less and are less happy!`,
   },
   short_order_cook: {
     label: 'Short Order Cook',
@@ -1042,14 +1171,14 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 450,
     wagePerDay: 180,
     requiredTier: 1,
-    perkSummary: 'Bars, Cocktail Bars, Pool Deck & Cabanas — pours drinks and adds the show-bar combo when paired with a Theater Entertainer.',
+    perkSummary: 'Bars, Cocktail Bars & Cabanas (required) — pours drinks; Grand Theater show-bar (+spend). Theater Fun still needs Entertainers.',
   },
   entertainer: {
     label: 'Entertainer',
     hireCost: 500,
     wagePerDay: 210,
     requiredTier: 1,
-    perkSummary: 'Show Lounges, Grand Theaters & Waterslide Parks — live entertainment and staffed tower/runout posts.',
+    perkSummary: 'Show Lounges & Grand Theaters — live entertainment. Waterslides & FlowRider run without Entertainers.',
   },
   builder: {
     label: 'Shipyard Builder',
@@ -1063,7 +1192,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 800,
     wagePerDay: 300,
     requiredTier: 2,
-    perkSummary: 'Repairs broken service rooms underway or in Drydock, shrinking costly downtime after clogs and breakdowns.',
+    perkSummary: 'Floats ship-wide. At sea: clean broken rooms take 1 voyage-day if any Mechanic aboard. Drydock: instant repair of clean broken. More Mechanics/deck shrinks the random breakdown pop-up share. Never room coverage.',
   },
   dealer: {
     label: 'Casino Dealer',
@@ -1086,7 +1215,7 @@ export const STAFF_ROLE_INFO: Record<
     hireCost: 650,
     wagePerDay: 250,
     requiredTier: 1,
-    perkSummary: 'Hireable from Day 1 — adds a service bonus at Michelin and specialty restaurants; lightly covers large Slot Floors too.',
+    perkSummary: 'Hireable from Day 1 — food/service spend at Michelin & specialty restaurants; optional drink spend on Slot Floors, Pool Deck & Blackjack.',
   },
   medic: {
     label: 'Ship Medic',

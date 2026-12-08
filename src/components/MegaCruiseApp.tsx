@@ -121,7 +121,7 @@ export function MegaCruiseApp() {
               <div id="stat-happiness-fill" className="need-fill good" style={{ width: '78%' }} />
             </div>
           </div>
-          <div className="need-chip" title="Passenger Hunger / Fed">
+          <div className="need-chip" title="Fed — each operating room’s hungerRelief × throughput (cells × serve × clean × staff). Bars raise Fed.">
             <div className="need-head">
               <span>Fed</span>
               <span id="stat-hunger-val">82%</span>
@@ -130,7 +130,7 @@ export function MegaCruiseApp() {
               <div id="stat-hunger-fill" className="need-fill good" style={{ width: '82%' }} />
             </div>
           </div>
-          <div className="need-chip" title="Passenger Entertainment / Fun">
+          <div className="need-chip" title="Fun — each operating room’s boredomRelief × throughput (cells × serve × clean × staff). Role boosts still apply.">
             <div className="need-head">
               <span>Fun</span>
               <span id="stat-boredom-val">76%</span>
@@ -139,7 +139,7 @@ export function MegaCruiseApp() {
               <div id="stat-boredom-fill" className="need-fill good" style={{ width: '76%' }} />
             </div>
           </div>
-          <div className="need-chip" title="Passenger Health">
+          <div className="need-chip" title="Health — each operating room’s healthRelief × throughput (toilets, medbay, etc.) minus filth/broken/smell. Role boosts still apply.">
             <div className="need-head">
               <span>Health</span>
               <span id="stat-health-val">88%</span>
@@ -184,13 +184,13 @@ export function MegaCruiseApp() {
 
       {/* ALWAYS-VISIBLE OPS TIPS: Food / Entertainment / Hygiene satisfaction + staffing fill. */}
       <section id="operations-hud" aria-label="Ship operations tips">
-        <div className="ops-metric" id="ops-food-card" title="Food Service vs Fed meter trajectory over the selected cruise">
+        <div className="ops-metric" id="ops-food-card" title="Food Service — catalog hungerRelief × room throughput vs berths/guests (bars raise Fed). Projects Fed over the cruise.">
           <span>Food Service</span><strong id="ops-food">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-fun-card" title="Entertainment vs Fun meter trajectory over the selected cruise">
+        <div className="ops-metric" id="ops-fun-card" title="Entertainment — catalog boredomRelief × room throughput vs berths/guests. Projects Fun over the cruise.">
           <span>Entertainment</span><strong id="ops-fun">Nonexistent</strong>
         </div>
-        <div className="ops-metric" id="ops-hygiene-card" title="Hygiene vs Health meter trajectory (toilets, medbay, filth, broken, smell, medics)">
+        <div className="ops-metric" id="ops-hygiene-card" title="Hygiene — catalog healthRelief × throughput (toilets/medbay) minus filth, broken, smell; medics boost. Projects Health over the cruise.">
           <span>Hygiene</span><strong id="ops-hygiene">Nonexistent</strong>
         </div>
         <button type="button" className="ops-metric" id="ops-crew-card" title="Open crew management — filled roles vs needed">

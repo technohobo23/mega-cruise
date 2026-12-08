@@ -167,6 +167,30 @@ test('janitor cell budget helpers stay independent of housekeeping', () => {
   expect(janitorCellCostForRoom(toilet)).toBe(1);
   expect(janitorCellCostForRoom(buffet)).toBe(6);
   expect(janitorBudgetRemaining(janitor, [toilet, buffet])).toBe(JANITOR_CELL_BUDGET - 6);
-  expect(JANITOR_CELL_BUDGET).toBe(18);
+  expect(JANITOR_CELL_BUDGET).toBe(35); // FlowRider 5×7
   expect(STAFF_ROLE_INFO.janitor.perkSummary).toContain(`${JANITOR_CELL_BUDGET} cells`);
+
+  // One FlowRider (fixed 5×7) exactly fills the janitor cell budget.
+  const flowCells: { x: number; y: number }[] = [];
+  for (let y = 1; y <= 7; y++) for (let x = 1; x <= 5; x++) flowCells.push({ x, y });
+  const flowrider: RoomInstance = {
+    id: 'surf-1',
+    code: 'SURF',
+    typeId: 'flowrider',
+    x: 1,
+    y: 1,
+    z: 1,
+    cells: flowCells,
+    cleanliness: 100,
+    broken: false,
+  };
+  expect(flowrider.cells.length).toBe(35);
+  expect(janitorCellCostForRoom(flowrider)).toBe(35);
+  const onFlow: StaffMember = {
+    ...janitor,
+    assignedRoomId: flowrider.id,
+    assignedRoomIds: [flowrider.id],
+    activeRoomId: flowrider.id,
+  };
+  expect(janitorBudgetRemaining(onFlow, [flowrider])).toBe(0);
 });

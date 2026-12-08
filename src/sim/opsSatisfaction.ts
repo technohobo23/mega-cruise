@@ -1,5 +1,8 @@
 import { CRUISE_LENGTHS, ROOM_CATALOG } from '@/sim/data/catalog';
-import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
+import {
+  accumulateRoomMeterServe,
+  emptyMeterServeTotals,
+} from '@/sim/meterServe';
 import { getAssignedRoomIds, getEligibleRoomsForRole } from '@/sim/staffing';
 import type {
   CruiseLengthId,
@@ -86,7 +89,7 @@ function estimateAutoTarget(
     return (
       eligible.find((r) => r.typeId === 'cocktail_bar' || r.typeId === 'bar') ??
       eligible.find((r) => r.typeId === 'theater') ??
-      eligible.find((r) => r.typeId === 'pool') ??
+      eligible.find((r) => r.typeId === 'cabana') ??
       eligible[0]
     );
   }
@@ -174,10 +177,7 @@ export function structuralMeterRates(input: {
   boredomRate: number;
   healthRate: number;
 } {
-  let foodServe = 0;
-  let funServe = 0;
-  let utilServe = 0;
-  let medServe = 0;
+  const serve = emptyMeterServeTotals();
   let cleanSum = 0;
   let brokenCount = 0;
   let habitableRoomCount = 0;
@@ -194,21 +194,14 @@ export function structuralMeterRates(input: {
       continue;
     }
     const staffMult = input.staffing[room.id]?.multiplier ?? 1;
-    const eff = (0.45 + (room.cleanliness / 100) * 0.55) * staffMult;
-    const areaCap = room.cells.length * def.servePerCell * eff;
-    if (def.category === 'food') {
-      foodServe += areaCap * (def.id === 'restaurant' || isSpecialtyRestaurant(def.id) ? 1.3 : def.id === 'buffet' ? 1.1 : 0.9);
-    }
-    if (def.category === 'fun') funServe += areaCap;
-    if (def.category === 'utility') utilServe += areaCap;
-    if (room.typeId === 'medbay') medServe += areaCap;
+    accumulateRoomMeterServe(serve, room, def, staffMult);
   }
 
   const avgClean = habitableRoomCount > 0 ? cleanSum / habitableRoomCount : 100;
   const pax = Math.max(1, input.demandPassengers);
-  const foodRatio = foodServe / pax;
-  const funRatio = funServe / pax;
-  const utilRatio = (utilServe + medServe * 0.8) / pax;
+  const foodRatio = serve.foodServe / pax;
+  const funRatio = serve.funServe / pax;
+  const utilRatio = serve.healthServe / pax;
 
   const hungerRate = foodRatio >= 0.85 ? (foodRatio - 0.7) * 1.9 : (foodRatio - 0.9) * 3.1;
   const boredomRate =

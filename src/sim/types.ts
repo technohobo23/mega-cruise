@@ -144,6 +144,16 @@ export interface RoomStaffingInfo {
   effectiveCapacity: number;
   requiredStaffCount: number;
   coveringStaffCount: number;
+  /**
+   * Optional spend-crew coverage (e.g. Waiter drink service on Blackjack).
+   * When set, `spendStaffBonus` keys off this instead of Fun covering.
+   */
+  spendCoveringStaffCount?: number;
+  /**
+   * True when real Janitor (service) / Housekeeping (cabins) covers this room
+   * for dirt day-swing — hand-stationed or voyage-locked auto.
+   */
+  dirtCovered?: boolean;
   primaryRole?: StaffRole;
   label: string;
 }
@@ -336,6 +346,29 @@ export interface RoomDef {
   operatingRoles?: StaffRole[];
   /** Throughput & revenue multiplier when uncrewed (0 = CLOSED until crewed!). */
   unstaffedMultiplier?: number;
+  /**
+   * When true, operatingRoles are optional: Fun/serve stays at `unstaffedMultiplier`
+   * with or without crew (no understaff throughput penalty). Crew still tracks for
+   * spend bonuses / labels; `requiredStaffCount` is 0 for ship-wide crew fill.
+   */
+  optionalCrew?: boolean;
+  /**
+   * When true, Fun/serve multiplier is exactly covering/required (0 if empty).
+   * No soft `unstaffedMultiplier` floor and no manual/combo throughput bumps.
+   */
+  strictCoverageThroughput?: boolean;
+  /**
+   * Onboard spend multiplier when any covering operating-role staff is present.
+   * Used by optional-crew rooms (e.g. Slot Floor waiter drink service) instead of
+   * folding spend into the Fun throughput multiplier.
+   * When `spendRoles` is set, the bonus keys off those roles instead of operatingRoles.
+   */
+  spendStaffBonus?: number;
+  /**
+   * Roles that unlock `spendStaffBonus` without affecting Fun/serve covering
+   * (e.g. Waiter drink service on Blackjack while Dealers gate Fun).
+   */
+  spendRoles?: StaffRole[];
   /** Zone cells 1 crew member can handle at full 100% throughput (default 4). */
   cellsPerStaff?: number;
   /** Optional bonus combo role (e.g. Waiter alongside Chef in Michelin Restaurant). */
@@ -363,8 +396,23 @@ export interface RoomInstance {
   cells: { x: number; y: number; rotation?: PlacementRotation }[];
   /** 0 (filthy / biohazard) to 100 (sparkling). */
   cleanliness: number;
-  /** True if clogged/broken and needs staff attention. */
+  /**
+   * Unified non-op flag (toilet clog, buffet overwhelm, event breaks, filthy-day rolls).
+   * Stays set until a Mechanic repairs — cleaning alone does not clear it.
+   */
   broken: boolean;
+  /**
+   * Consecutive voyage-days spent filthy while uncovered by real Janitor/HK.
+   * Resets when cleanliness rises above filthy or coverage returns. Drives break risk.
+   */
+  consecutiveFilthyDays?: number;
+  /** Progress (seconds) toward the next filthy-day break roll while filthy & uncovered. */
+  filthyDayProgressSec?: number;
+  /**
+   * Progress (seconds) toward Mechanic sea-repair while broken & not filthy.
+   * Clears after one voyage-day when any Mechanic is aboard.
+   */
+  mechanicRepairProgressSec?: number;
 }
 
 export interface StaffMember {
@@ -615,8 +663,10 @@ export interface SimSnapshot {
   selectedRoute: string[];
   currentLegIndex: number;
   legProgress: number; // 0..1
-  /** Local solar hour shared by the ship, dock, sky, and water. */
+  /** Local solar hour shared by the ship, dock, sky, and water. Frozen in drydock/docked. */
   timeOfDay: number;
+  /** True while drydock or post-voyage docked — clock and tick-driven systems paused. */
+  timeFrozen: boolean;
   cruiseDay: number;
   selectedCruiseLength: CruiseLengthId;
   unlockedCruiseLengths: CruiseLengthId[];
@@ -627,8 +677,18 @@ export interface SimSnapshot {
   canHotSwapFlags: boolean;
   maritimeHeat: number; // 0..100
   speed: 0 | 1 | 2;
-  /** Current paid cleaner shift burn while moored; pause stops it. */
-  drydockLaborCostPerMinute: number;
+  /**
+   * Voyage-pool share for the random broken-room pop-up (independent of dirt).
+   * Measure: Mechanics ÷ ship deck count (decks floored at 1).
+   */
+  brokenRoomPopup: {
+    measure: 'mechanics_per_deck';
+    mechanics: number;
+    decks: number;
+    density: number;
+    share: number;
+    curve: readonly { density: number; share: number }[];
+  };
   /** Builder-driven discount applied to construction and room upgrades. */
   builderDiscountPct: number;
   rooms: RoomInstance[];

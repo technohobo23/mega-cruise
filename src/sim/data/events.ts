@@ -7,6 +7,38 @@ import { EventDef } from '@/sim/types';
  * Adding new content later is pure data — no engine changes needed.
  */
 export const EVENT_CATALOG: EventDef[] = [
+  // ── MAINTENANCE POP-UP (weight overridden by Mechanics÷decks pool share) ───────────────
+  {
+    id: 'random_room_breakdown',
+    title: 'Systems Breakdown',
+    badge: 'MAINTENANCE',
+    severity: 'drama',
+    triggerSource: 'Ship Systems',
+    body: 'Something just failed mid-voyage. Engineering needs about one voyage-day to restore it if the room stays clean.',
+    requirements: {},
+    /** Placeholder — GameSim replaces this with a Mechanics÷decks pool-share weight. */
+    weight: 1,
+    choices: [
+      {
+        id: 'log_breakdown',
+        label: 'Log it for Engineering',
+        sublabel: 'Mechanics restore clean broken rooms in ≈1 voyage-day while at sea.',
+        effect: {
+          logText: 'Breakdown logged. Mechanics will work it if one is aboard.',
+        },
+      },
+      {
+        id: 'distract_guests',
+        label: 'Distract Guests With Free Mocktails (-$90)',
+        sublabel: 'Softens the outage while Mechanics work.',
+        effect: {
+          funds: -90,
+          happiness: 6,
+          logText: 'Free mocktails bought a little goodwill during the outage.',
+        },
+      },
+    ],
+  },
   // ── STARTER / TIER 1 EVENTS (Teaches core needs & early chaos) ─────────────────────────
   {
     id: 'clogged_head_code_brown',

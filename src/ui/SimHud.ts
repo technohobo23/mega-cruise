@@ -5,6 +5,7 @@ import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import {
   CRUISE_LENGTH_ORDER,
   CRUISE_LENGTHS,
+  FILTHY_CLEANLINESS_THRESHOLD,
   HOUSEKEEPING_BUDGET,
   JANITOR_CELL_BUDGET,
   PROGRESSION_TIERS,
@@ -535,7 +536,18 @@ export class SimHud {
     this.setTextCached('ops-food', OPS_TIER_LABEL[ops.food.tier]);
     this.setTextCached('ops-fun', OPS_TIER_LABEL[ops.entertainment.tier]);
     this.setTextCached('ops-hygiene', OPS_TIER_LABEL[ops.hygiene.tier]);
-    this.setTextCached('ops-crew', `${ops.staffing.covering} / ${ops.staffing.required}`);
+    {
+      const popup = snap.brokenRoomPopup;
+      const sharePct = Math.round(popup.share * 1000) / 10;
+      this.setTextCached(
+        'ops-crew',
+        `${ops.staffing.covering} / ${ops.staffing.required} · breakdown ${sharePct}%`
+      );
+      const crewCard = document.getElementById('ops-crew-card');
+      if (crewCard) {
+        crewCard.title = `Broken-room pop-up share ${sharePct}% of voyage event pool (${popup.mechanics} Mechanics ÷ ${popup.decks} decks = ${popup.density.toFixed(2)}/deck). Curve: 0→18%, 0.5→8%, 1→4.5%, 2→2%. Independent of dirt.`;
+      }
+    }
     const setOpsTier = (id: string, tier: OpsSatisfactionTier) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -607,10 +619,11 @@ export class SimHud {
 
     const phaseEl = document.getElementById('top-phase-pill');
     if (phaseEl) {
+      phaseEl.style.display = 'inline-flex';
       if (snap.phase === 'drydock') {
-        phaseEl.style.display = 'none';
+        this.setTextCached('top-phase-pill', 'Time stopped');
+        if (phaseEl.className !== 'phase-pill docked') phaseEl.className = 'phase-pill docked';
       } else {
-        phaseEl.style.display = 'inline-flex';
         const phaseCls = snap.phase === 'sailing' ? 'phase-pill sailing' : 'phase-pill docked';
         const phaseText =
           snap.phase === 'sailing'
@@ -642,6 +655,7 @@ export class SimHud {
       this.setTextCached('btn-return-now', snap.isPerpetualVoyage ? '⚓ End & Dock' : '⚓ Return to Dock');
     }
     if (speedControls) {
+      // Drydock/docked are timeless — hide pause/speed; voyage-only controls.
       speedControls.style.display = snap.phase === 'sailing' ? 'inline-flex' : 'none';
     }
     for (const sp of [0, 1, 2] as const) {
@@ -1254,7 +1268,7 @@ export class SimHud {
     const stInfo = room ? snap.roomStaffing[room.id] : undefined;
     const envInfo = room ? snap.roomEnv[room.id] : undefined;
     const sig = room
-      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.rotation ?? 0}:${sel?.x},${sel?.y}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
+      ? `${snap.activeShipId}:${room.id}:${room.typeId}:${room.rotation ?? 0}:${sel?.x},${sel?.y}:${room.cells.length}:${Math.round(room.cleanliness / 5)}:${room.broken ? 1 : 0}:${stInfo?.dirtCovered ? 1 : 0}:${snap.phase}:${snap.progressionTier}:${snap.hallwayReport.disconnectedRoomIds.includes(room.id) ? 1 : 0}:${stInfo?.status ?? ''}:${Math.round((stInfo?.multiplier ?? 1) * 100)}:${envInfo?.fareViewBonusPct ?? 0}:${envInfo?.noiseDb ?? 0}:${envInfo?.isSmelly ? 1 : 0}:${Math.floor(snap.funds / 10)}:${snap.staff.map((s) => `${s.id}:${s.assignedRoomId}`).join(',')}`
       : 'closed';
     if (sig === this.lastInspectorSig) return;
     this.lastInspectorSig = sig;
@@ -1284,7 +1298,7 @@ export class SimHud {
         : '';
 
     const staffingBadgeHtml =
-      stInfo && stInfo.requiredStaffCount > 0
+      stInfo && (stInfo.requiredStaffCount > 0 || def.optionalCrew)
         ? stInfo.status === 'closed'
           ? `<div class="guide-err">⛔ ${stInfo.label} — Earns $0 until crewed! <button type="button" class="mini-act" id="insp-open-crew" style="margin-left:4px;">Hire Crew</button></div>`
           : stInfo.status === 'understaffed'
@@ -1398,7 +1412,17 @@ export class SimHud {
       ${staffingBadgeHtml}
       ${sizeFitHtml}
       ${isDisconnected ? `<div class="guide-err">⚠ No Hallway access from Gangway! Leave an empty corridor tile or delete a blocking wall.</div>` : ''}
-      <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${room.broken ? '<span class="pill warn-pill">⚠ CLOGGED</span>' : ''}</div>
+      <div>Cleanliness: <strong>${Math.round(room.cleanliness)}%</strong> ${
+        room.broken
+          ? room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD
+            ? '<span class="pill warn-pill">⚠ BROKEN — needs cleaning first, then Mechanic</span>'
+            : '<span class="pill warn-pill">⚠ BROKEN — needs Mechanic</span>'
+          : room.cleanliness <= FILTHY_CLEANLINESS_THRESHOLD
+            ? stInfo?.dirtCovered
+              ? '<span class="pill micro-pill">Filthy — recovering</span>'
+              : '<span class="pill warn-pill">⚠ Filthy — may break</span>'
+            : ''
+      }</div>
       <div class="card-sub">Stationed: ${assigned.length > 0 ? assigned.map((a) => `★ ${a.name}`).join(', ') : 'Auto / Unassigned'}</div>
       ${upgradeHtml}
       ${staffPicker}
@@ -1988,26 +2012,43 @@ export class SimHud {
       };
 
       const staffingRows = snap.rooms
-        .map((room) => ({ room, staffing: snap.roomStaffing[room.id] }))
-        .filter(({ staffing }) => staffing?.requiredStaffCount > 0)
+        .map((room) => ({ room, staffing: snap.roomStaffing[room.id], def: ROOM_CATALOG[room.typeId] }))
+        .filter(
+          ({ staffing, def }) =>
+            (staffing?.requiredStaffCount ?? 0) > 0 || Boolean(def.optionalCrew)
+        )
         .sort((a, b) => {
-          const aShort = a.staffing.coveringStaffCount < a.staffing.requiredStaffCount ? 0 : 1;
-          const bShort = b.staffing.coveringStaffCount < b.staffing.requiredStaffCount ? 0 : 1;
-          return aShort - bShort || a.room.code.localeCompare(b.room.code);
+          const aOpt = a.def.optionalCrew ? 1 : 0;
+          const bOpt = b.def.optionalCrew ? 1 : 0;
+          const aShort =
+            !a.def.optionalCrew && a.staffing.coveringStaffCount < a.staffing.requiredStaffCount
+              ? 0
+              : 1;
+          const bShort =
+            !b.def.optionalCrew && b.staffing.coveringStaffCount < b.staffing.requiredStaffCount
+              ? 0
+              : 1;
+          return aShort - bShort || aOpt - bOpt || a.room.code.localeCompare(b.room.code);
         })
-        .map(({ room, staffing }) => {
+        .map(({ room, staffing, def }) => {
           const role = staffing.primaryRole;
+          const roleLabel = role ? STAFF_ROLE_INFO[role].label : 'crew';
           const supplied = Math.floor(staffing.coveringStaffCount);
           const required = Math.ceil(staffing.requiredStaffCount);
-          const ready = supplied >= required;
+          const ready = def.optionalCrew || supplied >= required;
           const assigned = snap.staff
             .filter((member) => isStaffAssignedToRoom(member, room.id))
             .map((member) => member.name)
             .join(', ');
+          const coverage = def.optionalCrew
+            ? supplied > 0
+              ? `${roleLabel} on floor · drink spend up`
+              : `${roleLabel} optional · full Fun unattended`
+            : `${supplied}/${required} ${roleLabel}`;
           return `<div class="staffing-row ${ready ? 'ready' : 'short'}">
-            <strong>${room.code} · ${ROOM_CATALOG[room.typeId].shortLabel}</strong>
-            <span>${supplied}/${required} ${role ? STAFF_ROLE_INFO[role].label : 'crew'}</span>
-            <em>${assigned || (snap.smartManagerEnabled ? 'Auto-dispatch' : 'Needs assignment')}</em>
+            <strong>${room.code} · ${def.shortLabel}</strong>
+            <span>${coverage}</span>
+            <em>${assigned || (snap.smartManagerEnabled ? 'Auto-dispatch' : def.optionalCrew ? 'Optional' : 'Needs assignment')}</em>
           </div>`;
         })
         .join('');
@@ -2016,9 +2057,18 @@ export class SimHud {
         <div class="card staffing-plan">
           <div class="card-head"><strong>Staffing plan</strong><span class="pill ${staffingRows ? 'micro-pill' : 'ok-pill'}">Room by room</span></div>
           <div class="staffing-steps"><b>1</b> Hire a position <b>2</b> Tap that person <b>3</b> Pick a room code</div>
-          ${snap.phase === 'drydock' && snap.drydockLaborCostPerMinute > 0 ? `<div class="guide-warn">Drydock shift ${snap.speed === 0 ? 'paused' : 'live'}: cleaners and mechanics repair and clean while time runs · $${snap.drydockLaborCostPerMinute}/min at 1×. ${snap.speed === 0 ? 'Resume time when ready.' : 'Pause to stop work and wages.'}</div>` : ''}
+          ${snap.phase === 'drydock' ? `<div class="guide-ok">Drydock is timeless (clock stopped). Any HK/Janitor instantly cleans their whole role pool on enter/hire/assign; any Mechanic instantly repairs clean broken rooms. Free — no wage drain.</div>` : ''}
           ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">Shipyard Builders active: ${snap.builderDiscountPct}% off room construction, upgrades, hull work, and refits.</div>` : ''}
-          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No staffed rooms built yet. Tier 1 Slot Floors and recorded lounge shows still run unattended.</div>'}</div>
+          <div class="guide-ok">Fed / Fun / Health: each open room adds its catalog hungerRelief / boredomRelief / healthRelief × throughput (cells × servePerCell × clean × staff). Bars raise Fed. Cooks/chefs/bartenders/dealers/entertainers/medics still add role boosts.</div>
+          ${(() => {
+            const popup = snap.brokenRoomPopup;
+            const pct = (n: number) => `${Math.round(n * 1000) / 10}%`;
+            const curve = popup.curve
+              .map((p) => `${p.density}/deck → ${pct(p.share)}`)
+              .join(' · ');
+            return `<div class="guide-ok">Broken-room pop-up stays in every voyage event pick (incl. perpetual) at Mechanics÷decks share: you ${popup.mechanics} Mech / ${popup.decks} deck${popup.decks === 1 ? '' : 's'} = ${popup.density.toFixed(2)} → <strong>${pct(popup.share)}</strong>. Curve: ${curve}. Independent of dirt; toilet story choices unchanged.</div>`;
+          })()}
+          <div class="staffing-queue">${staffingRows || '<div class="pos-empty">No crew rooms built yet. Slot Floors & Pool Decks run full Fun unattended (Waiter optional for drink spend).</div>'}</div>
         </div>`;
 
       const positionCards = roles
