@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ThreeAssets } from '@/systems/ThreeAssets';
+import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
 
 /** Bridge-top instruments share the ship's cosmetic clock, including berthed fleet ships. */
 export function buildBridgeWeather(bridge: THREE.Group, assets: ThreeAssets, beam: number, scale = 1): THREE.Group {
@@ -48,12 +49,14 @@ export function buildBridgeWeather(bridge: THREE.Group, assets: ThreeAssets, bea
     const angle = i * Math.PI / 4;
     return new THREE.Vector3(Math.sin(angle) * 0.6, 1.12, Math.cos(angle) * 0.91);
   });
+  // The compact radar still needs the same adult-height guardrail as the decks.
+  const platformRailHeight = RAIL_HEIGHT / scale;
   rim.forEach((from, i) => {
     const to = rim[(i + 1) % rim.length];
-    rod(platform, from, from.clone().add(new THREE.Vector3(0, 0.3, 0)), 0.023, rail);
-    for (const height of [0.1, 0.2, 0.3]) {
+    rod(platform, from, from.clone().add(new THREE.Vector3(0, platformRailHeight, 0)), 0.023, rail);
+    for (const height of [platformRailHeight / 3, platformRailHeight * 2 / 3, platformRailHeight]) {
       const rise = new THREE.Vector3(0, height, 0);
-      rod(platform, from.clone().add(rise), to.clone().add(rise), 0.018, height === 0.3 ? 0xd0b682 : rail);
+      rod(platform, from.clone().add(rise), to.clone().add(rise), 0.018, height === platformRailHeight ? 0xd0b682 : rail);
     }
   });
   assets.box(mast, 0, 1.36, 0, 0.2, 0.49, 0.2, hull);

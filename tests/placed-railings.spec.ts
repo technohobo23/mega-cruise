@@ -4,7 +4,10 @@ import { DeckManager, type RailingSegment, type RailingStyle, type RailingTermin
 import { railRunLayout, railSegmentRuns } from '@/systems/ShipRails';
 import { buildPlacedRailings, railingSegments } from '@/systems/PlacedRailings';
 import { RAIL_HEIGHT } from '@/systems/RailingDimensions';
-import { ThreeAssets, deckElevation } from '@/systems/ThreeAssets';
+import { ThreeAssets, deckElevation, deckOffsetX } from '@/systems/ThreeAssets';
+import { deckEdgeRemainder } from '@/sim/DeckLayout';
+import { conformDeckOutline } from '@/systems/DeckFacade';
+import { shipOutline } from '@/systems/ShipHull';
 import { ShipRenderer } from '@/systems/ShipRenderer';
 import { BerthedShipRenderer } from '@/systems/BerthedShipRenderer';
 import { GameSim } from '@/sim/GameSim';
@@ -65,6 +68,45 @@ test('railings protect the boarding route, stairs, doors, walls and removed deck
   deck.addRailing(section(5));
   expect(deck.removeDecking(5, 2)).toBe(true);
   expect(deck.getRailing(5, 2, 0)).toBeNull();
+});
+
+test('explicit exterior rails override wall and glazing suppression without removing the facade', () => {
+  const deck = blankDeck();
+  const edges: RailingSegment[] = [{ ...section(6), y: 0 }, { ...section(6), y: 5, edge: 2 },
+    { ...section(9), edge: 1 }, { ...section(0), edge: 3 }];
+  for (const { x, y, edge } of edges) deck.addWall(x, y, edge, 0, 'window_wall');
+  const walls = deck.exportAllWalls();
+  for (const railing of edges) {
+    expect(deck.canPlaceRailing(railing.x, railing.y, railing.edge)).toBe(true);
+    expect(deck.addRailing(railing)).toBe(true);
+  }
+  expect(deck.exportAllWalls()).toEqual(walls);
+  const saved = deck.exportAllRailings();
+  for (const { x, y, edge } of edges) {
+    deck.addWall(x, y, edge, 0, 'slanted_tinted_glass');
+    expect(deck.getRailing(x, y, edge)).not.toBeNull();
+    deck.toggleWall(x, y, edge);
+    deck.toggleWall(x, y, edge);
+    expect(deck.getRailing(x, y, edge)).not.toBeNull();
+  }
+  const restored = blankDeck();
+  restored.importAllWalls(10, 6, 1, deck.exportAllWalls());
+  restored.importRailings(saved);
+  expect(restored.exportAllRailings()).toEqual(saved);
+  expect(restored.exportAllWalls()).toEqual(deck.exportAllWalls());
+});
+
+test('curved exterior glass and its neighboring window do not reject an explicit rail', () => {
+  const deck = blankDeck();
+  deck.addWall(0, 5, 3, 0, 'slanted_tinted_glass', undefined, 'curved');
+  deck.addWall(1, 5, 2, 0, 'window_wall');
+  const walls = deck.exportAllWalls();
+  for (const x of [0, 1]) expect(deck.addRailing({ ...section(x), y: 5, edge: 2 })).toBe(true);
+  deck.addWall(0, 5, 3, 0, 'tinted_glass', undefined, 'curved');
+  expect(deck.getRailings()).toHaveLength(2);
+  expect(deck.getCurvedWall(0, 5)).toMatchObject({ style: 'tinted_glass' });
+  expect(deck.exportAllWalls().map(wall => ({ ...wall, style: undefined })))
+    .toEqual(walls.map(wall => ({ ...wall, style: undefined })));
 });
 
 test('regular ends remain upright and sloped ends reach deck level on both short and long connected runs', () => {
@@ -141,4 +183,95 @@ test('placed perimeter glass replaces generated rails and appears on berthed shi
       new THREE.Vector3(0, -1, 0), 0, 0.6).intersectObjects(meshes(renderer.root.getObjectByName('ship-hull')!));
     expect(restored.some(hit => hit.point.y > deckElevation(0) + 0.05)).toBe(true);
   } finally { renderer.dispose(); berthed.dispose(); assets.dispose(); }
+});
+
+test('automatic railings meet player-placed regular ends at full height on every deck', () => {
+  const deck = new DeckManager(20, 6, 3), assets = new GeometryAssets();
+  const renderer = new ShipRenderer(new THREE.Scene(), assets);
+  deck.clearAllWallsAndDoors();
+  deck.setActiveDeck(2);
+  try {
+    for (const z of [0, 1, 2]) for (const [y, edge] of [[0, 0], [5, 2]] as const)
+      for (const x of [6, 7, 8]) expect(deck.addRailing({ ...section(x), y, edge }, z)).toBe(true);
+    renderer.redraw(deck, { vesselClassId: 'coastal_bucket', rooms: [], phase: 'drydock' });
+    renderer.root.updateMatrixWorld(true);
+    const top: THREE.Mesh[] = [];
+    renderer.root.getObjectByName('ship-hull')!.traverse(object => {
+      if (object instanceof THREE.Mesh && !Array.isArray(object.material)
+        && (object.material as THREE.MeshStandardMaterial).color.getHex() === 0xd0b682) top.push(object);
+    });
+    for (const z of [0, 1, 2]) for (const y of [-0.72, 5.72]) for (const x of [5.45, 8.55]) {
+      const hits = new THREE.Raycaster(new THREE.Vector3(x + deckOffsetX(z) + deckEdgeRemainder(z),
+        deckElevation(z) + 0.5, y), new THREE.Vector3(0, -1, 0), 0, 0.6).intersectObjects(top);
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0].point.y - deckElevation(z), `join at ${x},${y} on deck ${z}`).toBeCloseTo(RAIL_HEIGHT + 0.01, 2);
+    }
+  } finally { renderer.dispose(); assets.dispose(); }
+});
+
+test('player rails replace automatic rails on the straight sides, rounded bow and stern', () => {
+  const deck = new DeckManager(20, 6, 1), assets = new GeometryAssets();
+  const renderer = new ShipRenderer(new THREE.Scene(), assets);
+  deck.clearAllWallsAndDoors();
+  const railings = [{ ...section(6), y: 0 }, { ...section(6), y: 5, edge: 2 as const },
+    { ...section(19), edge: 1 as const }, { ...section(0), edge: 3 as const }];
+  try {
+    for (const railing of railings) expect(deck.addRailing(railing)).toBe(true);
+    renderer.redraw(deck, { vesselClassId: 'coastal_bucket', rooms: [], phase: 'drydock' });
+    renderer.root.updateMatrixWorld(true);
+    const meshes = (parent: THREE.Object3D) => {
+      const result: THREE.Mesh[] = [];
+      parent.traverse(object => { if (object instanceof THREE.Mesh) result.push(object); });
+      return result;
+    };
+    const automatic = meshes(renderer.root.getObjectByName('ship-hull')!);
+    const placed = meshes(renderer.root.getObjectByName('placed-railings-0')!);
+    for (const railing of railings) {
+      const point = railSegmentRuns(railingSegments(deck, 0, railing))[0].getPoint(0.5);
+      if (railing.edge === 1) expect(point.x).toBeGreaterThan(deck.getWidth(0));
+      if (railing.edge === 3) expect(point.x).toBeLessThan(-0.75);
+      const ray = new THREE.Raycaster(new THREE.Vector3(point.x, deckElevation(0) + 0.5, point.y),
+        new THREE.Vector3(0, -1, 0), 0, 0.45);
+      expect(ray.intersectObjects(automatic).length, `automatic rail on edge ${railing.edge}`).toBe(0);
+      expect(ray.intersectObjects(placed).length, `placed rail on edge ${railing.edge}`).toBeGreaterThan(0);
+    }
+  } finally { renderer.dispose(); assets.dispose(); }
+});
+
+for (const level of [1, 2]) test(`deck ${level + 1}: placed rails override the fitted perimeter above slanted facades and restore it when removed`, () => {
+  const deck = new DeckManager(20, 6, level + 1), assets = new GeometryAssets();
+  const renderer = new ShipRenderer(new THREE.Scene(), assets);
+  deck.clearAllWallsAndDoors();
+  for (const z of [level - 1]) for (const [y, edge] of [[0, 0], [5, 2]] as const)
+    for (let x = 2; x < 18; x++) deck.addWall(x, y, edge, z, 'slanted_tinted_glass');
+  deck.setActiveDeck(level);
+  try {
+    for (const z of [level]) for (const [y, edge] of [[0, 0], [5, 2]] as const)
+      for (const x of [6, 7, 8]) expect(deck.addRailing({ ...section(x, 'glass'), y, edge }, z)).toBe(true);
+    const samples = [level].flatMap(z => {
+      const points = conformDeckOutline(deck, 'coastal_bucket', z, shipOutline(deck.getWidth(z), 6, z)).getPoints(32);
+      return points.slice(1).flatMap((to, i) => {
+        const from = points[i];
+        if ((from.x - 7) * (to.x - 7) >= 0) return [];
+        return [{ z, y: -THREE.MathUtils.lerp(from.y, to.y, (7 - from.x) / (to.x - from.x)) }];
+      });
+    });
+    expect(samples).toHaveLength(2);
+    const hitsAt = (parent: THREE.Object3D, z: number, y: number) => {
+      renderer.root.updateMatrixWorld(true);
+      const meshes: THREE.Mesh[] = [];
+      parent.traverse(object => { if (object instanceof THREE.Mesh) meshes.push(object); });
+      return new THREE.Raycaster(new THREE.Vector3(7 + deckOffsetX(z) + deckEdgeRemainder(z),
+        deckElevation(z) + 0.5, y), new THREE.Vector3(0, -1, 0), 0, 0.45).intersectObjects(meshes);
+    };
+    renderer.redraw(deck, { vesselClassId: 'coastal_bucket', rooms: [], phase: 'drydock' });
+    for (const { z, y } of samples) {
+      expect(hitsAt(renderer.root.getObjectByName('ship-hull')!, z, y).length, `automatic rail at ${z},${y}`).toBe(0);
+      expect(hitsAt(renderer.root.getObjectByName(`placed-railings-${z}`)!, z, y).length,
+        `placed rail at ${z},${y}`).toBeGreaterThan(0);
+    }
+    for (const z of [level]) for (const y of [0, 5]) deck.removeRailing(7, y, y === 0 ? 0 : 2, z);
+    renderer.redrawWalls(deck);
+    for (const { z, y } of samples) expect(hitsAt(renderer.root.getObjectByName('ship-hull')!, z, y).length).toBeGreaterThan(0);
+  } finally { renderer.dispose(); assets.dispose(); }
 });

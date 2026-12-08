@@ -5,7 +5,45 @@ import { ACHIEVEMENT_CATALOG } from '@/sim/data/achievements';
 import { VESSEL_CLASSES } from '@/sim/data/vessels';
 import { GameSim } from '@/sim/GameSim';
 import { NavigationLights } from '@/systems/NavigationLights';
-import { ThreeAssets } from '@/systems/ThreeAssets';
+import { buildForwardBridge, hasForwardBridge } from '@/systems/ForwardBridge';
+import { buildSternBridge } from '@/systems/SternBridge';
+import { buildTiamatBridge } from '@/systems/TiamatBridge';
+import { BRIDGE_WINDOW_SILL } from '@/systems/BridgeDimensions';
+import { RAIL_POST_THICKNESS } from '@/systems/RailingDimensions';
+import { shipOutline } from '@/systems/ShipHull';
+import { deckElevation, ThreeAssets } from '@/systems/ThreeAssets';
+import { tiamatDeckOutline } from '@/systems/TiamatStructure';
+
+function expectSternCornerClearance(lights: NavigationLights, deck: DeckManager): void {
+  const stern = lights.root.getObjectByName('navigation-stern')!;
+  expect(lights.root.getObjectByName('navigation-masthead-aft')).toBeUndefined();
+  lights.root.updateMatrixWorld(true);
+  const housing = new THREE.Box3().setFromObject(stern.children[0]);
+  expect(housing.min.y).toBeCloseTo(deckElevation(0));
+  expect(housing.max.y - deckElevation(0)).toBeCloseTo(0.4725);
+  expect(stern.position.x).toBeLessThan(0);
+  expect(stern.position.z).toBeGreaterThan(deck.getHeight() * 0.7);
+  expect(stern.userData.deck).toBe(0);
+  expect(stern.userData.sector).toBe('stern');
+  const lens = stern.getObjectByName('navigation-lens') as THREE.Mesh<THREE.CylinderGeometry>;
+  expect(lens.geometry.parameters.radiusTop).toBe(0.09);
+  expect(lens.geometry.parameters.height).toBe(0.12);
+  const outline = deck.getVesselClass() === 'tiamat'
+    ? tiamatDeckOutline(deck.getWidth(0), deck.getHeight(), 0) : shipOutline(deck.getWidth(0), deck.getHeight());
+  const perimeter = outline.getPoints(64).map(p => new THREE.Vector3(p.x, 0, -p.y));
+  const center = stern.position.clone().setY(0), size = housing.getSize(new THREE.Vector3());
+  const radius = Math.hypot(size.x, size.z) / 2;
+  const clearance = Math.min(...perimeter.slice(1).map((point, i) => new THREE.Line3(perimeter[i], point)
+    .closestPointToPoint(center, true, new THREE.Vector3()).distanceTo(center))) - radius - RAIL_POST_THICKNESS / 2;
+  expect(clearance).toBeGreaterThan(0.25);
+  const surface = new THREE.Mesh(new THREE.ShapeGeometry(outline), new THREE.MeshBasicMaterial());
+  try {
+    for (const x of [housing.min.x, housing.max.x]) for (const z of [housing.min.z, housing.max.z]) {
+      const ray = new THREE.Raycaster(new THREE.Vector3(x, -z, 1), new THREE.Vector3(0, 0, -1));
+      expect(ray.intersectObject(surface).length).toBeGreaterThan(0);
+    }
+  } finally { surface.geometry.dispose(); surface.material.dispose(); }
+}
 
 test('all vessel sizes retain mounted navigation lights through upgrades and deck cutaways', () => {
   const assets = new ThreeAssets();
@@ -15,7 +53,7 @@ test('all vessel sizes retain mounted navigation lights through upgrades and dec
       const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.baseDecks, vessel.id);
       deck.setActiveDeck(vessel.baseDecks - 1);
       lights.sync(deck);
-      const count = vessel.tier >= 3 ? 5 : 4;
+      const count = 4;
       expect(lights.root.children).toHaveLength(count);
       expect(lights.root.children.every(light => light.visible)).toBe(true);
       const port = lights.root.getObjectByName('navigation-port')!, starboard = lights.root.getObjectByName('navigation-starboard')!;
@@ -23,8 +61,7 @@ test('all vessel sizes retain mounted navigation lights through upgrades and dec
       expect((port.position.z + starboard.position.z) / 2).toBe((vessel.baseHeight - 1) / 2);
       const mast = lights.root.getObjectByName('navigation-masthead-forward')!;
       expect(mast.position.y).toBeGreaterThan(port.position.y);
-      const aft = lights.root.getObjectByName('navigation-masthead-aft');
-      if (aft) { expect(aft.position.y).toBeGreaterThan(mast.position.y); expect(aft.position.x).toBeLessThan(mast.position.x); }
+      expectSternCornerClearance(lights, deck);
       lights.update(0);
       const lens = port.getObjectByName('navigation-lens') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
       expect(lens.material.uniforms.navigationNight.value).toBe(1);
@@ -33,13 +70,15 @@ test('all vessel sizes retain mounted navigation lights through upgrades and dec
       lights.sync(deck);
       expect(lights.root.children).toHaveLength(count);
       deck.setActiveDeck(0); lights.sync(deck);
-      if (vessel.baseDecks > 1) expect(lights.root.children.filter(light => light.visible).map(light => light.name)).toEqual(['navigation-stern']);
+      if (vessel.baseDecks > 1) expect(lights.root.children.filter(light => light.visible).map(light => light.name))
+        .toEqual(['navigation-stern']);
       // Upgrade the complete footprint without editing or duplicating permanent fittings.
       const upgraded = new DeckManager(vessel.maxWidth, vessel.maxHeight, vessel.maxDecks, vessel.id);
       upgraded.setActiveDeck(vessel.maxDecks - 1); lights.sync(upgraded);
       expect(lights.root.children).toHaveLength(count);
       expect(lights.root.getObjectByName('navigation-port')!.position.y).toBeGreaterThanOrEqual(port.position.y);
       expect(lights.root.children.every(light => light.visible)).toBe(true);
+      expectSternCornerClearance(lights, upgraded);
       let disposed = 0;
       lens.material.addEventListener('dispose', () => disposed++);
       lights.dispose();
@@ -53,6 +92,42 @@ type NavigationWindow = Window & {
   __THREE_DEVTOOLS__?: EventTarget;
   __navigationProbe?: { scene: THREE.Scene; renderer: THREE.WebGLRenderer; camera: THREE.OrthographicCamera };
 };
+
+test('integrated sidelights sit flush in the painted bridge sill at base and maximum footprints', () => {
+  const assets = new ThreeAssets();
+  try {
+    for (const vessel of Object.values(VESSEL_CLASSES)) for (const maximum of [false, true]) {
+      const width = maximum ? vessel.maxWidth : vessel.baseWidth;
+      const height = maximum ? vessel.maxHeight : vessel.baseHeight;
+      const decks = maximum ? vessel.maxDecks : vessel.baseDecks;
+      const parent = new THREE.Group(), lights = new NavigationLights(parent, assets);
+      const bridge = vessel.id === 'tiamat' ? buildTiamatBridge(parent, assets, width, height, decks)
+        : hasForwardBridge(vessel.id) ? buildForwardBridge(parent, assets, width, height, decks)
+        : buildSternBridge(parent, assets, height, decks);
+      const deck = new DeckManager(width, height, decks, vessel.id);
+      deck.setActiveDeck(decks - 1); lights.sync(deck); parent.updateMatrixWorld(true);
+      for (const sector of ['port', 'starboard'] as const) {
+        const fixture = lights.root.getObjectByName(`navigation-${sector}`)!;
+        const housing = fixture.getObjectByName('navigation-integrated-housing')!;
+        const bounds = new THREE.Box3().setFromObject(housing);
+        expect(bounds.min.y, vessel.id).toBeGreaterThan(bridge.position.y);
+        expect(bounds.max.y, vessel.id).toBeLessThan(bridge.position.y + BRIDGE_WINDOW_SILL);
+        const outward = new THREE.Vector3(0, 0, sector === 'port' ? -1 : 1).applyQuaternion(housing.quaternion);
+        // Check both ends and heights against the actual bulkhead, including swept wings.
+        for (const x of [-0.22, 0.22]) for (const y of [-0.075, 0.075]) {
+          const point = new THREE.Vector3(x, y, 0).applyQuaternion(housing.quaternion).add(fixture.position);
+          const ray = new THREE.Raycaster(point.addScaledVector(outward, 0.5), outward.clone().negate());
+          const hit = ray.intersectObject(bridge, true)[0];
+          expect(hit, `${vessel.id} ${sector}`).toBeDefined();
+          expect(hit.distance, `${vessel.id} ${sector}`).toBeCloseTo(0.5, 3);
+          expect(((hit.object as THREE.Mesh).material as THREE.MeshStandardMaterial).color.getHex())
+            .toBe(vessel.id === 'tiamat' ? 0xf0f4f5 : 0xe4e4d5);
+        }
+      }
+      lights.dispose(); assets.clear(parent);
+    }
+  } finally { assets.dispose(); }
+});
 
 test('active and berthed boats render the correct directional colors at night, survive switching and reload', async ({ page }) => {
   test.setTimeout(180_000);
@@ -90,8 +165,7 @@ test('active and berthed boats render the correct directional colors at night, s
     lights: ship.getObjectByName('ship-navigation-lights')!.children.filter(light => light.visible).map(light => light.name).sort(),
   })).sort((a, b) => a.id.localeCompare(b.id)));
   const small = ['navigation-masthead-forward', 'navigation-port', 'navigation-starboard', 'navigation-stern'].sort();
-  const large = [...small, 'navigation-masthead-aft'].sort();
-  await expect.poll(fleet).toEqual([1, 2, 3, 4, 5].map(i => ({ id: `ship-${i}`, lights: i < 3 ? small : large })));
+  await expect.poll(fleet).toEqual([1, 2, 3, 4, 5].map(i => ({ id: `ship-${i}`, lights: small })));
 
   // Test real shader output, including both edges of each sector and a rotated vessel.
   const pixels = await page.evaluate(() => {

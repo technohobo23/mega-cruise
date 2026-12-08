@@ -41,6 +41,8 @@ test('adding decks inserts a usable stern row into every lower deck and retains 
 
 test('added decks stay empty and preserve existing bow glazing choices and deletions', () => {
   const deck = new DeckManager(10, 6, 1);
+  expect(deck.exportAllWalls()).toEqual([]);
+  for (let y = 0; y < 6; y++) deck.addWall(9, y, 1, 0, 'tinted_glass', true);
   expect(deck.getWallSegments(0)).toHaveLength(6);
   expect(deck.getWallSegments(0).every((panel) => panel.style === 'tinted_glass' && panel.bowWindow)).toBe(true);
   deck.toggleWall(9, 2, 1, 0);
@@ -57,17 +59,23 @@ test('added decks stay empty and preserve existing bow glazing choices and delet
   }
 });
 
-test('commissioned and refitted multi-deck ships leave the top deck open', () => {
+test('every ship class starts and resets with empty decks, including after expansion', () => {
   for (const vessel of Object.values(VESSEL_CLASSES)) {
-    const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.baseDecks);
+    const deck = new DeckManager(vessel.baseWidth, vessel.baseHeight, vessel.baseDecks, vessel.id);
     for (const reset of [false, true]) {
-      if (reset) deck.clearAllWallsAndDoors(true);
-      for (let z = 0; z < vessel.baseDecks; z++) {
-        const top = vessel.baseDecks > 1 && z === vessel.baseDecks - 1;
-        expect(deck.getWallSegments(z)).toHaveLength(top ? 0 : vessel.baseHeight);
-        if (top) expect(deck.hasWall(vessel.baseWidth - 1, 0, 1, z)).toBe(false);
+      if (reset) {
+        deck.addWall(deck.getWidth(0) - 1, 1, 1, 0, 'tinted_glass');
+        deck.clearAllWallsAndDoors();
       }
+      for (let z = 0; z < vessel.baseDecks; z++) {
+        expect(deck.getWallSegments(z)).toEqual([]);
+      }
+      expect(deck.exportAllDoors()).toEqual([]);
+      expect(deck.exportAllStairs()).toEqual([]);
     }
+    deck.resizeFootprint(vessel.maxWidth, vessel.maxHeight);
+    if (!vessel.fixedStructure) deck.addDeck();
+    expect(deck.exportAllWalls()).toEqual([]);
   }
 });
 
@@ -94,15 +102,22 @@ test('saved top decks lose only their tagged default flat front and retain playe
   }
 });
 
-test('updated bow defaults preserve player walls and saved window deletions', () => {
+test('legacy save imports preserve authored walls and window deletions without generating glazing', () => {
   const legacy = new DeckManager(1, 1, 1);
-  legacy.importAllWalls(10, 6, 1, [{ x: 9, y: 0, edge: 1, z: 0 }], [], [], true);
+  legacy.importAllWalls(10, 6, 1, [
+    { x: 9, y: 0, edge: 1, z: 0 },
+    { x: 9, y: 1, edge: 1, z: 0, style: 'slanted_tinted_glass', bowWindow: true },
+  ], [], [], true);
+  expect(legacy.exportAllWalls()).toHaveLength(2);
   expect(legacy.getWallStyle(9, 0, 1, 0)).toBe('solid');
-  expect(legacy.getWallStyle(9, 1, 1, 0)).toBe('tinted_glass');
+  expect(legacy.getWallStyle(9, 1, 1, 0)).toBe('slanted_tinted_glass');
   legacy.toggleWall(9, 1, 1, 0);
   const restored = new DeckManager(1, 1, 1);
-  restored.importAllWalls(10, 6, 1, legacy.exportAllWalls());
+  restored.importAllWalls(10, 6, 1, legacy.exportAllWalls(), [], [], true);
   expect(restored.getWallStyle(9, 1, 1, 0)).toBeNull();
+  expect(restored.exportAllWalls()).toEqual(legacy.exportAllWalls());
+  restored.importAllWalls(10, 6, 1, [], [], [], true);
+  expect(restored.exportAllWalls()).toEqual([]);
 });
 
 test('automatic bow glazing follows stern growth, hull widening, save/load, and deletion', () => {
@@ -295,6 +310,11 @@ test('glass stops at the marked low height, preserves its slope, and has no inte
       expect(pane.material).toBe(material);
       expect(material.depthWrite).toBe(false);
       expect(material.opacity).toBe(style.includes('tinted') ? 0.72 : 0.24);
+      if (style.includes('tinted')) {
+        const normal = new THREE.Vector3().fromBufferAttribute(pane.geometry.getAttribute('normal'), 0)
+          .transformDirection(pane.matrixWorld);
+        expect(normal.y).toBeCloseTo(0);
+      }
       // Edge-to-edge coverage is glass, including positions formerly occupied by grey mullions.
       for (const x of [-0.49, 0, 0.49]) {
         const hit = new THREE.Raycaster(new THREE.Vector3(x, 0.35, 1), new THREE.Vector3(0, 0, -1), 0, 3).intersectObject(group, true)[0];

@@ -15,6 +15,8 @@ export const deckElevation = (deck: number): number => 0.9 + deck * DECK_HEIGHT;
 export class ThreeAssets {
   /** One cosmetic clock for all cached materials, including previews and fleet ships. */
   readonly visualTime = { value: 0 };
+  /** Shared by aquatic finishes, including their batched and ship-lit material variants. */
+  readonly nightGlow = { value: 0 };
   private readonly animations = new Map<THREE.Object3D, (time: number) => void>();
 
   animate(dt: number): void {

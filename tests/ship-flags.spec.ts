@@ -21,8 +21,12 @@ test('all five ship classes carry a roof-mounted flag that stays pinned while wa
           : buildSternBridge(parent, assets, vessel.baseHeight, vessel.baseDecks);
       const flag = bridge.getObjectByName('bridge-registry-flag') as THREE.Mesh;
       const pole = bridge.getObjectByName('bridge-flagpole')!;
-      const roofY = vessel.id === 'tiamat' ? 1.151 : vessel.tier >= 3 ? 0.66 : 0.743;
-      expect(pole.position.y).toBeCloseTo(roofY);
+      parent.updateMatrixWorld(true);
+      const roofName = vessel.id === 'tiamat' ? 'tiamat-bridge-roof' : vessel.tier >= 3 ? 'bridge-roof' : 'stern-bridge-roof-inset';
+      const roof = new THREE.Box3().setFromObject(bridge.getObjectByName(roofName)!);
+      expect(bridge.position.y + pole.position.y).toBeCloseTo(roof.max.y, 2);
+      const poleBounds = new THREE.Box3().setFromObject(pole);
+      expect(poleBounds.max.y - poleBounds.min.y).toBeLessThan(0.85);
       const positions = flag.geometry.attributes.position;
       const initial = Float32Array.from(positions.array);
       assets.batch(parent);

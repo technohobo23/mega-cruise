@@ -1028,7 +1028,7 @@ test('room previews, drag placement, clicks and pasted rooms replace hallway car
   const paste = project(page, 6, 1);
   await page.mouse.move(paste.x, paste.y);
   await expect.poll(previewColors).toEqual([0x6bcf8e, 0x6bcf8e, 0x6bcf8e, 0x6bcf8e]);
-  await page.keyboard.press('Control+v');
+  await page.mouse.click(paste.x, paste.y);
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter(room => room.typeId === 'bunk').length).toBe(2);
   await zone(page, 'cabins', 'bunk', 4, 3);
   await expect.poll(async () => (await saved(page))?.sim.rooms.filter(room => room.typeId === 'bunk').length).toBe(3);
@@ -1044,26 +1044,67 @@ test('room previews, drag placement, clicks and pasted rooms replace hallway car
   expect(errors).toEqual([]);
 });
 
-test('box copy and paste retain complete room footprints, bulkheads, and doors', async ({ page }) => {
+test('clicking copied ghosts repeatedly places complete rooms, bulkheads, and doors without a Paste tool', async ({ page }) => {
   const save = starterSave();
   save.walls = [{ x: 0, y: 1, edge: 0, z: 0, style: 'glass' }];
   save.doors = [{ x: 1, y: 1, edge: 0, z: 0 }];
   await seed(page, save);
   await page.goto('/');
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  await expect(page.locator('#dock-tool-paste')).toHaveCount(0);
   await page.locator('#dock-tool-copy').click();
   // A partial box must grab the complete room, including its second row of cells.
   await drag(page, project(page, 0, 1), project(page, 1, 1));
   await expect(page.locator('#hud-toast')).toContainText('Copied');
+  await expect(page.locator('#active-tool-text')).toContainText('click to place');
+  expect((await saved(page))!.sim.rooms).toHaveLength(4);
   const point = project(page, 6, 3);
-  await page.mouse.move(point.x, point.y);
-  await page.keyboard.press('Control+v');
+  await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(5);
   const result = (await saved(page))!;
   const copy = result.sim.rooms.find((room) => room.id !== 'room-1' && room.typeId === 'bunk')!;
   expect(copy.cells).toEqual(expect.arrayContaining([{ x: 6, y: 3 }, { x: 6, y: 4 }, { x: 7, y: 3 }, { x: 7, y: 4 }]));
   expect(result.walls).toEqual(expect.arrayContaining([{ x: 6, y: 3, edge: 0, z: 0, style: 'glass' }]));
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 3, edge: 0, z: 0 }]));
+  // A blocked click keeps the ghost ready without spending money or changing the source.
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator('#hud-toast')).toContainText('occupied');
+  expect((await saved(page))!.sim.rooms).toEqual(result.sim.rooms);
+  expect((await saved(page))!.sim.funds).toBe(result.sim.funds);
+  const next = project(page, 2, 1);
+  await page.mouse.click(next.x, next.y);
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(6);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await saved(page))?.sim.rooms).toEqual(result.sim.rooms);
+  expect((await saved(page))!.sim.funds).toBe(result.sim.funds);
+});
+
+test('copied ghost placement cancels with Escape, right-click, Select, or Cancel and leaves rooms selectable', async ({ page }) => {
+  const save = starterSave();
+  save.sim.rooms = [room(1, 'bunk', 0, 1)];
+  await seed(page, save);
+  await page.goto('/');
+  await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
+  const source = project(page, 0, 1), destination = project(page, 6, 3);
+  for (const cancel of ['escape', 'right-click', 'select', 'cancel'] as const) {
+    await page.locator('#dock-tool-copy').click();
+    await page.mouse.click(source.x, source.y);
+    await expect(page.locator('#active-tool-text')).toContainText('click to place');
+    await page.mouse.move(destination.x, destination.y);
+    if (cancel === 'escape') await page.keyboard.press('Escape');
+    else if (cancel === 'right-click') await page.mouse.click(destination.x, destination.y, { button: 'right' });
+    else await page.locator(cancel === 'select' ? '#dock-tool-select' : '#active-tool-cancel').click();
+    await expect(page.locator('#active-tool-pill')).not.toHaveClass(/visible/);
+    await page.mouse.click(destination.x, destination.y);
+    await page.mouse.click(source.x, source.y);
+    await expect(page.locator('#room-inspector')).toContainText('Room 1A');
+    expect((await saved(page))!.sim.rooms).toHaveLength(1);
+    expect((await saved(page))!.sim.funds).toBe(save.sim.funds);
+  }
+  // Cancel stops click placement while preserving the existing keyboard shortcut.
+  await page.mouse.move(destination.x, destination.y);
+  await page.keyboard.press('Control+v');
+  await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(2);
 });
 
 test('R rotates selected beds and desks independently, Shift+R rotates the room, and saves retain both', async ({ page }) => {
@@ -1551,14 +1592,14 @@ test('R rotates copied rooms with their doors and walls and stays inactive outsi
   await expect(page.locator('canvas[data-renderer="three"]')).toBeVisible();
   await page.locator('#dock-tool-copy').click();
   await drag(page, project(page, 0, 1), project(page, 1, 1));
-  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /3×2/);
+  await expect(page.locator('#active-tool-text')).toContainText('3×2');
   const point = project(page, 6, 2);
   await page.mouse.move(point.x, point.y);
   for (let i = 0; i < 4; i++) await page.keyboard.press('r');
-  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /3×2/);
+  await expect(page.locator('#active-tool-text')).toContainText('3×2');
   await page.keyboard.press('r');
-  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /2×3/);
-  await page.keyboard.press('Control+v');
+  await expect(page.locator('#active-tool-text')).toContainText('2×3');
+  await page.mouse.click(point.x, point.y);
   await expect.poll(async () => (await saved(page))?.sim.rooms.length).toBe(2);
   const result = (await saved(page))!;
   const copy = result.sim.rooms.find((room) => room.id !== 'room-1')!;
@@ -1567,16 +1608,21 @@ test('R rotates copied rooms with their doors and walls and stays inactive outsi
   expect(result.walls).toEqual(expect.arrayContaining([{ x: 7, y: 2, edge: 1, z: 0, style: 'slanted_tinted_glass' }]));
   expect(result.doors).toEqual(expect.arrayContaining([{ x: 7, y: 4, edge: 1, z: 0 }]));
   expect(result.sim.rooms.find((room) => room.id === 'room-1')!.cells).toEqual(save.sim.rooms[0].cells);
+  // Rotation continues to affect the ghost while the pointer is over the room just placed.
+  await page.keyboard.press('r');
+  await expect(page.locator('#active-tool-text')).toContainText('3×2');
+  expect((await saved(page))!.sim.rooms).toEqual(result.sim.rooms);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('r');
   const offDeck = project(page, 9, 5);
-  await page.mouse.move(offDeck.x, offDeck.y);
-  await page.keyboard.press('Control+v');
+  await page.mouse.click(offDeck.x, offDeck.y);
   await expect(page.locator('#hud-toast')).toContainText('so they fit on this deck');
   expect((await saved(page))!.sim.rooms).toHaveLength(2);
   expect((await saved(page))!.sim.funds).toBe(result.sim.funds);
   await page.locator('#btn-sail').click();
   await expect(page.locator('#top-phase-pill')).toHaveClass(/sailing/);
   await page.keyboard.press('r');
-  await expect(page.locator('#dock-tool-paste')).toHaveAttribute('title', /2×3/);
+  await expect(page.locator('#active-tool-pill')).not.toHaveClass(/visible/);
+  expect((await saved(page))!.sim.rooms).toEqual(result.sim.rooms);
 });
 
 for (const [target, cost] of [['cocktail_bar', 900], ['buffet', 2100]] as const) {

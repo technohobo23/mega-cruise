@@ -255,6 +255,15 @@ totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
       diffuser = this.assets.box(group, 0, 0.46, -0.38, 0.13, 0.18, 0.055, light.color);
       for (const y of [0.4, 0.52]) this.assets.box(group, 0, y, -0.345, 0.17, 0.018, 0.025, body, 0.4);
     }
+    // Compact the hardware around its mounting point, independently of light power and reach.
+    // Strips retain their full tile span so consecutive placements still form continuous trim.
+    const size = light.style === 'neon_strip' ? new THREE.Vector3(1, 0.5, 0.5) : new THREE.Vector3(0.55, 0.55, 0.55);
+    const anchor = new THREE.Vector3(0, light.style === 'wall_light' ? 0.46 : 0,
+      light.style === 'wall_light' ? -0.425 : light.style === 'neon_strip' ? -0.46 : 0);
+    for (const object of group.children) if (object instanceof THREE.Mesh) {
+      object.position.sub(anchor).multiply(size).add(anchor);
+      object.scale.multiply(size);
+    }
     const material = new THREE.MeshStandardMaterial({ color: light.color, emissive: light.color,
       emissiveIntensity: light.intensity * 2.5, roughness: 0.25, toneMapped: false });
     diffuser.material = material;
@@ -277,13 +286,14 @@ totalEmissiveRadiance += diffuseColor.rgb * shipInBounds * (
     haloMaterial.color.set(light.color); haloMaterial.opacity = preview ? 0.35 : 0.65 * light.intensity;
     const halo = new THREE.Sprite(haloMaterial);
     halo.position.copy(diffuser.position); halo.position.z += 0.025;
-    halo.scale.set(light.style === 'neon_strip' ? 1.15 : 0.55, light.style === 'neon_strip' ? 0.2 : 0.55, 1);
+    halo.scale.set(light.style === 'neon_strip' ? 1.15 : 0.3, light.style === 'neon_strip' ? 0.1 : 0.3, 1);
     group.add(halo);
   }
 
   update(timeOfDay: number): void {
     this.timeOfDay = timeOfDay;
     const { night, daylight } = sampleDayNight(timeOfDay);
+    this.assets.nightGlow.value = 1 - daylight;
     const underwaterNight = 1 - daylight;
     this.uniforms.shipLightNight.value = 0.28 + night * 0.72;
     this.uniforms.shipUnderwaterLightNight.value = underwaterNight;

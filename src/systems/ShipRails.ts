@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { type DeckManager, isSlantedWall, WallSegment } from '@/core/DeckManager';
+import { type DeckManager, isSlantedWall, type RailingSegment, WallSegment } from '@/core/DeckManager';
 import { slantedPanelEnds } from '@/systems/WallPanels';
 import { RAIL_HEIGHT, RAIL_POST_SPACING } from '@/systems/RailingDimensions';
 import { clipDeckSurfaceRail, deckSurfacePolygon } from '@/systems/DeckSurface';
@@ -31,6 +31,18 @@ export function wallRailGaps(walls: readonly WallSegment[]): RailGap[] {
       }
     }
     return gaps;
+  });
+}
+
+/** Player rails own their whole exterior bay, even when a facade has moved the deck rim inward. */
+export function railingRailGaps(deck: DeckManager, z: number, railings: readonly RailingSegment[] = deck.getRailings(z)): RailGap[] {
+  return railings.map(({ x, y, edge }) => {
+    const gap = wallRailGaps([{ x, y, edge }])[0];
+    if (edge === 0 && y === 0) { gap.minZ = -Infinity; gap.maxZ = y + 0.5; }
+    if (edge === 2 && y === deck.getHeight() - 1) { gap.minZ = y - 0.5; gap.maxZ = Infinity; }
+    if (edge === 1 && x === deck.getWidth(z) - 1) { gap.minX = x - 0.5; gap.maxX = Infinity; }
+    if (edge === 3 && x === 0) { gap.minX = -Infinity; gap.maxX = x + 0.5; }
+    return gap;
   });
 }
 
