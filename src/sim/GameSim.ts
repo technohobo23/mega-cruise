@@ -27,7 +27,7 @@ import { FLAG_CATALOG } from '@/sim/data/flags';
 import { EVENT_CATALOG } from '@/sim/data/events';
 import { isSpecialtyRestaurant } from '@/sim/data/foodVenues';
 import { getPortById, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES } from '@/sim/data/vessels';
+import { LOAN_OFFERS, MAX_BERTHS, resolveSavedHullWidth, VESSEL_CLASSES, vesselSaleValue } from '@/sim/data/vessels';
 import {
   accumulateRoomMeterServe,
   emptyMeterServeTotals,
@@ -165,6 +165,8 @@ export interface DeckSyncCallbacks {
   onShipChanging?: (shipId: string) => void;
   /** Restore the incoming layout and move rendering/input to its berth. */
   onShipChanged?: (ship: OwnedShip) => void;
+  /** Remove the sold ship's saved layout and refresh the drydock. */
+  onShipSold?: (shipId: string) => void;
 }
 
 type Listener = (snapshot: SimSnapshot) => void;
@@ -618,7 +620,7 @@ export class GameSim {
     const occupied = new Set(this.getOwnedShips().map((ship) => ship.berth));
     const berth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => !occupied.has(i));
     if (occupied.size >= MAX_BERTHS || berth === undefined) {
-      return { ok: false, message: `All ${MAX_BERTHS} berths are occupied. Trade in an existing ship to commission another class.` };
+      return { ok: false, message: `All ${MAX_BERTHS} berths are occupied. Sell a ship to free a berth, or trade in an existing ship to commission another class.` };
     }
     const target = VESSEL_CLASSES[targetId];
     if (!target) return { ok: false, message: 'This ship is not for sale.' };
@@ -641,6 +643,30 @@ export class GameSim {
     const nextBerth = Array.from({ length: MAX_BERTHS }, (_, i) => i).find((i) => i !== berth && !occupied.has(i));
     this.pushLog(`Purchased ${target.name} (-$${cost.toLocaleString()}). Active in Berth ${berth + 1}. ${nextBerth === undefined ? 'All five berths are occupied.' : `Berth ${nextBerth + 1} is empty and ready for another ship.`}`, 'good');
     this.checkMilestones();
+    this.emit();
+    return { ok: true };
+  }
+
+  sellShip(shipId: string): { ok: boolean; message?: string } {
+    if (this.phase !== 'drydock') return { ok: false, message: 'Return to Drydock to sell ships.' };
+    const ships = this.getOwnedShips();
+    const ship = ships.find((owned) => owned.id === shipId);
+    if (!ship) return { ok: false, message: 'Ship not found in your fleet.' };
+    if (ships.length <= 1) return { ok: false, message: 'Keep at least one ship in your fleet.' };
+
+    const proceeds = vesselSaleValue(ship.vesselClassId);
+    if (shipId === this.activeShipId) {
+      const replacement = ships.find((owned) => owned.id !== shipId)!;
+      this.deckCallbacks.onShipChanging?.(shipId);
+      this.inactiveShips.delete(replacement.id);
+      this.funds += proceeds;
+      this.restoreShip(replacement);
+    } else {
+      this.inactiveShips.delete(shipId);
+      this.funds += proceeds;
+    }
+    this.deckCallbacks.onShipSold?.(shipId);
+    this.pushLog(`Sold ${VESSEL_CLASSES[ship.vesselClassId].name} from Berth ${ship.berth + 1} (+$${proceeds.toLocaleString()}). The berth is now available.`, 'good');
     this.emit();
     return { ok: true };
   }

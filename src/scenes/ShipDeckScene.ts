@@ -188,6 +188,10 @@ export class ShipDeckScene {
         this.centerGrid();
         this.hud?.setToolState('select');
       },
+      onShipSold: (shipId) => {
+        this.shipLayouts.delete(shipId);
+        this.redraw();
+      },
       onClearLayout: () => {
         this.deckManager.clearAllWallsAndDoors();
         this.deckManager.clearAllRoomCellTags();

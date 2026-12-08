@@ -29,7 +29,7 @@ import {
 import { FLAG_CATALOG, FLAG_ORDER } from '@/sim/data/flags';
 import { registryFlagSvg } from '@/systems/FlagArtwork';
 import { getPortById, HOME_PORT, PORT_CATALOG } from '@/sim/data/ports';
-import { LOAN_OFFERS, MAX_BERTHS, VESSEL_CLASSES, VESSEL_ORDER } from '@/sim/data/vessels';
+import { LOAN_OFFERS, MAX_BERTHS, VESSEL_CLASSES, VESSEL_ORDER, vesselSaleValue } from '@/sim/data/vessels';
 import { DeckOverlayData, getOverlayTileStyle } from '@/sim/DeckOverlays';
 import { GameSim } from '@/sim/GameSim';
 import {
@@ -1574,10 +1574,24 @@ export class SimHud {
           <div class="card-head"><strong>${ship.name}</strong><span class="price">$${cost.toLocaleString()}</span></div>
           <div class="card-meta">${ship.baseWidth}×${ship.baseHeight} · ${ship.baseDecks} decks · Up to ${ship.maxCapacity} guests</div>
           <div class="card-sub">${ship.tagline}</div>
-          <div class="card-sub">${berthsFull ? 'All five berths are occupied. Trade in an existing ship to commission another class.' : `Keep your fleet. This boat becomes active in an empty berth (${snap.fleet.length}/${MAX_BERTHS} occupied).`}</div>
+          <div class="card-sub">${berthsFull ? 'All five berths are occupied. Sell a ship below to free a berth, or trade in an existing ship to commission another class.' : `Keep your fleet. This boat becomes active in an empty berth (${snap.fleet.length}/${MAX_BERTHS} occupied).`}</div>
           ${!reqOk ? `<div class="card-req">Requires ${ship.minStars} stars &amp; ${ship.minVoyages} voyage(s)</div>` : ''}
           <button type="button" class="primary-btn" data-purchase-vessel="${id}" ${!canBuy ? 'disabled' : ''}>
             ${!inDrydock ? 'Return to Drydock' : berthsFull ? 'All 5 Berths Occupied' : `Purchase ($${cost.toLocaleString()})`}
+          </button>
+        </div>`;
+      }).join('');
+
+      const saleCards = snap.fleet.map((ship) => {
+        const vessel = VESSEL_CLASSES[ship.vesselClassId];
+        const proceeds = vesselSaleValue(ship.vesselClassId);
+        const canSell = inDrydock && snap.fleet.length > 1;
+        return `<div class="card">
+          <div class="card-head"><strong>${vessel.name}</strong><span class="price">+$${proceeds.toLocaleString()}</span></div>
+          <div class="card-meta">Berth ${ship.berth + 1}${ship.id === snap.activeShipId ? ' · Active ship' : ''} · ${ship.hullWidth}×${ship.hullHeight} · ${ship.deckCount} decks</div>
+          <div class="card-sub">${proceeds === 0 ? 'Free Starter Boats have no cash resale value.' : 'Hull resale value; rooms and upgrades add no extra payout.'}</div>
+          <button type="button" data-sell-ship="${ship.id}" ${!canSell ? 'disabled' : ''}>
+            ${!inDrydock ? 'Return to Drydock' : snap.fleet.length <= 1 ? 'Keep at least one ship' : `Sell Ship (+$${proceeds.toLocaleString()})`}
           </button>
         </div>`;
       }).join('');
@@ -1630,6 +1644,9 @@ export class SimHud {
         <div class="sub-section-title">Buy a New Ship</div>
         <p class="drawer-sub">Keep every existing boat, layout and crew. Only the selected boat operates; switch boats in Ship Progress while in drydock.</p>
         <div class="submenu-grid wide">${purchaseCards}</div>
+        <div class="sub-section-title">Sell a Ship</div>
+        <p class="drawer-sub">Free a berth and receive the listed cash payout. Selling removes that ship's rooms, crew and layout. Keep at least one ship; selling your active ship activates another boat.</p>
+        <div class="submenu-grid wide">${saleCards}</div>
         ${snap.builderDiscountPct > 0 ? `<div class="guide-ok">👷 Builders on retainer: ${snap.builderDiscountPct}% off every Drydock construction and refit price shown above.</div>` : ''}
         <div class="sub-section-title">Licenses &amp; Tech (cash — required before room Upgrade)</div>
         <p class="drawer-sub">Stars/Tier only raise the ceiling. Buy each room license here, then click an existing zone on the deck to upgrade it in Drydock.</p>
@@ -2540,6 +2557,22 @@ export class SimHud {
         else {
           this.showToast('Ship purchased! Your other boats are safely berthed.', 'ok');
           soundFx.playUpgrade();
+        }
+      });
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-sell-ship]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ship = this.sim.getOwnedShips().find((owned) => owned.id === btn.dataset.sellShip);
+        if (!ship) return;
+        const proceeds = vesselSaleValue(ship.vesselClassId);
+        if (!window.confirm(`Sell ${VESSEL_CLASSES[ship.vesselClassId].name} in Berth ${ship.berth + 1} for $${proceeds.toLocaleString()}? Its rooms, crew and layout will be removed. This cannot be undone.`)) return;
+        const res = this.sim.sellShip(ship.id);
+        if (!res.ok) {
+          if (res.message) this.showToast(res.message, 'err');
+        } else {
+          this.showToast(`Ship sold for $${proceeds.toLocaleString()}! Berth ${ship.berth + 1} is available.`, 'ok');
+          soundFx.playCash();
         }
       });
     });
