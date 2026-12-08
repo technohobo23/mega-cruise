@@ -115,3 +115,47 @@ test('offset exterior walls clear inset slanted glass, including a pasted wall a
       .toBeLessThanOrEqual(-0.0075);
   } finally { renderer.dispose(); assets.dispose(); }
 });
+
+test('half-deck end walls render only their half strips and remain trimmed against slanted glass', () => {
+  const deck = new DeckManager(10, 8, 2);
+  deck.clearAllWallsAndDoors();
+  deck.setActiveDeck(1);
+  deck.addWall(0, 0, 0, 1, 'solid');
+  deck.addWall(0, 0, 1, 1, 'slanted_tinted_glass');
+  deck.addWall(0, 3, 0, 1, 'solid');
+  deck.addWall(deck.getWidth(1) - 1, 7, 2, 1, 'solid');
+  deck.addWall(deck.getWidth(1) - 1, 3, 2, 1, 'solid');
+  deck.addWall(deck.getWidth(1), 3, 2, 1, 'solid');
+  deck.addWall(deck.getWidth(1) - 2, 3, 2, 1, 'solid');
+  const savedWalls = deck.exportAllWalls();
+  expect(savedWalls.some(wall => wall.z === 1 && wall.x === deck.getWidth(1) && wall.y === 3 && wall.edge === 2)).toBe(true);
+  const restored = new DeckManager(10, 8, 2);
+  restored.importAllWalls(10, 8, 2, savedWalls);
+  expect(restored.exportAllWalls()).toEqual(savedWalls);
+  const assets = new GeometryAssets(), renderer = new ShipRenderer(new THREE.Scene(), assets);
+  try {
+    renderer.redraw(deck, { vesselClassId: 'coastal_bucket', rooms: [], phase: 'drydock' });
+    const level = renderer.root.getObjectByName('deck-walls-1')!;
+    const walls = vertices(level, partitionColors);
+    const stern = walls.filter(point => point.x < 1 && point.z < 1);
+    const sternStrip = walls.filter(point => point.x < 1 && point.z > 2 && point.z < 4);
+    const bowFullRow = walls.filter(point => point.z > 2 && point.z < 4
+      && point.x > deck.getWidth(1) - 1.6 && point.x < deck.getWidth(1) - 0.5);
+    const bow = walls.filter(point => point.x >= deck.getWidth(1) - 0.5 && point.z > 2 && point.z < 4);
+    expect(stern.length).toBeGreaterThan(0);
+    expect(Math.min(...stern.map(point => point.x))).toBeGreaterThanOrEqual(-0.03);
+    expect(Math.max(...stern.map(point => point.x))).toBeCloseTo(0.5, 5);
+    const glass = glassPlane({ x: 0, y: 0, edge: 1, style: 'slanted_tinted_glass' }, 0);
+    expect(Math.max(...stern.map(point => glass.distanceToPoint(point)))).toBeLessThanOrEqual(-0.0075);
+    expect(sternStrip.length).toBeGreaterThan(0);
+    expect(Math.min(...sternStrip.map(point => point.x))).toBeGreaterThanOrEqual(-0.03);
+    expect(Math.max(...sternStrip.map(point => point.x))).toBeLessThanOrEqual(0.53);
+    expect(bowFullRow.length).toBeGreaterThan(0);
+    expect(Math.max(...bowFullRow.map(point => point.x)) - Math.min(...bowFullRow.map(point => point.x)))
+      .toBeGreaterThan(0.9);
+    expect(bow.length).toBeGreaterThan(0);
+    expect(Math.min(...bow.map(point => point.x))).toBeCloseTo(deck.getWidth(1) - 0.5, 2);
+    expect(Math.max(...bow.map(point => point.x))).toBeGreaterThan(deck.getWidth(1) - 0.01);
+    expect(Math.max(...bow.map(point => point.x))).toBeLessThanOrEqual(deck.getWidth(1) + 0.03);
+  } finally { renderer.dispose(); assets.dispose(); }
+});

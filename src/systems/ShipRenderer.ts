@@ -1094,9 +1094,9 @@ export class ShipRenderer {
       const direction = curvedWallCorner(segment);
       return Boolean(corner && corner.inwardX === direction.inwardX && corner.inwardY === direction.inwardY);
     }
-    return Boolean(this.boundDeck && (segment.edge === 0 && segment.y === 0
+    return Boolean(this.boundDeck && (segment.edge === 0 && segment.y === 0 && segment.x < this.boundDeck.getWidth(z)
       || segment.edge === 1 && segment.x === this.boundDeck.getWidth(z) - 1
-      || segment.edge === 2 && segment.y === this.boundDeck.getHeight() - 1
+      || segment.edge === 2 && segment.y === this.boundDeck.getHeight() - 1 && segment.x < this.boundDeck.getWidth(z)
       || segment.edge === 3 && segment.x === 0));
   }
 
@@ -1138,15 +1138,16 @@ export class ShipRenderer {
     }
   }
 
-  private wall(parent: THREE.Group, segment: EdgeCell, door: boolean, ghost = false, ghostColor = 0x70d5c5, ends?: PanelEnds, glazing: EdgeCell[] = [], previewCurves: EdgeCell[] = []): void {
+  private wall(parent: THREE.Group, segment: EdgeCell, door = false, ghost = false, ghostColor = 0x70d5c5,
+    ends?: PanelEnds, glazing: EdgeCell[] = [], previewCurves: EdgeCell[] = []): void {
     const x = segment.x + (segment.edge === 1 ? 0.5 : segment.edge === 3 ? -0.5 : 0);
     const z = segment.y + (segment.edge === 2 ? 0.5 : segment.edge === 0 ? -0.5 : 0);
+    const zDeck = Number(parent.userData.deck ?? this.activeDeck);
     const group = new THREE.Group();
     group.position.set(x, 0, z);
-    if (ghost && this.boundDeck) {
-      const deck = Number(parent.userData.deck ?? this.activeDeck);
-      if (this.isExteriorWall(segment, deck)) group.position.x += deckEdgeRemainder(deck, this.vesselClassId);
-    }
+    const remainder = deckEdgeRemainder(zDeck, this.vesselClassId);
+    const exterior = this.boundDeck && this.isExteriorWall(segment, zDeck);
+    if (ghost && this.boundDeck && exterior) group.position.x += remainder;
     group.rotation.y = [Math.PI, Math.PI / 2, 0, -Math.PI / 2][segment.edge];
     parent.add(group);
     const a = this.assets;
@@ -1156,11 +1157,20 @@ export class ShipRenderer {
       a.box(group, 0, 0.02, 0, 0.58, 0.035, 0.12, 0x66a699);
     } else this.panels.build(group, segment.style ?? 'solid', ends);
     const placedSegment = { ...segment, x: segment.x + group.position.x - x };
-    const zDeck = Number(parent.userData.deck ?? this.activeDeck);
     const curves = this.curvesInFrame(zDeck, parent.name.startsWith('deck-facade-') ? parent.position.x : 0, previewCurves);
     const joinCuts = this.boundDeck ? cornerPanelJoin(this.boundDeck, placedSegment, zDeck,
       ends ?? { left: true, right: true }, curves).cuts : [];
-    trimWallMeshes(group, [...slantedWallCuts(placedSegment, glazing), ...joinCuts]);
+    const endStripCuts: THREE.Plane[] = [];
+    if (this.boundDeck && deckEdgeRemainder(zDeck, this.vesselClassId) > 0
+      && (segment.edge === 0 || segment.edge === 2)) {
+      if (segment.x === 0) {
+        endStripCuts.push(new THREE.Plane(new THREE.Vector3(exterior ? 1 : -1, 0, 0),
+          (exterior ? -1 : 1) * placedSegment.x));
+      } else if (segment.x === this.boundDeck.getWidth(zDeck)) {
+        endStripCuts.push(new THREE.Plane(new THREE.Vector3(1, 0, 0), -placedSegment.x));
+      }
+    }
+    trimWallMeshes(group, [...slantedWallCuts(placedSegment, glazing), ...joinCuts, ...endStripCuts]);
     for (const curve of curves) {
       const corner = curvedWallCorner(curve), styles = curvedWallStyles(curve);
       trimWallAtCurve(group, corner, cornerTopShift(corner, styles), curve.style === undefined || curve.style === 'solid' || curve.style === 'slanted_solid' || isWindowWall(curve.style));

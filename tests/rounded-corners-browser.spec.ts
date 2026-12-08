@@ -124,6 +124,19 @@ test('browser: walls remain editable on both half-square ends and on interior gr
     await expect.poll(async () => (await saved(page)).walls.some((wall: { x: number; y: number; z: number; edge: number }) =>
       wall.z === 1 && wall.x === target.cellX && wall.y === 2 && wall.edge === target.edge)).toBe(true);
   }
+
+  await page.locator('#dock-tool-wall').click();
+  await page.locator('[data-build-wall="solid"]').click();
+  const bowHalf = await point(page, 9.75, 1.55, 1);
+  await page.mouse.click(bowHalf.x, bowHalf.y);
+  await page.mouse.click(bowHalf.x, bowHalf.y);
+  await expect.poll(async () => (await saved(page)).walls.some((wall: { x: number; y: number; z: number; edge: number }) =>
+    wall.z === 1 && wall.x === 10 && wall.y === 2 && wall.edge === 0)).toBe(true);
+  const bowRow = await point(page, 9, 1.55, 1);
+  await page.mouse.click(bowRow.x, bowRow.y);
+  await page.mouse.click(bowRow.x, bowRow.y);
+  await expect.poll(async () => (await saved(page)).walls.some((wall: { x: number; y: number; z: number; edge: number }) =>
+    wall.z === 1 && wall.x === 9 && wall.y === 2 && wall.edge === 0)).toBe(true);
 });
 
 test('browser: corner previews block cabins, accept fitted carpet on all four corners and persist on reload', async ({ page }) => {
