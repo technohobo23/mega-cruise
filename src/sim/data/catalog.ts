@@ -1017,9 +1017,10 @@ export const HOUSEKEEPING_BUDGET = 12;
 
 /**
  * Janitor coverage budget in floor cells (not room-type weight).
- * One hire covers e.g. a 4×5 restaurant or ten 1-cell toilets.
+ * Sized to one FlowRider (fixed 5×7 = 35 cells); also covers e.g. a large
+ * restaurant or many toilets.
  */
-export const JANITOR_CELL_BUDGET = 18;
+export const JANITOR_CELL_BUDGET = 35;
 
 /**
  * Sailing dirt swing: with adequate HK/janitor coverage a room climbs to 100
